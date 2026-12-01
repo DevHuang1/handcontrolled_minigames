@@ -34,6 +34,9 @@ RECONNECT_GRACE_SECONDS = 120
 MAX_SIGNAL_BYTES = 64 * 1024
 
 SIGNAL_KINDS = {"offer", "answer", "ice"}
+# Keep in sync with lib/humanEmotes.ts. Emotes are cosmetic, so unknown kinds
+# are silently dropped rather than treated as protocol errors.
+EMOTE_KINDS = {"wave", "thumbsUp", "bow", "shrug", "flex", "salute"}
 
 
 class RoomError(Exception):
@@ -334,6 +337,16 @@ async def _handle_message(
                 "scores": scores if isinstance(scores, dict) else None,
             },
         )
+        return
+
+    if kind == "emote":
+        emote = message.get("kind")
+        if isinstance(emote, str) and emote in EMOTE_KINDS:
+            await send_to_peer(
+                room,
+                player.color,
+                {"type": "emote", "from": player.color, "kind": emote},
+            )
         return
 
     if kind == "ping":

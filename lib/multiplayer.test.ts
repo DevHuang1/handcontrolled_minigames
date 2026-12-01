@@ -191,6 +191,24 @@ describe("multiplayer server message parsing", () => {
     ).toBeNull();
   });
 
+  it("parses emote relays and rejects unknown emotes", () => {
+    expect(
+      parseServerMessage(
+        JSON.stringify({ type: "emote", from: "b", kind: "wave" }),
+      ),
+    ).toEqual({ type: "emote", from: "b", kind: "wave" });
+    expect(
+      parseServerMessage(
+        JSON.stringify({ type: "emote", from: "b", kind: "dab" }),
+      ),
+    ).toBeNull();
+    expect(
+      parseServerMessage(
+        JSON.stringify({ type: "emote", from: "w", kind: "salute" }),
+      ),
+    ).toEqual({ type: "emote", from: "w", kind: "salute" });
+  });
+
   it("parses emotion, sync, reset and fatal messages", () => {
     expect(
       parseServerMessage(

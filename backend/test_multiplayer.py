@@ -16,6 +16,7 @@ import unittest
 import chess
 
 from multiplayer import (
+    EMOTE_KINDS,
     ROOM_CODE_ALPHABET,
     ROOM_CODE_LENGTH,
     RoomError,
@@ -45,6 +46,15 @@ class RoomCodeTests(unittest.TestCase):
         self.assertEqual(clean_name(""), "Player")
         self.assertEqual(clean_name(None), "Player")
         self.assertEqual(len(clean_name("x" * 100)), 24)
+
+
+class EmoteTests(unittest.TestCase):
+    def test_emote_catalogue_matches_the_client(self) -> None:
+        # Mirrors lib/humanEmotes.ts; update both if a new emote is added.
+        self.assertEqual(
+            EMOTE_KINDS,
+            {"wave", "thumbsUp", "bow", "shrug", "flex", "salute"},
+        )
 
 
 class MoveRuleTests(unittest.TestCase):

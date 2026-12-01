@@ -16,6 +16,7 @@
 - **💬 Voice Coach** — ask the AI coach a question in Burmese by voice; it answers in natural Burmese and can read the reply aloud via server-side TTS
 - **🕹️ 3D simulation** — toggle a Three.js board view that mirrors the game
 - **🎭 Avatar studio** — swap the player and Sentio opponent characters in the 3D arena (Classic/Knight/Scholar/Cyber and Sentio/Titan/Oracle/Scout, persisted between sessions); the rigs, hand tracking and game state stay intact
+- **👋 Player emotes** — wave, thumbs up, bow, shrug, flex or salute with the human avatar; emotes are suspended during grabs and relayed to your opponent in multiplayer, where they appear as a bubble on the shared camera card
 - **🎨 Light / dark theme** — full light-mode styling via Tailwind v4 `light:` variants
 - **💬 Bot trash talk** — the engine taunts or supports you based on your detected emotion
 - **🎛️ Manual override** — switch to manual emotion selection at any time

@@ -64,6 +64,10 @@ import {
   type AvatarStyles,
 } from "@/lib/avatarStyles";
 import {
+  humanEmoteMeta,
+  type HumanEmoteKind,
+} from "@/lib/humanEmotes";
+import {
   moveToUci,
   roomCodeFromSearch,
   type PlayerColor,
@@ -181,6 +185,12 @@ export default function ChessPage() {
   );
   const [avatarStudioOpen, setAvatarStudioOpen] = useState(false);
   const avatarStylesRestoredRef = useRef(false);
+  const [remoteEmote, setRemoteEmote] = useState<{
+    kind: HumanEmoteKind;
+    emoji: string;
+    label: string;
+    at: number;
+  } | null>(null);
 
   // --- UI state ---
   const [theme, setTheme] = useState<"dark" | "light">("dark");
@@ -563,6 +573,7 @@ export default function ChessPage() {
     onSync: handleMultiplayerSync,
     onReset: handleMultiplayerReset,
     onResign: handleMultiplayerResign,
+    onRemoteEmote: handleRemoteEmote,
   });
   const {
     phase: multiplayerPhase,
@@ -579,6 +590,7 @@ export default function ChessPage() {
     leaveRoom: leaveMultiplayerRoom,
     sendMove: sendMultiplayerMove,
     sendEmotion: sendMultiplayerEmotion,
+    sendEmote: sendMultiplayerEmote,
     resetRoom: resetMultiplayerRoom,
     resign: resignMultiplayerMatch,
   } = multiplayer;
@@ -637,6 +649,14 @@ export default function ChessPage() {
     sendMultiplayerEmotion,
   ]);
 
+  // Remote emote bubbles are transient. A timeout is fine here (it is not a
+  // synchronous effect update) and survives the arena remounting.
+  useEffect(() => {
+    if (!remoteEmote) return;
+    const timer = window.setTimeout(() => setRemoteEmote(null), 3200);
+    return () => window.clearTimeout(timer);
+  }, [remoteEmote]);
+
   // A closed room or unrecoverable socket failure drops the player back to
   // the solo arena so the board never freezes on an absent opponent. Defer
   // the state changes one frame to avoid cascading renders from the socket
@@ -648,6 +668,7 @@ export default function ChessPage() {
       leaveMultiplayerRoom();
       setMultiplayerActive(false);
       setMultiplayerResignedBy(null);
+      setRemoteEmote(null);
       setStatusMessage(message);
       resetGame();
     });
@@ -673,6 +694,7 @@ export default function ChessPage() {
     setWorkspaceTab("board");
     setActiveTab("3d");
     setMultiplayerResignedBy(null);
+    setRemoteEmote(null);
     try {
       chessRef.current.load(fen);
     } catch {
@@ -685,6 +707,21 @@ export default function ChessPage() {
     setStatusMessage(
       "Multiplayer match — you control your own pieces with your hand.",
     );
+  }
+
+  function handleRemoteEmote(kind: string): void {
+    const meta = humanEmoteMeta(kind);
+    if (!meta) return;
+    setRemoteEmote({
+      kind: meta.id,
+      emoji: meta.emoji,
+      label: meta.label,
+      at: Date.now(),
+    });
+  }
+
+  function handleLocalEmote(kind: HumanEmoteKind): void {
+    if (multiplayerActive) sendMultiplayerEmote(kind);
   }
 
   function handleOpenMultiplayer(): void {
@@ -704,6 +741,7 @@ export default function ChessPage() {
     setMultiplayerLobbyOpen(false);
     setMultiplayerInviteCode(null);
     setMultiplayerResignedBy(null);
+    setRemoteEmote(null);
     setArenaStream(null);
     resetGame();
     setStatusMessage("Left the multiplayer match.");
@@ -1630,6 +1668,7 @@ export default function ChessPage() {
                 multiplayerActive ? undefined : handleOpenMultiplayer
               }
               onOpenAvatarStudio={() => setAvatarStudioOpen(true)}
+              onLocalEmote={handleLocalEmote}
               onCameraStream={setArenaStream}
               onMoveExecuted={() => {
                 const nextFen = recordExternalPlayerMove();
@@ -1725,6 +1764,7 @@ export default function ChessPage() {
           emotion={multiplayerPeerEmotion}
           mediaState={multiplayerMediaState}
           gameResult={gameResultKind}
+          emote={remoteEmote}
           onLeave={handleExitMultiplayerMatch}
           onRematch={resetMultiplayerRoom}
         />

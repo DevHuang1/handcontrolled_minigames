@@ -21,6 +21,7 @@ type OpponentCamProps = {
   emotion: { emotion: string; scores: Record<string, number> | null } | null;
   mediaState: string;
   gameResult: GameResult | null;
+  emote: { emoji: string; label: string; at: number } | null;
   onLeave: () => void;
   onRematch: () => void;
 };
@@ -49,6 +50,7 @@ export default function OpponentCam({
   emotion,
   mediaState,
   gameResult,
+  emote,
   onLeave,
   onRematch,
 }: OpponentCamProps) {
@@ -126,6 +128,12 @@ export default function OpponentCam({
                 >
                   {emotionLabel}
                 </span>
+              </div>
+            )}
+            {emote && (
+              <div className="absolute inset-x-1.5 bottom-1.5 flex items-center justify-center gap-1.5 rounded-md border border-violet-400/40 bg-black/80 px-2 py-1 text-[11px] font-medium text-violet-100 shadow-lg backdrop-blur-sm">
+                <span aria-hidden="true">{emote.emoji}</span>
+                <span>{emote.label}</span>
               </div>
             )}
           </div>

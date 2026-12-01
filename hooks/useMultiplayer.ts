@@ -11,6 +11,10 @@ import {
   type PlayerColor,
   type SignalPayload,
 } from "@/lib/multiplayer";
+import {
+  isHumanEmoteKind,
+  type HumanEmoteKind,
+} from "@/lib/humanEmotes";
 
 type MoveMessage = Extract<MultiplayerServerMessage, { type: "move" }>;
 
@@ -23,6 +27,7 @@ type UseMultiplayerOptions = {
   onSync?: (fen: string, message?: string) => void;
   onReset?: (fen: string) => void;
   onResign?: (by: PlayerColor) => void;
+  onRemoteEmote?: (kind: HumanEmoteKind, from: PlayerColor) => void;
 };
 
 type HelloMessage =
@@ -348,6 +353,9 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
             scores: message.scores,
           });
           break;
+        case "emote":
+          callbacksRef.current.onRemoteEmote?.(message.kind, message.from);
+          break;
         case "room-closed":
           fatalErrorRef.current = true;
           setError(message.message ?? "The room closed.");
@@ -606,6 +614,14 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
     [send],
   );
 
+  const sendEmote = useCallback(
+    (kind: string) => {
+      if (!isHumanEmoteKind(kind)) return;
+      send({ type: "emote", kind });
+    },
+    [send],
+  );
+
   const resetRoom = useCallback(() => {
     send({ type: "reset" });
   }, [send]);
@@ -657,6 +673,7 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
     leaveRoom,
     sendMove,
     sendEmotion,
+    sendEmote,
     resetRoom,
     resign,
   } as const;

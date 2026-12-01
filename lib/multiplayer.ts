@@ -7,6 +7,8 @@
  * WebRTC, with the same socket acting as the signalling relay.
  */
 
+import { isHumanEmoteKind, type HumanEmoteKind } from "./humanEmotes";
+
 export type PlayerColor = "w" | "b";
 
 export type MultiplayerPhase =
@@ -49,6 +51,7 @@ export type MultiplayerServerMessage =
       emotion: string;
       scores: Record<string, number> | null;
     }
+  | { type: "emote"; from: PlayerColor; kind: HumanEmoteKind }
   | { type: "room-closed"; message?: string }
   | { type: "error"; message: string }
   | { type: "pong" };
@@ -313,6 +316,12 @@ export function parseServerMessage(
       const emotion = asString(record.emotion);
       if (!from || !emotion) return null;
       return { type, from, emotion, scores: parseScores(record.scores) };
+    }
+    case "emote": {
+      const from = asColor(record.from);
+      const kind = record.kind;
+      if (!from || !isHumanEmoteKind(kind)) return null;
+      return { type, from, kind };
     }
     case "room-closed":
       return { type, message: asString(record.message) ?? undefined };

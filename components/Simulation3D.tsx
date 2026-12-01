@@ -14,6 +14,13 @@ import {
   type AvatarStyles,
 } from "@/lib/avatarStyles";
 import {
+  HUMAN_EMOTES,
+  evaluateHumanEmote,
+  humanEmoteMeta,
+  type HumanEmoteKind,
+  type HumanEmotePose,
+} from "@/lib/humanEmotes";
+import {
   MEDIAPIPE_WASM_PATH,
   installMediaPipeConsoleFilter,
 } from "@/lib/mediapipe";
@@ -903,6 +910,8 @@ type Simulation3DProps = {
   avatarStyles?: AvatarStyles;
   onOpenMultiplayer?: () => void;
   onOpenAvatarStudio?: () => void;
+  /** Called after a local player emote is accepted (used to relay in MP). */
+  onLocalEmote?: (kind: HumanEmoteKind) => void;
   /** Publish the arena camera so face sharing can reuse the same stream. */
   onCameraStream?: (stream: MediaStream | null) => void;
   liveAiMode?: "off" | "minimax" | "mcts";
@@ -938,6 +947,7 @@ export default function Simulation3D({
   avatarStyles = DEFAULT_AVATAR_STYLES,
   onOpenMultiplayer,
   onOpenAvatarStudio,
+  onLocalEmote,
   onCameraStream,
   liveAiMode = "off",
   liveAiDepth = 3,
@@ -1028,6 +1038,14 @@ export default function Simulation3D({
   const triggerRobotEmoteRef = useRef<
     (kind: RobotEmoteKind, customQuip?: string) => void
   >(() => {});
+  const [humanEmoteBanner, setHumanEmoteBanner] = useState<{
+    kind: HumanEmoteKind;
+    emoji: string;
+    label: string;
+  } | null>(null);
+  const triggerHumanEmoteRef = useRef<
+    (kind: HumanEmoteKind) => boolean
+  >(() => false);
   const audioUnlockRef = useRef<() => void>(() => {});
   const lightingSettingsRef = useRef({
     preset: "studio" as LightingPresetName,
@@ -2316,6 +2334,34 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
     let activeGesture: Gesture = "none";
     let grabbedPieceSquare: string | null = null;
     let lastBlockMsgTime = 0;
+
+    let activeHumanEmote: {
+      kind: HumanEmoteKind;
+      startedAt: number;
+      duration: number;
+    } | null = null;
+
+    /**
+     * Start a human emote unless the player is mid-grab/move, the arena is
+     * locked (lobby/avatar studio), or a replay is running. Returns whether the
+     * emote was accepted so the page only relays it when it will play.
+     */
+    function triggerHumanEmote(kind: HumanEmoteKind): boolean {
+      if (inputLockedRef.current || replayActiveRef.current) return false;
+      if (grabbedPieceSquare || gestureAnim || robotAnimatingRef.current) {
+        return false;
+      }
+      const meta = humanEmoteMeta(kind);
+      if (!meta) return false;
+      activeHumanEmote = {
+        kind,
+        startedAt: performance.now(),
+        duration: meta.durationMs,
+      };
+      setHumanEmoteBanner({ kind, emoji: meta.emoji, label: meta.label });
+      return true;
+    }
+    triggerHumanEmoteRef.current = triggerHumanEmote;
     // Rolling, confidence-weighted gesture votes. Replaces the old "N
     // consecutive identical frames" rule, which reset on every one-frame
     // classifier flicker.
@@ -2672,6 +2718,10 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
         publishHandActive(false);
         return;
       }
+      if (activeHumanEmote) {
+        publishHandActive(false);
+        return;
+      }
       publishHandActive(true);
 
       // Defensive: a grab should always have both a square and a live group.
@@ -3021,6 +3071,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
     canvas.addEventListener("pointerdown", (e) => {
       audioUnlockRef.current();
       if (inputLockedRef.current || gameResultRef.current) return;
+      if (activeHumanEmote) return;
       if (robotAnimatingRef.current) return;
       if (e.button === 2) {
         isOrbiting = true;
@@ -3242,6 +3293,18 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
 
       applyLightingSettings();
 
+      let humanEmotePose: HumanEmotePose | null = null;
+      if (activeHumanEmote) {
+        const progress =
+          (now - activeHumanEmote.startedAt) / activeHumanEmote.duration;
+        if (progress >= 1) {
+          activeHumanEmote = null;
+          setHumanEmoteBanner(null);
+        } else {
+          humanEmotePose = evaluateHumanEmote(activeHumanEmote.kind, progress);
+        }
+      }
+
       // Watchdog: if the robot is flagged busy but no animation object exists,
       // the flag got stuck — clear it so gestures can never be blocked forever.
       if (robotAnimatingRef.current && !robotAnim) {
@@ -3389,6 +3452,22 @@ targetCamPos.set(cx, cy, cz);
       const blink = Math.abs(blinkPhase) > 0.985 ? 0.12 : 1;
       humanIdle.eyeL.scale.y = 0.68 * blink;
       humanIdle.eyeR.scale.y = 0.68 * blink;
+
+      if (humanEmotePose) {
+        const emoteLerp = 1 - Math.exp(-12 * deltaSeconds);
+        humanIdle.head.rotation.x +=
+          (humanEmotePose.head.x - humanIdle.head.rotation.x) * emoteLerp;
+        humanIdle.head.rotation.y +=
+          (humanEmotePose.head.y - humanIdle.head.rotation.y) * emoteLerp;
+        humanIdle.head.rotation.z +=
+          (humanEmotePose.head.z - humanIdle.head.rotation.z) * emoteLerp;
+        humanIdle.torso.rotation.x +=
+          (humanEmotePose.torso.x - humanIdle.torso.rotation.x) * emoteLerp;
+        humanIdle.torso.rotation.y +=
+          (humanEmotePose.torso.y - humanIdle.torso.rotation.y) * emoteLerp;
+        humanIdle.torso.rotation.z +=
+          (humanEmotePose.torso.z - humanIdle.torso.rotation.z) * emoteLerp;
+      }
 
       if (grabbedPieceSquare || gestureAnim || robotAnim) {
         lastPlayerActivityAt = now;
@@ -3584,24 +3663,34 @@ robotDir.subVectors(robotHand.position, robotShoulder.position);
       }
 
       // Human hand follows the tracked hand with biological follow-through, forearm-aligned wrist yaw, and velocity banking
-      if (gestureAnim && gestureAnim.progress < 0.78) {
-        humanHandTargetWorld.set(
-          gestureAnim.piece.position.x,
-          gestureAnim.piece.position.y + 0.56,
-          gestureAnim.piece.position.z,
+      if (humanEmotePose) {
+        // Emotes drive the arm in the avatar's local frame, bypassing the
+        // tracked-hand target for the duration of the animation.
+        humanHandTargetLocal.set(
+          humanEmotePose.hand.x,
+          humanEmotePose.hand.y,
+          humanEmotePose.hand.z,
         );
       } else {
-        humanHandTargetWorld.copy(humanHandFollowTarget);
-        if (!grabbedPieceSquare && !handActiveRef.current) {
-          humanHandTargetWorld.y += Math.sin(now * 0.0016) * 0.028;
+        if (gestureAnim && gestureAnim.progress < 0.78) {
+          humanHandTargetWorld.set(
+            gestureAnim.piece.position.x,
+            gestureAnim.piece.position.y + 0.56,
+            gestureAnim.piece.position.z,
+          );
+        } else {
+          humanHandTargetWorld.copy(humanHandFollowTarget);
+          if (!grabbedPieceSquare && !handActiveRef.current) {
+            humanHandTargetWorld.y += Math.sin(now * 0.0016) * 0.028;
+          }
         }
-      }
-      humanHandTargetLocal.copy(humanHandTargetWorld).sub(human.position);
-      if (playerColor === "b") {
-        // The avatar is rotated 180°, so rotate the world offset into its
-        // local frame before driving the arm.
-        humanHandTargetLocal.x *= -1;
-        humanHandTargetLocal.z *= -1;
+        humanHandTargetLocal.copy(humanHandTargetWorld).sub(human.position);
+        if (playerColor === "b") {
+          // The avatar is rotated 180°, so rotate the world offset into its
+          // local frame before driving the arm.
+          humanHandTargetLocal.x *= -1;
+          humanHandTargetLocal.z *= -1;
+        }
       }
       prevHumanHandLocal.copy(humanHand.position);
       humanHand.position.lerp(
@@ -3620,7 +3709,13 @@ robotDir.subVectors(robotHand.position, robotShoulder.position);
       const humanCarrying = Boolean(
         (grabbedPieceSquare && grabbedPieceGroup) || (gestureAnim && gestureAnim.progress < 0.68),
       );
-      const humanGripTarget = humanCarrying ? 0.94 : activeGesture === "palm" ? 0.06 : 0.22;
+      const humanGripTarget = humanEmotePose
+        ? humanEmotePose.grip
+        : humanCarrying
+          ? 0.94
+          : activeGesture === "palm"
+            ? 0.06
+            : 0.22;
       humanGrip += (humanGripTarget - humanGrip) * (1 - Math.exp(-12 * deltaSeconds));
       humanSetGrip(humanGrip);
       const humanRotLerp = 1 - Math.exp(-9 * deltaSeconds);
@@ -3635,6 +3730,15 @@ robotDir.subVectors(robotHand.position, robotShoulder.position);
         (activeGesture === "palm" ? -0.12 : humanCarrying ? 0.14 : -0.04) + humanWrist.velPitch,
         humanRotLerp,
       );
+      if (humanEmotePose) {
+        const emoteRot = 1 - Math.exp(-12 * deltaSeconds);
+        humanHand.rotation.x +=
+          (humanEmotePose.handRot.x - humanHand.rotation.x) * emoteRot;
+        humanHand.rotation.y +=
+          (humanEmotePose.handRot.y - humanHand.rotation.y) * emoteRot;
+        humanHand.rotation.z +=
+          (humanEmotePose.handRot.z - humanHand.rotation.z) * emoteRot;
+      }
       humanHandMat.emissiveIntensity = Math.max(0, (humanGrip - 0.25) * 1.05);
       {
         humanDir.subVectors(humanHand.position, humanShoulder.position);
@@ -4052,6 +4156,7 @@ robotDir.subVectors(robotHand.position, robotShoulder.position);
         delete debugWindow.__sentio3dDebug;
       }
       cancelAnimationsRef.current = () => {};
+      triggerHumanEmoteRef.current = () => false;
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -4084,6 +4189,15 @@ robotDir.subVectors(robotHand.position, robotShoulder.position);
               Sentio AI ({ROBOT_EMOTE_LABELS[activeEmoteBanner.kind]}):
             </span>
             <span>{activeEmoteBanner.quip}</span>
+          </div>
+        ) : null}
+        {humanEmoteBanner ? (
+          <div className="pointer-events-none absolute bottom-20 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full border border-violet-400/50 bg-zinc-950/90 px-4 py-1.5 text-xs text-violet-100 shadow-lg backdrop-blur-md light:border-violet-400 light:bg-white/92 light:text-violet-800">
+            <span aria-hidden="true">{humanEmoteBanner.emoji}</span>
+            <span className="font-semibold text-violet-300 light:text-violet-700">
+              You:
+            </span>
+            <span>{humanEmoteBanner.label}</span>
           </div>
         ) : null}
         <div className="absolute top-4 left-4 z-20 flex gap-2 flex-wrap">
@@ -4201,6 +4315,34 @@ robotDir.subVectors(robotHand.position, robotShoulder.position);
           {/* eslint-disable-next-line react-hooks/refs */}
           <GameInfo moves={chessRef.current.history({ verbose: true })} />
         </div>
+        {!replayActive ? (
+          <div className="absolute bottom-4 left-4 z-20 flex max-w-[min(60vw,34rem)] flex-wrap items-center gap-1.5 rounded-lg border border-zinc-700/50 bg-black/55 p-2 backdrop-blur-sm max-sm:bottom-20 light:border-stone-300/80 light:bg-[#fffdf8]/85">
+            <span className="px-1 text-[10px] uppercase tracking-wider text-zinc-400 light:text-stone-600">
+              Emote
+            </span>
+            {HUMAN_EMOTES.map((emote) => (
+              <Button
+                key={emote.id}
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 px-2 text-[10px] text-zinc-200 light:text-stone-800"
+                title={`Play the ${emote.label.toLowerCase()} emote`}
+                onClick={() => {
+                  audioUnlockRef.current();
+                  if (triggerHumanEmoteRef.current(emote.id)) {
+                    onLocalEmote?.(emote.id);
+                  }
+                }}
+              >
+                <span aria-hidden="true" className="mr-1">
+                  {emote.emoji}
+                </span>
+                {emote.label}
+              </Button>
+            ))}
+          </div>
+        ) : null}
         <div className="absolute bottom-4 right-4 z-20 flex items-center gap-2 rounded-lg bg-black/50 px-3 py-2 border border-zinc-700/50 backdrop-blur-sm light:border-stone-300/80 light:bg-[#fffdf8]/85">
           <Badge variant={handActive ? "success" : "muted"}>
             {handActive ? `Hand · ${gestureLabel || "tracking"}` : "No hand"}
