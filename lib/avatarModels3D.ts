@@ -6,6 +6,10 @@ import {
   type HumanAvatarStyle,
   type RobotAvatarStyle,
 } from "./avatarStyles";
+import {
+  decorateHumanAvatar,
+  decorateRobotAvatar,
+} from "./avatarCharacters3D";
 
 /**
  * Cached procedural CanvasTextures (browser-only; safely returns null in Node/SSR/Vitest).
@@ -1574,6 +1578,7 @@ export function createRobot(
       visor,
     },
   };
+  decorateRobotAvatar(group, style);
   group.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
       obj.castShadow = true;
@@ -2452,6 +2457,7 @@ export function createHuman(
       eyeR,
     },
   };
+  decorateHumanAvatar(group, style);
   group.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
       obj.castShadow = true;

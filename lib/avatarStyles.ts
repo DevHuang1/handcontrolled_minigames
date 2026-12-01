@@ -2,14 +2,16 @@
  * Avatar catalogue for the 3D arena.
  *
  * The player and opponent rigs are procedural (see lib/avatarModels3D.ts), so a
- * "model" here is a complete palette that repaints the character while keeping
- * the animation contract identical: the player's hand follows the tracked hand
- * and the opponent keeps the visor/antenna emote rig. This avoids shipping
- * multiple external GLB rigs and keeps the gesture choreography stable.
+ * "model" here is a character preset: a palette plus a decoration layer
+ * (helmet, robe, visor, flight rig, armour...) applied by
+ * lib/avatarCharacters3D.ts. The animation contract stays identical: the
+ * player's hand follows the tracked hand and the opponent keeps the
+ * visor/antenna emote rig. This gives distinct silhouettes without shipping
+ * multiple external GLB rigs or destabilising the gesture choreography.
  */
 
-export type HumanAvatarStyle = "classic" | "crimson" | "jade" | "midnight";
-export type RobotAvatarStyle = "sentio" | "ember" | "nova" | "chrome";
+export type HumanAvatarStyle = "classic" | "knight" | "scholar" | "cyber";
+export type RobotAvatarStyle = "sentio" | "titan" | "oracle" | "scout";
 
 export type AvatarStyles = {
   player: HumanAvatarStyle;
@@ -39,22 +41,22 @@ export const HUMAN_AVATAR_OPTIONS: AvatarOption<HumanAvatarStyle>[] = [
     swatches: ["#1e3f9e", "#e2a882", "#221610"],
   },
   {
-    id: "crimson",
-    label: "Crimson",
-    blurb: "Deep red suit, warm brown skin, jet hair.",
-    swatches: ["#8f1d2c", "#b97a5a", "#120d0a"],
+    id: "knight",
+    label: "Knight",
+    blurb: "Crimson cape, steel helmet, pauldrons and visor slit.",
+    swatches: ["#6b7480", "#8f1d2c", "#d4af37"],
   },
   {
-    id: "jade",
-    label: "Jade",
-    blurb: "Emerald suit, light skin, blond hair.",
-    swatches: ["#0f5132", "#f0c8a8", "#d9b26f"],
+    id: "scholar",
+    label: "Scholar",
+    blurb: "Jade robe, wide-brim hat, beard and round glasses.",
+    swatches: ["#0f5132", "#d9b26f", "#d4af37"],
   },
   {
-    id: "midnight",
-    label: "Midnight",
-    blurb: "Charcoal suit, deep skin, black hair.",
-    swatches: ["#111827", "#8d5a44", "#0b0b0d"],
+    id: "cyber",
+    label: "Cyber",
+    blurb: "Midnight techwear, glowing visor, headset and backpack.",
+    swatches: ["#111827", "#60a5fa", "#22d3ee"],
   },
 ];
 
@@ -66,21 +68,21 @@ export const ROBOT_AVATAR_OPTIONS: AvatarOption<RobotAvatarStyle>[] = [
     swatches: ["#d9e2ec", "#22d3ee", "#67d8ef"],
   },
   {
-    id: "ember",
-    label: "Ember",
-    blurb: "Scorched shell with copper trim and amber glow.",
+    id: "titan",
+    label: "Titan",
+    blurb: "Ember heavy armour, horned helm, chest plate and thrusters.",
     swatches: ["#3b2a22", "#c98b5a", "#f59e0b"],
   },
   {
-    id: "nova",
-    label: "Nova",
-    blurb: "Violet shell with magenta visor and core.",
+    id: "oracle",
+    label: "Oracle",
+    blurb: "Nova halo, floating rings, crest and translucent robe panels.",
     swatches: ["#2a2338", "#a78bfa", "#d946ef"],
   },
   {
-    id: "chrome",
-    label: "Chrome",
-    blurb: "Polished chrome with gold trim and white glow.",
+    id: "scout",
+    label: "Scout",
+    blurb: "Chrome antenna array, winglets and a wide glowing visor bar.",
     swatches: ["#f1f5f9", "#eab308", "#ffffff"],
   },
 ];
@@ -196,7 +198,7 @@ export const HUMAN_AVATAR_PALETTES: Record<
     iris: 0x3b2316,
     lip: 0xa65858,
   },
-  crimson: {
+  knight: {
     skin: 0xb97a5a,
     skinFace: 0xc98a68,
     skinShade: 0x9a6248,
@@ -221,7 +223,7 @@ export const HUMAN_AVATAR_PALETTES: Record<
     iris: 0x5b3a24,
     lip: 0x8f3f45,
   },
-  jade: {
+  scholar: {
     skin: 0xf0c8a8,
     skinFace: 0xf6d4b8,
     skinShade: 0xd6a888,
@@ -246,7 +248,7 @@ export const HUMAN_AVATAR_PALETTES: Record<
     iris: 0x2f6f4f,
     lip: 0xb06a63,
   },
-  midnight: {
+  cyber: {
     skin: 0x8d5a44,
     skinFace: 0x9d6a52,
     skinShade: 0x744632,
@@ -293,7 +295,7 @@ export const ROBOT_AVATAR_PALETTES: Record<
     visorGlow: 0xcffafe,
     visorGlowEmissive: 0x22d3ee,
   },
-  ember: {
+  titan: {
     shell: 0x3b2a22,
     shellAccent: 0x5a3b2a,
     trim: 0xc98b5a,
@@ -309,7 +311,7 @@ export const ROBOT_AVATAR_PALETTES: Record<
     visorGlow: 0xfed7aa,
     visorGlowEmissive: 0xfb923c,
   },
-  nova: {
+  oracle: {
     shell: 0x2a2338,
     shellAccent: 0x3b2f52,
     trim: 0xa78bfa,
@@ -325,7 +327,7 @@ export const ROBOT_AVATAR_PALETTES: Record<
     visorGlow: 0xfae8ff,
     visorGlowEmissive: 0xd946ef,
   },
-  chrome: {
+  scout: {
     shell: 0xf1f5f9,
     shellAccent: 0xd6dee9,
     trim: 0xeab308,

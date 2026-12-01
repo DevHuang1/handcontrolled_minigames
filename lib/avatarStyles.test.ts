@@ -34,14 +34,14 @@ describe("avatarStyles", () => {
       DEFAULT_AVATAR_STYLES,
     );
     expect(
-      parseAvatarStyles({ player: "jade", opponent: "nova" }),
-    ).toEqual({ player: "jade", opponent: "nova" });
+      parseAvatarStyles({ player: "scholar", opponent: "oracle" }),
+    ).toEqual({ player: "scholar", opponent: "oracle" });
     expect(
-      parseAvatarStyles(JSON.stringify({ player: "crimson", opponent: "ember" })),
-    ).toEqual({ player: "crimson", opponent: "ember" });
+      parseAvatarStyles(JSON.stringify({ player: "knight", opponent: "titan" })),
+    ).toEqual({ player: "knight", opponent: "titan" });
     // A partial payload keeps the valid half and defaults the other.
-    expect(parseAvatarStyles({ player: "midnight" })).toEqual({
-      player: "midnight",
+    expect(parseAvatarStyles({ player: "cyber" })).toEqual({
+      player: "cyber",
       opponent: "sentio",
     });
   });
@@ -49,8 +49,8 @@ describe("avatarStyles", () => {
   it("guards style IDs", () => {
     expect(isHumanAvatarStyle("classic")).toBe(true);
     expect(isHumanAvatarStyle("sentio")).toBe(false);
-    expect(isRobotAvatarStyle("chrome")).toBe(true);
-    expect(isRobotAvatarStyle("jade")).toBe(false);
+    expect(isRobotAvatarStyle("scout")).toBe(true);
+    expect(isRobotAvatarStyle("scholar")).toBe(false);
     expect(isRobotAvatarStyle(null)).toBe(false);
   });
 });

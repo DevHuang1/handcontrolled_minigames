@@ -31,8 +31,8 @@ async function enter3DArena(page: import("@playwright/test").Page) {
   await page.goto("/?e2e=1");
   await page.waitForLoadState("domcontentloaded");
   await page.waitForTimeout(1500);
-  // The 3D arena is entered via the controller panel's "3D" tab.
-  await page.getByRole("button", { name: "3D", exact: true }).click({ force: true });
+  // The 3D arena is entered via the controller panel's "3D Arena" tab.
+  await page.getByRole("button", { name: /3D Arena/ }).click({ force: true });
   await expect(page.getByRole("button", { name: "Exit 3D" })).toBeVisible({ timeout: 15_000 });
   await expect.poll(async () => page.locator("canvas").count()).toBeGreaterThan(0);
 }
@@ -93,10 +93,10 @@ test.describe("3D arena", () => {
     const studio = page.getByRole("dialog", { name: "Avatar studio" });
     await expect(studio).toBeVisible();
 
-    const ember = studio.getByRole("button", { name: /Ember/ });
-    await expect(ember).toHaveAttribute("aria-pressed", "false");
-    await ember.click();
-    await expect(ember).toHaveAttribute("aria-pressed", "true");
+    const titan = studio.getByRole("button", { name: /Titan/ });
+    await expect(titan).toHaveAttribute("aria-pressed", "false");
+    await titan.click();
+    await expect(titan).toHaveAttribute("aria-pressed", "true");
 
     // The studio lives outside the arena, so it survives the model rebuild.
     await studio.getByLabel("Close avatar studio").click();
