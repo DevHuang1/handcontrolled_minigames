@@ -52,5 +52,12 @@ backend/__pycache__/
 playwright-report/
 # scratch renders and drafts
 /tmp/
+
+# presentation deck builders
+/.presentation-build/
+/.presentation-light/
+/.sentio-orange-build/
+*.pptx
+*.pptx.inspect.ndjson
 # Patched SWI-Prolog dylibs (rebuilt by backend/start-backend.sh)
 backend/lib/
