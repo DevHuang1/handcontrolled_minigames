@@ -6,7 +6,6 @@ import type { MinimaxSearchNode, MinimaxTrace } from "@/lib/minimax";
 import type { MctsSearchNode } from "@/lib/mcts";
 import { AgentStrategy, AgentTrace } from "@/lib/agents";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 
 type AgentsGraph3DProps = {
@@ -18,6 +17,7 @@ type AgentsGraph3DProps = {
   highlightAgentId?: AgentStrategy;
   highlightFilterActive?: boolean;
   onSelectNode: (agentId: AgentStrategy, nodeId: string) => void;
+  theme?: "dark" | "light";
 };
 
 type LayoutNode = MinimaxSearchNode & {
@@ -40,6 +40,22 @@ type OverviewEdge = {
 
 const COLUMN_SPACING = 10.5;
 
+/** Plain-language names for the four strategy agents. */
+const BEGINNER_AGENT_LABELS: Record<AgentStrategy, string> = {
+  materialist: "PIECE HUNTER",
+  positional: "SPACE BUILDER",
+  defender: "KING GUARD",
+  tactician: "ATTACK FINDER",
+};
+
+/** Friendly names for the four MCTS stages. */
+const MCTS_PHASE_LABELS: Record<string, string> = {
+  selection: "choosing",
+  expansion: "adding ideas",
+  simulation: "playing it out",
+  backpropagation: "updating scores",
+};
+
 function isMctsNode(
   node: MinimaxSearchNode | MctsSearchNode | null,
 ): node is MctsSearchNode {
@@ -52,43 +68,73 @@ function isMctsNode(
   );
 }
 
-function createParticleField(agentColorHex: number): THREE.Points {
-  const count = 14;
-  const positions = new Float32Array(count * 3);
-  const velocities = Array.from({ length: count }, () => new THREE.Vector3());
-  const phases = Array.from(
-    { length: count },
-    () => Math.random() * Math.PI * 2,
-  );
-  for (let index = 0; index < count; index++) {
-    const offset = index * 3;
-    const angle = phases[index];
-    const radius = 0.18 + Math.random() * 0.16;
-    positions[offset] = Math.cos(angle) * radius;
-    positions[offset + 1] = (Math.random() - 0.5) * 0.18;
-    positions[offset + 2] = Math.sin(angle) * radius;
-    velocities[index].set(
-      Math.cos(angle) * 0.08,
-      0.12 + Math.random() * 0.08,
-      Math.sin(angle) * 0.08,
-    );
+/**
+ * Darken vivid graph colors for the cream light theme so nodes, edges and
+ * labels keep their contrast against the page instead of washing out.
+ */
+function toneHex(hex: number, isLight: boolean): number {
+  if (!isLight) return hex;
+  const r = Math.round(((hex >> 16) & 0xff) * 0.68);
+  const g = Math.round(((hex >> 8) & 0xff) * 0.68);
+  const b = Math.round((hex & 0xff) * 0.68);
+  return (r << 16) | (g << 8) | b;
+}
+
+function toneCss(color: string, isLight: boolean): string {
+  if (!isLight) return color;
+  const parsed = Number.parseInt(color.replace("#", ""), 16);
+  if (!Number.isFinite(parsed)) return color;
+  return `#${toneHex(parsed, true).toString(16).padStart(6, "0")}`;
+}
+
+/**
+ * Flat, camera-facing text used for the graph's orientation labels. Keeping
+ * labels in the scene (rather than an HTML overlay) means a column header
+ * stays attached to its agent while the camera orbits.
+ */
+function createTextSprite(
+  text: string,
+  color: string,
+  scale = 1,
+  opacity = 1,
+): THREE.Sprite {
+  const canvas = document.createElement("canvas");
+  const padding = 18;
+  const fontSize = 40;
+  const font = `600 ${fontSize}px "Geist Mono", ui-monospace, monospace`;
+  const measure = canvas.getContext("2d");
+  if (measure) measure.font = font;
+  const textWidth = measure?.measureText(text).width ?? text.length * 24;
+  const logicalWidth = Math.ceil(textWidth + padding * 2);
+  const logicalHeight = 68;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = logicalWidth * dpr;
+  canvas.height = logicalHeight * dpr;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, logicalWidth, logicalHeight);
+    ctx.font = font;
+    ctx.fillStyle = color;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, logicalWidth / 2, logicalHeight / 2);
   }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  const material = new THREE.PointsMaterial({
-    color: agentColorHex,
-    size: 0.07,
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.minFilter = THREE.LinearFilter;
+  const material = new THREE.SpriteMaterial({
+    map: texture,
     transparent: true,
-    opacity: 0,
-    blending: THREE.AdditiveBlending,
+    opacity,
     depthWrite: false,
-    sizeAttenuation: true,
+    depthTest: false,
   });
-  const particles = new THREE.Points(geometry, material);
-  particles.userData.velocities = velocities;
-  particles.userData.phases = phases;
-  particles.userData.baseColor = agentColorHex;
-  return particles;
+  const sprite = new THREE.Sprite(material);
+  const height = 0.58 * scale;
+  sprite.scale.set((logicalWidth / logicalHeight) * height, height, 1);
+  sprite.renderOrder = 20;
+  return sprite;
 }
 
 function centerLayerOnActive(
@@ -118,14 +164,14 @@ function makeLayout(
   }
 
   const nearby = trace.nodes.slice(
-    Math.max(0, focusIndex - 18),
-    focusIndex + 19,
+    Math.max(0, focusIndex - 12),
+    focusIndex + 13,
   );
   const principal = trace.nodes
     .filter((node) => node.status === "principal")
-    .slice(0, 12);
+    .slice(0, 8);
   const highlighted = highlightedNodeIds
-    ? trace.nodes.filter((node) => highlightedNodeIds.has(node.id)).slice(0, 24)
+    ? trace.nodes.filter((node) => highlightedNodeIds.has(node.id)).slice(0, 16)
     : [];
   const candidates = [
     ...focusIds,
@@ -138,7 +184,7 @@ function makeLayout(
   const selected = new Map<string, MinimaxSearchNode>();
   for (const node of candidates) selected.set(node.id, node);
   for (const node of trace.nodes) {
-    if (selected.size >= 64) break;
+    if (selected.size >= 30) break;
     if (!selected.has(node.id)) selected.set(node.id, node);
   }
   if (active && !selected.has(active.id)) selected.set(active.id, active);
@@ -156,6 +202,9 @@ function makeLayout(
       if (b.id === active?.id) return 1;
       if (a.status === "principal") return -1;
       if (b.status === "principal") return 1;
+      const aVisits = isMctsNode(a) ? a.visits : 0;
+      const bVisits = isMctsNode(b) ? b.visits : 0;
+      if (aVisits !== bVisits) return bVisits - aVisits;
       return a.id.localeCompare(b.id);
     });
     const activeFirst = layer.filter(
@@ -165,7 +214,7 @@ function makeLayout(
       (node) => node.id !== active?.id && node.status !== "principal",
     );
     const compactLayer = centerLayerOnActive(
-      [...activeFirst, ...remaining].slice(0, 12),
+      [...activeFirst, ...remaining].slice(0, 4),
       active?.id,
     );
     const spacing = compactLayer.length > 8 ? 1.0 : 1.15;
@@ -283,14 +332,15 @@ export default function AgentsGraph3D({
   highlightAgentId,
   highlightFilterActive = false,
   onSelectNode,
+  theme = "dark",
 }: AgentsGraph3DProps) {
+  const isLight = theme === "light";
   const containerRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const graphGroupRef = useRef<THREE.Group | null>(null);
   const nodeMeshesRef = useRef(new Map<string, THREE.Mesh>());
-  const particleSystemsRef = useRef(new Map<string, THREE.Points>());
   const glowRingsRef = useRef(new Map<string, THREE.Mesh>());
   const placedLayoutRef = useRef<PlacedNode[]>([]);
   const activeNodeKeysRef = useRef<ReadonlySet<string>>(new Set());
@@ -306,7 +356,7 @@ export default function AgentsGraph3D({
   const cameraPanRef = useRef<((x: number, y: number) => void) | null>(null);
   const lastFramedAgentsRef = useRef<unknown>(null);
   const [hoveredNodeKey, setHoveredNodeKey] = useState<string | null>(null);
-  const [zoomRadius, setZoomRadius] = useState(18);
+  const [zoomRadius, setZoomRadius] = useState(42);
 
   useEffect(() => {
     onSelectNodeRef.current = onSelectNode;
@@ -343,7 +393,7 @@ export default function AgentsGraph3D({
     scene.background = new THREE.Color(0x070b16);
     scene.fog = new THREE.Fog(0x070b16, 40, 90);
     const camera = new THREE.PerspectiveCamera(44, 1, 0.1, 200);
-    camera.position.set(0, 1.75, 42);
+    camera.position.set(0, 2.4, 42);
     camera.lookAt(0, 0, 0);
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -353,11 +403,15 @@ export default function AgentsGraph3D({
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     renderer.setClearAlpha(0);
     container.appendChild(renderer.domElement);
-    scene.add(new THREE.AmbientLight(0x9fb9ff, 1.1));
+    const ambient = new THREE.AmbientLight(0x9fb9ff, 1.1);
+    ambient.name = "graph-ambient";
+    scene.add(ambient);
     const key = new THREE.DirectionalLight(0x67e8f9, 2.1);
+    key.name = "graph-key";
     key.position.set(4, 8, 8);
     scene.add(key);
     const rim = new THREE.PointLight(0xfbbf24, 1.2, 50);
+    rim.name = "graph-rim";
     rim.position.set(-5, 1, 4);
     scene.add(rim);
     const graphGroup = new THREE.Group();
@@ -373,12 +427,12 @@ export default function AgentsGraph3D({
     let lastX = 0;
     let lastY = 0;
     let theta = 0;
-    let phi = 0.08;
+    let phi = 0.12;
     let radius = 42;
     let panX = 0;
     let panY = 0;
     let targetTheta = 0;
-    let targetPhi = 0.08;
+    let targetPhi = 0.12;
     let targetRadius = 42;
     let targetPanX = 0;
     let targetPanY = 0;
@@ -464,13 +518,13 @@ export default function AgentsGraph3D({
       const fitX = maxX / (targetFill * tanH);
       const fitY = maxY / (targetFill * tanV);
       targetTheta = 0;
-      targetPhi = 0.08;
+      targetPhi = 0.12;
       theta = 0;
-      phi = 0.08;
+      phi = 0.12;
       clampPan(0, 0);
       panX = 0;
       panY = 0;
-      targetRadius = Math.max(fitX, fitY);
+      targetRadius = Math.max(fitX, fitY, 16);
       radius = targetRadius;
       setZoomRadius(targetRadius);
     };
@@ -497,7 +551,7 @@ export default function AgentsGraph3D({
       panY += (targetPanY - panY) * kMove;
       camera.position.set(
         panX + Math.sin(theta) * Math.cos(phi) * radius,
-        panY + 1.5 + Math.sin(phi) * radius * 0.38,
+        panY + 1.8 + Math.sin(phi) * radius * 0.38,
         Math.cos(theta) * Math.cos(phi) * radius,
       );
       camera.lookAt(panX, panY, 0);
@@ -550,36 +604,6 @@ export default function AgentsGraph3D({
               ? 0.12
               : ((mesh.userData.baseOpacity as number) ?? 0.94);
 
-        const particles = particleSystemsRef.current.get(nodeKey);
-        if (particles) {
-          const particleMaterial = particles.material as THREE.PointsMaterial;
-          const particleTarget = isSelected
-            ? 0.95
-            : isActive
-              ? 0.78
-              : isHovered
-                ? 0.42
-                : 0.04;
-          particleMaterial.opacity +=
-            (particleTarget - particleMaterial.opacity) *
-            Math.min(1, delta * 8);
-          particles.rotation.y += delta * (isActive || isSelected ? 1.8 : 0.35);
-          particles.rotation.x =
-            Math.sin(
-              now * 0.0014 + ((particles.userData.phaseOffset as number) ?? 0),
-            ) * 0.16;
-          const positionAttribute = particles.geometry.getAttribute(
-            "position",
-          ) as THREE.BufferAttribute;
-          const velocities = particles.userData.velocities as THREE.Vector3[];
-          for (let index = 0; index < velocities.length; index++) {
-            const currentY =
-              positionAttribute.getY(index) + velocities[index].y * delta;
-            positionAttribute.setY(index, currentY > 0.62 ? -0.2 : currentY);
-          }
-          positionAttribute.needsUpdate = true;
-        }
-
         const ring = glowRingsRef.current.get(nodeKey);
         if (ring) {
           const ringMaterial = ring.material as THREE.MeshBasicMaterial;
@@ -589,7 +613,9 @@ export default function AgentsGraph3D({
               ? 0.58
               : isHovered
                 ? 0.28
-                : 0.04;
+                : ring.userData.isPrincipal
+                  ? 0.2
+                  : 0.04;
           ringMaterial.opacity +=
             (ringTarget - ringMaterial.opacity) * Math.min(1, delta * 10);
           ring.rotation.z += delta * (isActive || isSelected ? 1.2 : 0.22);
@@ -620,7 +646,7 @@ export default function AgentsGraph3D({
       const height = container.clientHeight || 420;
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
-      renderer.setSize(width, height, false);
+      renderer.setSize(width, height);
     };
     const observer = new ResizeObserver(resize);
     observer.observe(container);
@@ -651,6 +677,40 @@ export default function AgentsGraph3D({
     };
   }, []);
 
+  // The renderer/scene are created once; theme changes only need to repaint
+  // the background, fog and lights. Rebuilding the scene here would drop the
+  // graph and reset the camera.
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    const light = theme === "light";
+    const background = light ? 0xf8f4e9 : 0x070b16;
+    scene.background = new THREE.Color(background);
+    scene.fog = new THREE.Fog(background, 40, 90);
+
+    const ambient = scene.getObjectByName("graph-ambient") as
+      | THREE.AmbientLight
+      | undefined;
+    if (ambient) {
+      ambient.color.set(light ? 0xfff7e8 : 0x9fb9ff);
+      ambient.intensity = light ? 1.5 : 1.1;
+    }
+    const key = scene.getObjectByName("graph-key") as
+      | THREE.DirectionalLight
+      | undefined;
+    if (key) {
+      key.color.set(light ? 0xffffff : 0x67e8f9);
+      key.intensity = light ? 2.2 : 2.1;
+    }
+    const rim = scene.getObjectByName("graph-rim") as
+      | THREE.PointLight
+      | undefined;
+    if (rim) {
+      rim.color.set(light ? 0xf59e0b : 0xfbbf24);
+      rim.intensity = light ? 0.8 : 1.2;
+    }
+  }, [theme]);
+
   useEffect(() => {
     const group = graphGroupRef.current;
     if (!group) return;
@@ -670,7 +730,6 @@ export default function AgentsGraph3D({
     });
     group.clear();
     nodeMeshesRef.current.clear();
-    particleSystemsRef.current.clear();
     glowRingsRef.current.clear();
     if (!agents || agents.length === 0) {
       placedLayoutRef.current = [];
@@ -703,16 +762,19 @@ export default function AgentsGraph3D({
     // trace itself changes — not several times per second during playback.
     const activeKeys = activeNodeKeysRef.current;
     const selectedKey = selectedNodeKeyRef.current;
+    const principalColor = toneHex(0xfbbf24, isLight);
 
     for (const entry of placed) {
-      const agentColor =
+      const agentColor = toneHex(
         entry.agentId === "materialist"
           ? 0xf472b6
           : entry.agentId === "positional"
             ? 0x34d399
             : entry.agentId === "defender"
               ? 0x38bdf8
-              : 0xfbbf24;
+              : 0xfbbf24,
+        isLight,
+      );
       const node = entry.node;
       for (const childId of node.children) {
         const childEntry = byKey.get(`${entry.agentId}::${childId}`);
@@ -731,28 +793,34 @@ export default function AgentsGraph3D({
           activeKeys.has(childEntry.key) ||
           selectedKey === entry.key ||
           selectedKey === childEntry.key;
+        const principalEdge =
+          node.status === "principal" &&
+          childEntry.node.status === "principal";
+        const baseOpacity = principalEdge ? 0.55 : 0.3;
         const edge = new THREE.Line(
           geometry,
           new THREE.LineBasicMaterial({
-            color: agentColor,
+            color: principalEdge ? principalColor : agentColor,
             transparent: true,
-            opacity: hotEdge ? 0.72 : 0.3,
+            opacity: hotEdge ? 0.85 : baseOpacity,
           }),
         );
         edge.userData.hotEdge = hotEdge;
-        edge.userData.baseOpacity = 0.3;
+        edge.userData.baseOpacity = baseOpacity;
         group.add(edge);
       }
     }
     for (const entry of placed) {
-      const agentColor =
+      const agentColor = toneHex(
         entry.agentId === "materialist"
           ? 0xf472b6
           : entry.agentId === "positional"
             ? 0x34d399
             : entry.agentId === "defender"
               ? 0x38bdf8
-              : 0xfbbf24;
+              : 0xfbbf24,
+        isLight,
+      );
       const node = entry.node;
       const pruned = node.status === "pruned";
       const baseOpacity = pruned ? 0.4 : 0.94;
@@ -777,19 +845,13 @@ export default function AgentsGraph3D({
       group.add(mesh);
 
       const isHot = activeKeys.has(entry.key) || selectedKey === entry.key;
-      if (isHot || node.status === "principal" || pruned) {
-        const particles = createParticleField(agentColor);
-        particles.position.copy(mesh.position);
-        particles.userData.phaseOffset = Math.random() * Math.PI * 2;
-        particleSystemsRef.current.set(entry.key, particles);
-        group.add(particles);
-      }
+      const isPrincipal = node.status === "principal";
 
       const glowMaterial = new THREE.MeshBasicMaterial({
-        color: agentColor,
+        color: isPrincipal ? principalColor : agentColor,
         transparent: true,
-        opacity: isHot ? 0.56 : 0.04,
-        blending: THREE.AdditiveBlending,
+        opacity: isHot ? 0.56 : isPrincipal ? 0.22 : 0.04,
+        blending: isLight ? THREE.NormalBlending : THREE.AdditiveBlending,
         depthWrite: false,
         side: THREE.DoubleSide,
       });
@@ -804,10 +866,65 @@ export default function AgentsGraph3D({
       glowRing.position.copy(mesh.position);
       glowRing.rotation.x = Math.PI / 2;
       glowRing.userData.nodeKey = entry.key;
+      glowRing.userData.isPrincipal = isPrincipal;
       glowRingsRef.current.set(entry.key, glowRing);
       group.add(glowRing);
     }
-  }, [agents]);
+
+    // Orientation labels: columns are agents, rows are search depth. Keeping
+    // them inside the scene means they stay attached while the camera orbits.
+    if (placed.length > 0) {
+      const minX = Math.min(...placed.map((entry) => entry.node.graphX));
+      const maxX = Math.max(...placed.map((entry) => entry.node.graphX));
+      const maxY = Math.max(...placed.map((entry) => entry.node.graphY));
+      const depths = Array.from(
+        new Set(placed.map((entry) => entry.node.depth)),
+      ).sort((a, b) => a - b);
+
+      for (const depth of depths) {
+        const sample = placed.find((entry) => entry.node.depth === depth);
+        if (!sample) continue;
+        const labelText =
+          depth === 0 ? "START" : depth === 1 ? "+1 MOVE" : `+${depth} MOVES`;
+        const label = createTextSprite(
+          labelText,
+          isLight ? "#0f766e" : "#a5f3fc",
+          0.72,
+          0.75,
+        );
+        label.position.set(minX - 2.4, sample.node.graphY, 0);
+        group.add(label);
+
+        const guide = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(minX - 0.9, sample.node.graphY, -1.1),
+            new THREE.Vector3(maxX + 0.9, sample.node.graphY, -1.1),
+          ]),
+          new THREE.LineBasicMaterial({
+            color: isLight ? 0x0f766e : 0x67e8f9,
+            transparent: true,
+            opacity: isLight ? 0.12 : 0.08,
+            depthWrite: false,
+          }),
+        );
+        guide.userData.baseOpacity = isLight ? 0.12 : 0.08;
+        group.add(guide);
+      }
+
+      agents.forEach((entry, agentIndex) => {
+        const agentX =
+          (agentIndex - (agents.length - 1) / 2) * COLUMN_SPACING;
+        const label = createTextSprite(
+          BEGINNER_AGENT_LABELS[entry.agent.id],
+          toneCss(entry.agent.color, isLight),
+          0.9,
+          0.95,
+        );
+        label.position.set(agentX, maxY + 0.9, 0);
+        group.add(label);
+      });
+    }
+  }, [agents, isLight]);
 
   const agentById = useMemo(
     () => new Map(agents.map((entry) => [entry.agent.id, entry])),
@@ -893,283 +1010,307 @@ export default function AgentsGraph3D({
   );
 
   return (
-    <div className="ai-graph-shell relative h-[clamp(320px,52vh,460px)] overflow-hidden rounded-xl border border-cyan-500/25 bg-[#070b16] shadow-2xl">
-      <div
-        ref={containerRef}
-        className="absolute inset-0"
-        aria-label="3D minimax decision tree"
-      />
-      <div className="pointer-events-none absolute left-3 top-3 rounded-lg border border-zinc-700/70 bg-black/45 px-3 py-2 text-[10px] text-zinc-300 backdrop-blur-sm">
-        <div className="font-semibold text-cyan-200">
-          {algorithm === "mcts"
-            ? "3D MCTS rollout graph"
-            : "3D minimax decision graph"}
+    <div
+      className="ai-graph-shell flex flex-col overflow-hidden rounded-xl border border-cyan-500/25 bg-[#070b16] shadow-2xl light:border-teal-500/30 light:bg-[#f8f4e9]"
+      data-graph-algorithm={algorithm}
+    >
+      {/* Toolbar sits above the canvas so it never covers the graph. */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-cyan-400/15 px-3 py-1.5 light:border-teal-300/50">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-cyan-200 light:text-teal-800">
+            3D search tree
+          </span>
+          <span className="hidden truncate text-[9px] text-zinc-500 sm:inline light:text-stone-600">
+            drag to orbit · wheel to zoom
+          </span>
         </div>
-        <div className="mt-1 text-zinc-500">
-          4 agents searching the same position in parallel · drag to orbit ·
-          wheel to zoom
-        </div>
-      </div>
-      <div
-        className="absolute left-1/2 top-3 hidden -translate-x-1/2 items-center gap-1 rounded-lg border border-cyan-400/25 bg-zinc-950/85 p-1.5 shadow-xl backdrop-blur-md md:flex"
-        aria-label="3D graph navigation controls"
-      >
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Zoom out graph"
-          onClick={() => cameraZoomRef.current?.(2)}
-          className="h-7 w-7 text-cyan-200 hover:bg-cyan-400/10"
+        <div
+          className="flex shrink-0 items-center gap-1 rounded-lg border border-cyan-400/25 bg-zinc-950/85 p-1 light:border-teal-300/70 light:bg-[#fffdf8]/85"
+          aria-label="3D graph navigation controls"
         >
-          −
-        </Button>
-        <span
-          className="min-w-14 text-center font-mono text-[10px] text-cyan-200"
-          aria-live="polite"
-        >
-          {zoomRadius.toFixed(1)}×
-        </span>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Zoom in graph"
-          onClick={() => cameraZoomRef.current?.(-2)}
-          className="h-7 w-7 text-cyan-200 hover:bg-cyan-400/10"
-        >
-          +
-        </Button>
-        <span className="mx-0.5 h-4 w-px bg-zinc-700" />
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Pan graph left"
-          onClick={() => cameraPanRef.current?.(-0.65, 0)}
-          className="h-7 w-7 text-zinc-300 hover:bg-zinc-800"
-        >
-          ←
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Pan graph up"
-          onClick={() => cameraPanRef.current?.(0, 0.5)}
-          className="h-7 w-7 text-zinc-300 hover:bg-zinc-800"
-        >
-          ↑
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Pan graph down"
-          onClick={() => cameraPanRef.current?.(0, -0.5)}
-          className="h-7 w-7 text-zinc-300 hover:bg-zinc-800"
-        >
-          ↓
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Pan graph right"
-          onClick={() => cameraPanRef.current?.(0.65, 0)}
-          className="h-7 w-7 text-zinc-300 hover:bg-zinc-800"
-        >
-          →
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          aria-label="Reset graph camera"
-          onClick={() => cameraResetRef.current?.()}
-          className="ml-0.5 h-7 text-[10px] text-amber-200 hover:bg-amber-400/10"
-        >
-          Reset
-        </Button>
-      </div>
-      <div className="pointer-events-none absolute bottom-3 left-3 hidden flex-wrap gap-1.5 text-[9px] sm:flex">
-        {agents.map((entry) => (
-          <Badge
-            key={entry.agent.id}
-            variant="outline"
-            className="gap-1 bg-zinc-950/70 text-zinc-300"
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Zoom out graph"
+            onClick={() => cameraZoomRef.current?.(2)}
+            className="h-7 w-7 text-cyan-200 hover:bg-cyan-400/10 light:text-teal-800 light:hover:bg-teal-600/10"
           >
-            <span
-              className="h-2 w-2 rounded-full"
-              style={{ backgroundColor: entry.agent.color }}
-            />
-            {entry.agent.name}
-          </Badge>
-        ))}
-      </div>
-      <Card className="pointer-events-none absolute bottom-3 right-3 w-56 max-w-[240px] border-cyan-300/40 bg-cyan-950/75 shadow-lg">
-        <CardContent className="p-2.5 text-[10px]">
-          <div className="mb-1 font-semibold uppercase tracking-wider text-cyan-200">
-            Agents in parallel
-          </div>
-          {agents.map((entry, index) => {
-            const node =
-              entry.trace.nodes[
-                activeIndexes[index] % Math.max(1, entry.trace.nodes.length)
-              ] ?? null;
-            return (
-              <div
-                key={entry.agent.id}
-                className="flex items-center justify-between gap-2 font-mono"
-              >
-                <span className="flex items-center gap-1.5">
-                  <span
-                    className="h-2 w-2 rounded-full"
-                    style={{ backgroundColor: entry.agent.color }}
-                  />
-                  <span className="text-zinc-300">{entry.agent.name}</span>
-                </span>
-                <span className="text-white">{node?.san ?? "root"}</span>
-              </div>
-            );
-          })}
-        </CardContent>
-      </Card>
-      <div
-        className="absolute bottom-3 left-1/2 w-[min(420px,calc(100%-24px))] -translate-x-1/2 rounded-lg border border-cyan-400/25 bg-zinc-950/85 p-2 shadow-xl backdrop-blur-md"
-        aria-label="AI Lab graph overview navigator"
-      >
-        <div className="mb-1.5 flex items-center justify-between gap-2 text-[9px]">
-          <span className="font-semibold uppercase tracking-wider text-cyan-200">
-            Overview
+            −
+          </Button>
+          <span
+            className="min-w-12 text-center font-mono text-[10px] text-cyan-200 light:text-teal-800"
+            aria-live="polite"
+          >
+            {Math.round((42 / Math.max(1, zoomRadius)) * 100)}%
           </span>
-          <span className="font-mono text-zinc-500">
-            4 agents · zoom {zoomRadius.toFixed(1)}×
-          </span>
-        </div>
-        <svg
-          viewBox="0 0 368 84"
-          className="h-[84px] w-full rounded border border-cyan-400/10 bg-[#0a1120]"
-          role="img"
-          aria-label="Search tree overview"
-        >
-          {overviews.map((overview, column) => (
-            <g key={overview.agentId} transform={`translate(${column * 92} 0)`}>
-              {overview.edges.map((edge) => (
-                <line
-                  key={`${edge.from.node.id}-${edge.to.node.id}`}
-                  x1={edge.from.x}
-                  y1={edge.from.y}
-                  x2={edge.to.x}
-                  y2={edge.to.y}
-                  stroke={overview.color}
-                  strokeWidth="0.6"
-                  opacity="0.4"
-                />
-              ))}
-              {overview.nodes.map((overviewNode) => {
-                const isActive = overviewNode.node.id === overview.activeId;
-                return (
-                  <circle
-                    key={overviewNode.node.id}
-                    cx={overviewNode.x}
-                    cy={overviewNode.y}
-                    r={
-                      isActive
-                        ? 2.4
-                        : overviewNode.node.status === "pruned"
-                          ? 1.1
-                          : 1.5
-                    }
-                    fill={overview.color}
-                    stroke={isActive ? "#ffffff" : "none"}
-                    strokeWidth={isActive ? 1 : 0}
-                    opacity={isActive ? 1 : 0.72}
-                  />
-                );
-              })}
-            </g>
-          ))}
-        </svg>
-        <div className="mt-1.5 flex items-center justify-between gap-2">
-          <span className="text-[9px] text-zinc-500">
-            each column = one agent searching in parallel
-          </span>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Zoom in graph"
+            onClick={() => cameraZoomRef.current?.(-2)}
+            className="h-7 w-7 text-cyan-200 hover:bg-cyan-400/10 light:text-teal-800 light:hover:bg-teal-600/10"
+          >
+            +
+          </Button>
+          <span className="mx-0.5 h-4 w-px bg-zinc-700 light:bg-stone-300" />
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Pan graph left"
+            onClick={() => cameraPanRef.current?.(-0.65, 0)}
+            className="h-7 w-7 text-zinc-300 hover:bg-zinc-800 light:text-stone-700 light:hover:bg-stone-200"
+          >
+            ←
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Pan graph up"
+            onClick={() => cameraPanRef.current?.(0, 0.5)}
+            className="h-7 w-7 text-zinc-300 hover:bg-zinc-800 light:text-stone-700 light:hover:bg-stone-200"
+          >
+            ↑
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Pan graph down"
+            onClick={() => cameraPanRef.current?.(0, -0.5)}
+            className="h-7 w-7 text-zinc-300 hover:bg-zinc-800 light:text-stone-700 light:hover:bg-stone-200"
+          >
+            ↓
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Pan graph right"
+            onClick={() => cameraPanRef.current?.(0.65, 0)}
+            className="h-7 w-7 text-zinc-300 hover:bg-zinc-800 light:text-stone-700 light:hover:bg-stone-200"
+          >
+            →
+          </Button>
           <Button
             variant="outline"
             size="sm"
+            aria-label="Reset graph camera"
             onClick={() => cameraResetRef.current?.()}
-            className="h-6 px-1.5 py-0 text-[9px] text-cyan-200 hover:bg-cyan-400/10"
+            className="ml-0.5 h-7 text-[10px] text-amber-200 hover:bg-amber-400/10 light:text-amber-800 light:hover:bg-amber-500/10"
           >
-            Reset view
+            Reset
           </Button>
         </div>
       </div>
-      {detail ? (
-        <Card className="absolute right-3 top-3 w-56 max-w-[calc(100%-24px)] border-cyan-400/30 bg-zinc-950/90 shadow-xl light:bg-white/90 light:text-slate-700">
-          <CardContent className="p-3 text-[10px] text-zinc-300">
-            <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 font-mono text-sm font-bold text-cyan-200 light:text-cyan-800">
-                <span
-                  className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: detail.agent.color }}
-                />
-                {detail.node.san ?? "root"}
-              </span>
-              <span className="font-mono text-amber-200 light:text-amber-700">
-                {detail.node.score === null
-                  ? "—"
-                  : (detail.node.score / 100).toFixed(2)}
-              </span>
+
+      {/* The 3D canvas owns the full width and nothing is layered on top. */}
+      <div className="relative h-[clamp(360px,56vh,560px)]">
+        <div
+          ref={containerRef}
+          className="absolute inset-0"
+          aria-label="3D minimax decision tree"
+        />
+      </div>
+
+      {/* Supporting panels live below the canvas so they cannot cover it. */}
+      <div className="grid gap-2 border-t border-cyan-400/15 p-2 md:grid-cols-3 light:border-teal-300/50">
+        <div
+          className="rounded-lg border border-cyan-400/25 bg-zinc-950/85 p-2 light:border-teal-300/60 light:bg-[#f1ead9]/90"
+          aria-label="AI Lab graph overview navigator"
+        >
+          <div className="mb-1.5 flex items-center justify-between gap-2 text-[9px]">
+            <span className="font-semibold uppercase tracking-wider text-cyan-200 light:text-teal-800">
+              Overview
+            </span>
+            <span className="font-mono text-zinc-500 light:text-stone-600">
+              4 helpers · zoom {Math.round((42 / Math.max(1, zoomRadius)) * 100)}%
+            </span>
+          </div>
+          <svg
+            viewBox="0 0 368 84"
+            className="h-[84px] w-full rounded border border-cyan-400/10 bg-[#0a1120] light:border-teal-300/50 light:bg-[#f6f0e2]"
+            role="img"
+            aria-label="Search tree overview"
+          >
+            {overviews.map((overview, column) => (
+              <g key={overview.agentId} transform={`translate(${column * 92} 0)`}>
+                {overview.edges.map((edge) => (
+                  <line
+                    key={`${edge.from.node.id}-${edge.to.node.id}`}
+                    x1={edge.from.x}
+                    y1={edge.from.y}
+                    x2={edge.to.x}
+                    y2={edge.to.y}
+                    stroke={toneCss(overview.color, isLight)}
+                    strokeWidth="0.6"
+                    opacity="0.4"
+                  />
+                ))}
+                {overview.nodes.map((overviewNode) => {
+                  const isActive = overviewNode.node.id === overview.activeId;
+                  return (
+                    <circle
+                      key={overviewNode.node.id}
+                      cx={overviewNode.x}
+                      cy={overviewNode.y}
+                      r={
+                        isActive
+                          ? 2.4
+                          : overviewNode.node.status === "pruned"
+                            ? 1.1
+                            : 1.5
+                      }
+                      fill={toneCss(overview.color, isLight)}
+                      stroke={
+                        isActive ? (isLight ? "#1c1917" : "#ffffff") : "none"
+                      }
+                      strokeWidth={isActive ? 1 : 0}
+                      opacity={isActive ? 1 : 0.72}
+                    />
+                  );
+                })}
+              </g>
+            ))}
+          </svg>
+          <div className="mt-1.5 flex items-center justify-between gap-2">
+            <span className="text-[9px] text-zinc-500 light:text-stone-600">
+              each column = one AI helper
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => cameraResetRef.current?.()}
+              className="h-6 px-1.5 py-0 text-[9px] text-cyan-200 hover:bg-cyan-400/10 light:text-teal-800 light:hover:bg-teal-600/10"
+            >
+              Reset view
+            </Button>
+          </div>
+        </div>
+
+        <Card className="w-full border-cyan-300/40 bg-cyan-950/75 shadow-lg light:border-teal-300/70 light:bg-[#e8f3ee]/80">
+          <CardContent className="p-2.5 text-[10px]">
+            <div className="mb-0.5 font-semibold uppercase tracking-wider text-cyan-200 light:text-teal-800">
+              AI helpers
             </div>
-            <div className="mt-1 text-zinc-500">{detail.node.explanation}</div>
-            <div className="mt-1 font-mono text-[9px] text-zinc-400">
-              {detail.agent.name} · {detail.agent.tagline}
+            <div className="mb-1 text-[9px] normal-case tracking-normal text-zinc-500 light:text-stone-600">
+              Same position · different priorities
             </div>
-            {mctsNode ? (
-              <div className="mt-2 grid grid-cols-2 gap-1 border-y border-cyan-400/15 py-2 font-mono text-[9px]">
-                <span className="text-zinc-500">phase</span>
-                <span className="text-right text-cyan-200">{mctsNode.phase}</span>
-                <span className="text-zinc-500">visits</span>
-                <span className="text-right text-cyan-200">
-                  {mctsNode.visits}
-                </span>
-                <span className="text-zinc-500">win rate</span>
-                <span className="text-right text-emerald-200">
-                  {(mctsNode.winRate * 100).toFixed(0)}%
-                </span>
-                <span className="text-zinc-500">UCT</span>
-                <span className="text-right text-amber-200">
-                  {Number.isFinite(mctsNode.exploration)
-                    ? mctsNode.exploration.toFixed(2)
-                    : "∞"}
-                </span>
-              </div>
-            ) : null}
-            <div className="mt-3 border-t border-zinc-800 pt-2 light:border-slate-200">
-              <div className="mb-1 uppercase tracking-wider text-zinc-500">
-                Heuristic breakdown
-              </div>
-              <div className="space-y-1 font-mono">
-                <div className="flex justify-between">
-                  <span className="text-zinc-500">material</span>
-                  <span className="text-cyan-200 light:text-cyan-800">
-                    {detail.node.heuristics.material}
+            {agents.map((entry, index) => {
+              const node =
+                entry.trace.nodes[
+                  activeIndexes[index] % Math.max(1, entry.trace.nodes.length)
+                ] ?? null;
+              return (
+                <div
+                  key={entry.agent.id}
+                  className="flex items-center justify-between gap-2 font-mono"
+                  title={`${entry.agent.name} — ${entry.agent.tagline}`}
+                >
+                  <span className="flex items-center gap-1.5">
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{
+                        backgroundColor: toneCss(entry.agent.color, isLight),
+                      }}
+                    />
+                    <span className="text-zinc-300 light:text-stone-800">
+                      {BEGINNER_AGENT_LABELS[entry.agent.id]}
+                    </span>
+                  </span>
+                  <span className="text-white light:text-stone-900">
+                    {node?.san ?? "start"}
                   </span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-zinc-500">positional</span>
-                  <span className="text-emerald-200 light:text-emerald-800">
-                    {detail.node.heuristics.positional}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-zinc-500">king safety</span>
-                  <span className="text-amber-200 light:text-amber-800">
-                    {detail.node.heuristics.kingSafety}
-                  </span>
-                </div>
-              </div>
-              <div className="mt-2 text-[9px] text-zinc-500">
-                Hover or click any node to inspect its weighted evaluation.
-              </div>
-            </div>
+              );
+            })}
           </CardContent>
         </Card>
-      ) : null}
+
+        <Card className="w-full border-cyan-400/30 bg-zinc-950/90 shadow-lg light:border-teal-400/50 light:bg-[#fffdf8]/95 light:text-stone-800">
+          {detail ? (
+            <CardContent className="p-3 text-[10px] text-zinc-300 light:text-stone-800">
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 font-mono text-sm font-bold text-cyan-200 light:text-teal-800">
+                  <span
+                    className="h-2 w-2 rounded-full"
+                    style={{
+                      backgroundColor: toneCss(detail.agent.color, isLight),
+                    }}
+                  />
+                  {detail.node.san ?? "start"}
+                </span>
+                <span className="font-mono text-amber-200 light:text-amber-800">
+                  {detail.node.score === null
+                    ? "—"
+                    : (detail.node.score / 100).toFixed(2)}
+                </span>
+              </div>
+              <div className="mt-1 text-zinc-500 light:text-stone-600">{detail.node.explanation}</div>
+              <div className="mt-1 font-mono text-[9px] text-zinc-400 light:text-stone-600">
+                {detail.agent.name} · {detail.agent.tagline}
+              </div>
+              {mctsNode ? (
+                <div className="mt-2 grid grid-cols-2 gap-1 border-y border-cyan-400/15 py-2 font-mono text-[9px]">
+                  <span className="text-zinc-500 light:text-stone-600">stage</span>
+                  <span className="text-right text-cyan-200 light:text-teal-800">
+                    {MCTS_PHASE_LABELS[mctsNode.phase] ?? mctsNode.phase}
+                  </span>
+                  <span className="text-zinc-500 light:text-stone-600">tries</span>
+                  <span className="text-right text-cyan-200 light:text-teal-800">
+                    {mctsNode.visits}
+                  </span>
+                  <span className="text-zinc-500 light:text-stone-600">win chance</span>
+                  <span className="text-right text-emerald-200 light:text-emerald-800">
+                    {(mctsNode.winRate * 100).toFixed(0)}%
+                  </span>
+                  <span className="text-zinc-500 light:text-stone-600">explore score</span>
+                  <span className="text-right text-amber-200 light:text-amber-800">
+                    {Number.isFinite(mctsNode.exploration)
+                      ? mctsNode.exploration.toFixed(2)
+                      : "∞"}
+                  </span>
+                </div>
+              ) : null}
+              <div className="mt-3 border-t border-zinc-800 pt-2 light:border-stone-300/80">
+                <div className="mb-1 uppercase tracking-wider text-zinc-500 light:text-stone-600">
+                  Why it scored this way
+                </div>
+                <div className="space-y-1 font-mono">
+                  <div className="flex justify-between">
+                    <span className="text-zinc-500 light:text-stone-600">pieces</span>
+                    <span className="text-cyan-200 light:text-teal-800">
+                      {detail.node.heuristics.material}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-zinc-500 light:text-stone-600">position</span>
+                    <span className="text-emerald-200 light:text-emerald-800">
+                      {detail.node.heuristics.positional}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-zinc-500 light:text-stone-600">king safety</span>
+                    <span className="text-amber-200 light:text-amber-800">
+                      {detail.node.heuristics.kingSafety}
+                    </span>
+                  </div>
+                </div>
+                <div className="mt-2 text-[9px] text-zinc-500 light:text-stone-600">
+                  Hover or click any ball to see why it scored this way.
+                </div>
+              </div>
+            </CardContent>
+          ) : (
+            <CardContent className="p-3 text-[10px] text-zinc-400 light:text-stone-600">
+              <div className="mb-1 font-semibold uppercase tracking-wider text-cyan-200 light:text-teal-800">
+                Selected ball
+              </div>
+              <p>
+                Click any ball in the graph to see the AI&apos;s score and why it
+                liked or rejected that idea.
+              </p>
+            </CardContent>
+          )}
+        </Card>
+      </div>
     </div>
   );
 }

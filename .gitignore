@@ -17,6 +17,9 @@
 /.next/
 /out/
 
+# generated MediaPipe runtime (copied from node_modules before dev/build)
+/public/mediapipe/
+
 # production
 /build
 
@@ -47,5 +50,7 @@ backend/uvicorn.log
 backend/__pycache__/
 /test-results/
 playwright-report/
+# scratch renders and drafts
+/tmp/
 # Patched SWI-Prolog dylibs (rebuilt by backend/start-backend.sh)
 backend/lib/

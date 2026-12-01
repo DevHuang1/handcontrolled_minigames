@@ -9,8 +9,9 @@
 import {
   blendshapeFeatureAverages,
   BLENDSHAPE_WEIGHTS,
-  valenceArousalFromBlendshapes,
+  valenceArousalFromFeatures,
   type BlendshapeCategory,
+  type BlendshapeFeatureAverages,
 } from "./blendshapeEmotion";
 import type { EmotionLabel } from "./engineProfiles";
 
@@ -59,6 +60,8 @@ export type FaceFrame = {
   videoHeight: number;
   box: FaceBox | null;
   landmarks: FacePoint[];
+  /** Optional head-pose estimate for debugging/quality diagnostics. */
+  pose?: { yaw: number; roll: number };
   evidence: FaceEvidence | null;
   emotion: EmotionLabel;
   fusionNotes: string[];
@@ -78,8 +81,22 @@ export function blendshapeEvidence(categories: BlendshapeCategory[]): {
   valence: number;
   arousal: number;
 } {
-  const f = blendshapeFeatureAverages(categories);
-  const { valence, arousal } = valenceArousalFromBlendshapes(categories);
+  return blendshapeEvidenceFromFeatures(blendshapeFeatureAverages(categories));
+}
+
+/**
+ * Same explanation, but for already-calibrated features. The live tracker
+ * subtracts the user's resting-face baseline before classifying, so the "why"
+ * card must explain those calibrated values rather than raw camera offsets.
+ */
+export function blendshapeEvidenceFromFeatures(
+  f: BlendshapeFeatureAverages,
+): {
+  contributions: Contribution[];
+  valence: number;
+  arousal: number;
+} {
+  const { valence, arousal } = valenceArousalFromFeatures(f);
   const w = BLENDSHAPE_WEIGHTS;
 
   const entries: Contribution[] = [
@@ -89,6 +106,13 @@ export function blendshapeEvidence(categories: BlendshapeCategory[]): {
       score: f.mouthSmile,
       axis: "valence",
       effect: w.smileValence * f.mouthSmile,
+    },
+    {
+      label: "smile",
+      detail: "mouthSmile L/R",
+      score: f.mouthSmile,
+      axis: "arousal",
+      effect: w.smileArousal * f.mouthSmile,
     },
     {
       label: "frown",
@@ -105,11 +129,25 @@ export function blendshapeEvidence(categories: BlendshapeCategory[]): {
       effect: w.browDownValence * f.browDown,
     },
     {
+      label: "inner brow raise",
+      detail: "browInnerUp",
+      score: f.browInnerUp,
+      axis: "valence",
+      effect: w.browInnerUpValence * f.browInnerUp,
+    },
+    {
       label: "nose sneer",
       detail: "noseSneer L/R",
       score: f.noseSneer,
       axis: "valence",
       effect: w.sneerValence * f.noseSneer,
+    },
+    {
+      label: "lip press",
+      detail: "mouthPress L/R",
+      score: f.mouthPress,
+      axis: "valence",
+      effect: w.mouthPressValence * f.mouthPress,
     },
     {
       label: "brow furrow",
@@ -134,7 +172,7 @@ export function blendshapeEvidence(categories: BlendshapeCategory[]): {
     },
     {
       label: "brow raise",
-      detail: "browInnerUp",
+      detail: "browInnerUp + browOuterUp L/R",
       score: f.browRaise,
       axis: "arousal",
       effect: w.browRaiseArousal * f.browRaise,
@@ -145,6 +183,76 @@ export function blendshapeEvidence(categories: BlendshapeCategory[]): {
       score: f.mouthStretch,
       axis: "arousal",
       effect: w.mouthStretchArousal * f.mouthStretch,
+    },
+    {
+      label: "lip press",
+      detail: "mouthPress L/R",
+      score: f.mouthPress,
+      axis: "arousal",
+      effect: w.mouthPressArousal * f.mouthPress,
+    },
+    {
+      label: "eye squint",
+      detail: "eyeSquint L/R",
+      score: f.eyeSquint,
+      axis: "arousal",
+      effect: w.eyeSquintArousal * f.eyeSquint,
+    },
+    {
+      label: "cheek lift",
+      detail: "cheekSquint L/R",
+      score: f.cheekSquint,
+      axis: "arousal",
+      effect: w.cheekSquintArousal * f.cheekSquint,
+    },
+    {
+      label: "eye openness (mesh)",
+      detail: "landmark geometry",
+      score: f.geoEyeOpen,
+      axis: "arousal",
+      effect: w.geoEyeOpenArousal * f.geoEyeOpen,
+    },
+    {
+      label: "brow lift (mesh)",
+      detail: "landmark geometry",
+      score: f.geoBrowRaise,
+      axis: "valence",
+      effect: w.geoBrowRaiseValence * f.geoBrowRaise,
+    },
+    {
+      label: "brow lift (mesh)",
+      detail: "landmark geometry",
+      score: f.geoBrowRaise,
+      axis: "arousal",
+      effect: w.geoBrowRaiseArousal * f.geoBrowRaise,
+    },
+    {
+      label: "inner-brow furrow (mesh)",
+      detail: "landmark geometry",
+      score: f.geoBrowFurrow,
+      axis: "valence",
+      effect: w.geoBrowFurrowValence * f.geoBrowFurrow,
+    },
+    {
+      label: "inner-brow furrow (mesh)",
+      detail: "landmark geometry",
+      score: f.geoBrowFurrow,
+      axis: "arousal",
+      effect: w.geoBrowFurrowArousal * f.geoBrowFurrow,
+    },
+    {
+      label: "mouth-corner drop (mesh)",
+      detail: "landmark geometry",
+      score: f.geoMouthDrop,
+      axis: "valence",
+      effect: w.geoMouthDropValence * f.geoMouthDrop,
+    },
+    {
+      label: "mouth-corner drop (mesh)",
+      detail: "landmark geometry",
+      score: f.geoMouthDrop,
+      axis: "arousal",
+      effect: w.geoMouthDropArousal * f.geoMouthDrop,
     },
   ];
 

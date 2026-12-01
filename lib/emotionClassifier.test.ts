@@ -5,6 +5,7 @@ import {
   computeEmotionScores,
   normalizeExpressions,
   pickEmotion,
+  pickStableEmotion,
 } from "./emotionClassifier";
 
 describe("emotion classifier - expression normalization", () => {
@@ -101,6 +102,48 @@ describe("emotion classifier - scoring invariants", () => {
     const scores = computeEmotionScores({ happy: 1 });
     expect(Object.keys(scores).sort()).toEqual(
       ["calm", "confident", "focused", "frustrated", "neutral", "stressed"],
+    );
+  });
+});
+
+describe("emotion classifier - label hysteresis", () => {
+  const closeScores = {
+    calm: 0.5,
+    focused: 0.52,
+    neutral: 0.3,
+    frustrated: 0,
+    stressed: 0,
+    confident: 0,
+  };
+
+  it("keeps the current label when the challenger barely leads", () => {
+    expect(pickStableEmotion(closeScores, "calm")).toBe("calm");
+  });
+
+  it("switches when the challenger leads by the configured margin", () => {
+    expect(pickStableEmotion(closeScores, "calm", 0.02)).toBe("focused");
+  });
+
+  it("switches immediately when there is no previous label", () => {
+    expect(pickStableEmotion(closeScores, null)).toBe("focused");
+  });
+
+  it("lets stress take over from frustration on a realistic lead", () => {
+    // Typical live scores when tension starts to win: stress leads by ~6%.
+    // The old 10% margin kept the label on frustrated through the whole
+    // expression; the 5% margin used by the webcam hook lets it switch.
+    const stressedScores = {
+      ...closeScores,
+      focused: 0.25,
+      neutral: 0.09,
+      frustrated: 0.81,
+      stressed: 0.86,
+    };
+    expect(pickStableEmotion(stressedScores, "frustrated", 0.05)).toBe(
+      "stressed",
+    );
+    expect(pickStableEmotion(stressedScores, "frustrated", 0.1)).toBe(
+      "frustrated",
     );
   });
 });

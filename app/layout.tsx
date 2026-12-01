@@ -38,13 +38,19 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // Browser extensions (dark-mode readers, Grammarly, translators) often inject
+  // attributes on <html>/<body> before React hydrates. Those writes are outside
+  // the app's control, so ignore attribute diffs on the two root elements only;
+  // deeper mismatches still surface normally.
   return (
     <html
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-screen antialiased overflow-hidden`}
+      suppressHydrationWarning
     >
       <body
         className={`${geistSans.className} font-myanmar h-full flex flex-col bg-[var(--background)] overflow-hidden`}
+        suppressHydrationWarning
       >
         {children}
       </body>

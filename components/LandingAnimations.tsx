@@ -7,15 +7,34 @@ function splitTextToChars(el: HTMLElement): HTMLElement[] {
   const text = el.textContent ?? "";
   el.textContent = "";
   const chars: HTMLElement[] = [];
-  for (const ch of text) {
-    const span = document.createElement("span");
-    span.textContent = ch;
-    span.style.display = "inline-block";
-    span.style.opacity = "0";
-    span.style.transform = "translateY(16px)";
-    el.appendChild(span);
-    chars.push(span);
+
+  // Animate individual characters, but group them by word so the headline
+  // wraps between words instead of breaking in the middle of one. Plain text
+  // spaces between the word wrappers keep normal word spacing.
+  for (const word of text.split(" ")) {
+    if (!word) {
+      el.appendChild(document.createTextNode(" "));
+      continue;
+    }
+
+    const wordEl = document.createElement("span");
+    wordEl.style.display = "inline-block";
+    wordEl.style.whiteSpace = "nowrap";
+
+    for (const ch of word) {
+      const span = document.createElement("span");
+      span.textContent = ch;
+      span.style.display = "inline-block";
+      span.style.opacity = "0";
+      span.style.transform = "translateY(16px)";
+      wordEl.appendChild(span);
+      chars.push(span);
+    }
+
+    el.appendChild(wordEl);
+    el.appendChild(document.createTextNode(" "));
   }
+
   return chars;
 }
 

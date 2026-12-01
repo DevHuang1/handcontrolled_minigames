@@ -8,7 +8,7 @@ services:
     environment:
       - BOT_MOVE_API_URL=http://backend:8000/api/bot-move
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000')"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 10s
       timeout: 3s
       retries: 5
@@ -22,6 +22,9 @@ services:
       - "3000:3000"
     environment:
       - BOT_MOVE_API_URL=http://backend:8000/api/bot-move
+      - BACKEND_PROLOG_API_URL=http://backend:8000/api/prolog-advice
+      - BACKEND_TRANSCRIBE_URL=http://backend:8000/api/transcribe
+      - BACKEND_TTS_URL=http://backend:8000/tts
       - COACH_LLM_ENABLED=${COACH_LLM_ENABLED:-false}
       - COACH_LLM_BASE_URL=${COACH_LLM_BASE_URL:-}
       - COACH_LLM_MODEL=${COACH_LLM_MODEL:-}

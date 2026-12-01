@@ -68,9 +68,9 @@ function classifyMoveQuality(scoreDelta: number, isBlack: boolean): string {
 }
 
 function jsDiagnostics(
-  emotion: string,
   requestedDepth: number,
   startedAt: number,
+  fallbackUsed: boolean,
 ): EngineDiagnostics {
   return {
     engineId: "sentio-js",
@@ -79,7 +79,7 @@ function jsDiagnostics(
     requestedDepth,
     totalLatencyMs: performance.now() - startedAt,
     cacheHit: false,
-    fallbackUsed: true,
+    fallbackUsed,
   };
 }
 
@@ -87,12 +87,14 @@ function calculateJsBotMove(
   fen: string,
   emotion: string,
   purpose: "play" | "hint" = "play",
+  options: { fallbackUsed?: boolean } = {},
 ): {
   botMove: string | null;
   engineProfile: Profile & { emotion: string };
   status?: string;
   diagnostics?: EngineDiagnostics;
 } {
+  const fallbackUsed = options.fallbackUsed ?? false;
   const normEmotion = normalizeEmotion(emotion);
   const startedAt = performance.now();
   // Hints ignore the adaptive profile and use the strongest settings.
@@ -107,7 +109,7 @@ function calculateJsBotMove(
       botMove: null,
       status: "Checkmate or Draw",
       engineProfile: { emotion: normEmotion, ...profile },
-      diagnostics: jsDiagnostics(normEmotion, profile.depth, startedAt),
+      diagnostics: jsDiagnostics(profile.depth, startedAt, fallbackUsed),
     };
   }
 
@@ -124,7 +126,7 @@ function calculateJsBotMove(
     return {
       botMove: uci,
       engineProfile: { emotion: normEmotion, ...profile },
-      diagnostics: jsDiagnostics(normEmotion, profile.depth, startedAt),
+      diagnostics: jsDiagnostics(profile.depth, startedAt, fallbackUsed),
     };
   }
 
@@ -178,6 +180,7 @@ function calculateJsBotMove(
       totalLatencyMs: performance.now() - startedAt,
       nodesVisited: trace.nodes?.length,
       cacheHit: false,
+      fallbackUsed,
     },
   };
 }
@@ -203,6 +206,7 @@ export async function POST(request: Request) {
   const purpose = payload.purpose === "hint" ? "hint" : "play";
 
   if (BACKEND_BOT_MOVE_API_URL) {
+    // With a configured backend, the JS minimax path is a genuine fallback.
     try {
       const backendResponse = await fetch(BACKEND_BOT_MOVE_API_URL, {
         method: "POST",
@@ -217,8 +221,13 @@ export async function POST(request: Request) {
         return NextResponse.json(parsedBody, { status: 200 });
       }
     } catch {
-      // Fall through to in-memory JS chess engine
+      // Fall through to the in-memory JS chess engine.
     }
+
+    const fallbackResult = calculateJsBotMove(payload.fen, emotion, purpose, {
+      fallbackUsed: true,
+    });
+    return NextResponse.json(fallbackResult, { status: 200 });
   }
 
   const result = calculateJsBotMove(payload.fen, emotion, purpose);

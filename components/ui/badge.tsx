@@ -19,24 +19,24 @@ const badgeVariants = cva(
         muted:
           "border-transparent bg-muted text-muted-foreground",
         success:
-          "border-transparent bg-emerald-500/15 text-emerald-400",
+          "border-transparent bg-emerald-500/15 text-emerald-400 light:bg-emerald-600/10 light:text-emerald-700",
         warning:
-          "border-transparent bg-amber-500/15 text-amber-400",
+          "border-transparent bg-amber-500/15 text-amber-400 light:bg-amber-600/10 light:text-amber-800",
         info:
-          "border-transparent bg-sky-500/15 text-sky-400",
+          "border-transparent bg-sky-500/15 text-sky-400 light:bg-sky-600/10 light:text-sky-700",
         /* Emotion spectrum */
         calm:
-          "border-transparent bg-sky-500/15 text-emotion-calm",
+          "border-transparent bg-sky-500/15 text-emotion-calm light:bg-sky-600/10",
         focused:
-          "border-transparent bg-cyan-500/15 text-emotion-focused",
+          "border-transparent bg-cyan-500/15 text-emotion-focused light:bg-teal-600/10",
         neutral:
-          "border-transparent bg-zinc-500/15 text-emotion-neutral",
+          "border-transparent bg-zinc-500/15 text-emotion-neutral light:bg-stone-500/15",
         frustrated:
-          "border-transparent bg-orange-500/15 text-emotion-frustrated",
+          "border-transparent bg-orange-500/15 text-emotion-frustrated light:bg-orange-600/10",
         stressed:
-          "border-transparent bg-red-500/15 text-emotion-stressed",
+          "border-transparent bg-red-500/15 text-emotion-stressed light:bg-red-600/10",
         confident:
-          "border-transparent bg-emerald-500/15 text-emotion-confident",
+          "border-transparent bg-emerald-500/15 text-emotion-confident light:bg-emerald-600/10",
       },
     },
     defaultVariants: {

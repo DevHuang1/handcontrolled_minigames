@@ -115,7 +115,7 @@ export default function PuzzleRush({
         <h2 className="font-mono text-xl font-bold train-accent-text">
           Puzzle Rush
         </h2>
-        <div className="flex gap-4">
+        <div className="flex w-full max-w-md flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-center">
           <ModeCard
             title="⏱ Rush"
             description="3 minutes. Solve as many as you can."
@@ -162,15 +162,15 @@ function ModeCard({
 }) {
   return (
     <Card
-      className="train-accent-ring w-56 cursor-pointer p-5 text-left transition-transform hover:scale-[1.02]"
+      className="train-accent-ring w-full cursor-pointer p-5 text-left transition-transform hover:scale-[1.02] sm:w-56"
       onClick={onSelect}
     >
       <CardContent className="p-0">
         <div className="font-mono text-lg font-bold">{title}</div>
-        <p className="mt-1 text-xs text-zinc-400 light:text-slate-600">
+        <p className="mt-1 text-xs text-zinc-400 light:text-stone-700">
           {description}
         </p>
-        <p className="mt-3 font-mono text-[10px] uppercase tracking-wider text-zinc-500 light:text-slate-500">
+        <p className="mt-3 font-mono text-[10px] uppercase tracking-wider text-zinc-500 light:text-stone-600">
           Best: {best}
         </p>
       </CardContent>
@@ -498,14 +498,14 @@ function PuzzleRushRun({
         <h2 className="font-mono text-2xl font-bold">Run complete</h2>
         <Card className="px-8 py-6 text-center">
           <CardContent>
-            <div className="font-mono text-5xl font-bold text-emerald-400">
+            <div className="font-mono text-5xl font-bold text-emerald-400 light:text-emerald-700">
               {solvedCount}
             </div>
-            <div className="mt-1 text-xs uppercase tracking-wider text-zinc-500 light:text-slate-500">
+            <div className="mt-1 text-xs uppercase tracking-wider text-zinc-500 light:text-stone-600">
               puzzles solved · +{xpThisRun} XP
             </div>
             {finished.newBest && (
-              <div className="mt-2 text-sm font-bold text-amber-400">
+              <div className="mt-2 text-sm font-bold text-amber-400 light:text-amber-800">
                 ★ New personal best!
               </div>
             )}
@@ -527,7 +527,7 @@ function PuzzleRushRun({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 lg:flex-row lg:items-start lg:justify-center lg:overflow-hidden">
       {/* Left rail: quit + clock/strikes + score */}
-      <div className="flex shrink-0 items-center justify-between gap-3 lg:w-48 lg:flex-col lg:items-stretch">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 lg:w-48 lg:flex-col lg:items-stretch">
         <Button
           variant="outline"
           size="sm"
@@ -539,11 +539,11 @@ function PuzzleRushRun({
           <Card className="px-4 py-3 text-center lg:py-5">
             <CardContent>
               <div
-                className={`font-mono text-3xl font-bold ${timeLeftMs < 30_000 ? "text-red-400" : ""}`}
+                className={`font-mono text-3xl font-bold ${timeLeftMs < 30_000 ? "text-red-400 light:text-red-700" : ""}`}
               >
                 {minutes}:{String(seconds).padStart(2, "0")}
               </div>
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-500 light:text-stone-600">
                 time left
               </div>
             </CardContent>
@@ -555,7 +555,7 @@ function PuzzleRushRun({
                 {"♥".repeat(Math.max(0, MAX_STRIKES - strikes))}
                 <span className="opacity-25">{"♥".repeat(strikes)}</span>
               </div>
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-500 light:text-stone-600">
                 strikes
               </div>
             </CardContent>
@@ -566,7 +566,7 @@ function PuzzleRushRun({
             <div className="font-mono text-3xl font-bold text-violet-300 light:text-violet-700">
               {solvedCount}
             </div>
-            <div className="whitespace-nowrap text-[10px] uppercase tracking-wider text-zinc-500">
+            <div className="whitespace-nowrap text-[10px] uppercase tracking-wider text-zinc-500 light:text-stone-600">
               solved · 🔥{progress.currentStreak}
             </div>
           </CardContent>
@@ -586,7 +586,7 @@ function PuzzleRushRun({
             ref={xpPopRef}
             role="status"
             aria-live="polite"
-            className="pointer-events-none absolute right-3 top-3 rounded-lg bg-emerald-500/25 px-3 py-1 font-mono text-lg font-bold text-emerald-300"
+            className="pointer-events-none absolute right-3 top-3 rounded-lg bg-emerald-500/25 px-3 py-1 font-mono text-lg font-bold text-emerald-300 light:bg-emerald-600/15 light:text-emerald-800"
           >
             +{xpPop} XP
           </div>
@@ -597,7 +597,7 @@ function PuzzleRushRun({
       <div className="flex w-full shrink-0 flex-col gap-3 lg:w-56">
         <Card className="p-4">
           <CardContent>
-            <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+            <div className="text-[10px] uppercase tracking-wider text-zinc-500 light:text-stone-600">
               Find the best move for{" "}
               {current?.solverColor === "b" ? "Black" : "White"}
             </div>
@@ -609,7 +609,7 @@ function PuzzleRushRun({
                 {EMOTION_EMOJI[emotion]} {emotion}
               </Badge>
             </div>
-            <div className="mt-2 min-h-5 text-xs text-sky-300">
+            <div className="mt-2 min-h-5 text-xs text-sky-300 light:text-sky-700">
               {hintRevealed ? `Theme: ${current?.primaryTheme}` : ""}
             </div>
             <div className="mt-3 flex gap-2">
@@ -641,10 +641,10 @@ function PuzzleRushRun({
         {easeOffered && (
           <Card
             role="alert"
-            className="border-l-4 border-l-orange-400 p-3"
+            className="border-orange-400/30 p-3 light:border-orange-300/80"
           >
             <CardContent>
-              <p className="text-xs text-zinc-300">
+              <p className="text-xs text-zinc-300 light:text-stone-800">
                 Looking a bit tense — want easier puzzles?
               </p>
               <div className="mt-2 flex gap-2">
@@ -674,10 +674,10 @@ function PuzzleRushRun({
           <div
             ref={levelUpRef}
             role="status"
-            className="rounded-xl bg-gradient-to-r from-violet-500/30 to-fuchsia-500/30 p-4 text-center"
+            className="rounded-xl bg-gradient-to-r from-violet-500/30 to-fuchsia-500/30 p-4 text-center light:from-violet-200/60 light:to-fuchsia-200/60"
           >
             <div className="text-2xl">🏆</div>
-            <div className="font-mono text-sm font-bold text-violet-200">
+            <div className="font-mono text-sm font-bold text-violet-200 light:text-violet-900">
               Level up!
             </div>
           </div>

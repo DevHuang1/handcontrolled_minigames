@@ -2,8 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Chess } from "chess.js";
 import { parseChessMove } from "./speechParser";
 import {
+  attachAudioLevelMonitor,
   createVoiceRecorder,
   MIC_CAPTURE_CONSTRAINTS,
+  recorderExtension,
   selectRecorderMimeType,
   startVoiceRecording,
   transcribeVoiceAudio,
@@ -145,5 +147,13 @@ describe("Voice Move safety — incomplete/unknown transcription never parses as
     const board = new Chess();
     // "မြင်း f3 ကို" -> White knight to f3 is legal at the start position.
     expect(parseChessMove("မြင်း f3 ကို", "my", board)).toBeTruthy();
+  });
+
+  it("maps container MIME types to safe extensions and safely no-ops level monitor without AudioContext", () => {
+    expect(recorderExtension("audio/mp4")).toBe("mp4");
+    expect(recorderExtension("audio/webm;codecs=opus")).toBe("webm");
+    expect(recorderExtension("audio/ogg")).toBe("ogg");
+    const stop = attachAudioLevelMonitor({} as MediaStream, () => {});
+    expect(() => stop()).not.toThrow();
   });
 });

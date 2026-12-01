@@ -72,7 +72,14 @@ export function buildAgentTraces(
     const trace =
       options.algorithm === "mcts"
         ? buildMctsTrace(fen, {
-            iterations: Math.max(24, (options.depth + search.depthOffset) * 24 * search.iterationsMultiplier),
+            iterations: Math.max(
+              24,
+              Math.round(
+                (options.depth + search.depthOffset) *
+                  24 *
+                  search.iterationsMultiplier,
+              ),
+            ),
             branchLimit: search.branchLimit,
             rolloutDepth: options.depth + search.rolloutDepthOffset,
             aiColor: options.aiColor,

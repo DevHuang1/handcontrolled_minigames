@@ -14,7 +14,7 @@ export interface AILabWorkspaceProps {
   isBotThinking: boolean;
   lastBotMove: LastBotMove;
   emotion: EmotionLabel;
-  activeTab: string;
+  theme: "dark" | "light";
 }
 
 export default function AILabWorkspace({
@@ -22,11 +22,10 @@ export default function AILabWorkspace({
   isBotThinking,
   lastBotMove,
   emotion,
-  activeTab,
+  theme,
 }: AILabWorkspaceProps) {
   const analysisEnabled =
-    gamePosition !== "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1" &&
-    activeTab !== "replay";
+    gamePosition !== "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
   return (
     <section
@@ -36,28 +35,30 @@ export default function AILabWorkspace({
       <div className="mb-4 flex items-end justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <span className="h-2.5 w-2.5 rounded-full bg-cyan-300 shadow-[0_0_14px_rgba(103,232,249,0.8)]" />
-            <h1 className="text-lg font-bold text-cyan-100 light:text-cyan-900">
+            <span className="h-2.5 w-2.5 rounded-full bg-cyan-300 shadow-[0_0_14px_rgba(103,232,249,0.8)] light:bg-teal-600 light:shadow-[0_0_12px_rgba(15,118,110,0.35)]" />
+            <h1 className="text-lg font-bold text-cyan-100 light:text-teal-900">
               AI Lab · Live Game Analysis
             </h1>
           </div>
-          <p className="mt-1 text-xs text-zinc-400 light:text-slate-600">
-            A full-width view of the current user-versus-AI game. Analysis
-            starts after the first real move and follows the live position
-            only.
+          <p className="mt-1 max-w-3xl text-xs leading-relaxed text-zinc-400 light:text-stone-700">
+            This is your real game. Open it after your first move to see how the
+            AI is choosing its next move. Each ball is a possible future; the
+            gold path is the plan it likes best. It updates as the game changes
+            — this is not a replay.
           </p>
         </div>
-        <span className="rounded-full border border-cyan-400/25 bg-cyan-400/10 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-cyan-200 light:border-cyan-300 light:bg-cyan-50 light:text-cyan-700">
+        <span className="rounded-full border border-cyan-400/25 bg-cyan-400/10 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-cyan-200 light:border-teal-300/70 light:bg-teal-50/70 light:text-teal-800">
           {analysisEnabled ? "tracking live game" : "waiting for first move"}
         </span>
       </div>
-      <div className="ai-lab-workspace-panel min-h-0 flex-1 overflow-hidden rounded-2xl border border-cyan-500/25 bg-zinc-950/45 p-4 shadow-2xl light:border-cyan-300 light:bg-white/60">
+      <div className="ai-lab-workspace-panel min-h-0 flex-1 overflow-hidden rounded-2xl border border-cyan-500/25 bg-zinc-950/45 p-4 shadow-2xl light:border-teal-300/70 light:bg-[#fffdf8]/80">
         <AIAnalysisTab
           fen={gamePosition}
           isBotThinking={isBotThinking}
           lastBotMove={lastBotMove}
           emotion={emotion}
           analysisEnabled={analysisEnabled}
+          theme={theme}
         />
       </div>
     </section>

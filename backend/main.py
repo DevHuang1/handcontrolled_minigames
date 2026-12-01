@@ -30,6 +30,7 @@ profile for the frontend to display.
 
 import asyncio
 import glob
+import importlib.util
 import os
 import platform
 import queue
@@ -49,6 +50,15 @@ from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from stockfish import Stockfish
+
+from prolog_reasoning import (
+    FACTOR_ORDER,
+    PROLOG_DYNAMIC_PREDICATES,
+    THREAT_SEVERITY_ORDER,
+    build_prolog_facts,
+    suggested_move,
+)
+from swipl_runtime import ensure_swipl_runtime
 
 app = FastAPI()
 
@@ -146,21 +156,94 @@ else:
 WHISPER_MODEL_DIR = os.path.join(
     os.path.dirname(__file__), "models", "whisper-small-burmese-v2-ct2"
 )
+# CTranslate2 only needs model.bin + the tokenizer/config files. Checking them
+# up front keeps a half-converted model directory from being treated as usable
+# and makes /api/transcribe fail fast instead of loading a broken model.
+WHISPER_REQUIRED_FILES = ("model.bin", "config.json", "tokenizer.json")
 RECORDINGS_DIR = os.path.join(os.path.dirname(__file__), "recordings")
+
+
+def local_transcription_status() -> tuple[bool, str | None]:
+    """Cheap, side-effect-free readiness check for local Burmese STT."""
+    missing = [
+        name
+        for name in WHISPER_REQUIRED_FILES
+        if not os.path.isfile(os.path.join(WHISPER_MODEL_DIR, name))
+    ]
+    if missing:
+        return (
+            False,
+            "Local Whisper model is not converted yet "
+            f"(missing {', '.join(missing)} in {WHISPER_MODEL_DIR}).",
+        )
+    if importlib.util.find_spec("faster_whisper") is None:
+        return False, "faster-whisper is not installed in the backend environment."
+    return True, None
+
+
+@app.get("/health")
+def health():
+    """Readiness probe used by Docker/compose and the frontend.
+
+    Deliberately cheap: it reports configuration state without starting
+    Stockfish, loading Whisper, or touching the Prolog engine.
+    """
+    stt_available, stt_detail = local_transcription_status()
+    return {
+        "status": "ok",
+        "stockfish": _is_executable(stockfish_path),
+        "transcription": {
+            "available": stt_available,
+            "detail": stt_detail,
+        },
+    }
+
+
+_stt_ready, _stt_reason = local_transcription_status()
+print(
+    "[sentio] local Burmese STT: "
+    + ("ready" if _stt_ready else f"unavailable — {_stt_reason}")
+)
+
+
 WHISPER_INITIAL_PROMPT = (
     "မြင်း f3 ကို။ နိုင် e4 ကို။ ဘုရင် e1 ကနေ e2။ မိဖုရား d5 ဖမ်း။ "
-    "ဆင် c4။ ကျီ a1။ လှေ h8 ဖမ်း။ O-O။"
+    "ဆင် c4။ ကျီ a1။ လှေ h8 ဖမ်း။ O-O။ O-O-O။ "
+    "အာ့ သုံး။ အီး လေး။ ဒီ ငါး။ အိတ် ရှစ်။ "
+    "ဒီအခြေအနေမှာ ဘယ်လိုရွှေ့သင့်လဲ။"
 )
+ENGLISH_WHISPER_INITIAL_PROMPT = (
+    "Chess move commands: knight f3, pawn e4, bishop c4, rook a1, queen d5, "
+    "king e1 to e2, castle kingside O-O, O-O-O, takes, captures. "
+    "Burmese phonetics: myin eff three go, nai ee four go, ba-yin ee one "
+    "ga-nay ee two, mi-ba-ya dee five phan, kyi, sin."
+)
+ALLOWED_AUDIO_EXTENSIONS = {".webm", ".wav", ".mp4", ".m4a", ".ogg", ".oga", ".flac", ".mp3"}
+CHESS_NOTATION_RE = re.compile(r"^[O0-8a-hKQRBNx+#=\s-]+$", re.IGNORECASE)
+CASTLE_ONLY_RE = re.compile(r"^(?:O[\s-]*O(?:[\s-]*O)?|0[\s-]*0(?:[\s-]*0)?)$", re.IGNORECASE)
 MYANMAR_SCRIPT_RE = re.compile(r"[\u1000-\u109f\uAA60-\uAA7F\uA9E0-\uA9FF]")
+MYANMAR_BASE_RE = re.compile(r"[\u1000-\u102A\u103F-\u1049\u1050-\u1055]")
+MYANMAR_COMBINING_RE = re.compile(r"[\u102B-\u103E\u1056-\u1059]")
+RUNAWAY_COMBINING_RE = re.compile(r"[\u102B-\u103E]{6,}")
+IMPOSSIBLE_REPEAT_MARK_RE = re.compile(r"([\u103A\u1038\u1037\u1039])\1+")
+
+
+def has_chess_notation_only(text: str) -> bool:
+    t = (text or "").strip()
+    if not t:
+        return False
+    if CASTLE_ONLY_RE.match(t):
+        return True
+    return len(t) <= 12 and bool(CHESS_NOTATION_RE.match(t)) and bool(re.search(r"[a-h]", t))
 
 
 def looks_like_burmese(text: str) -> bool:
-    """True when a ``language=my`` transcription plausibly contains Burmese.
+    """True when a ``language=my`` transcription plausibly contains clean Burmese.
 
-    The fine-tuned Whisper model can hallucinate replacement-character soup
-    or a whole non-Burmese script (Thai, Devanagari) with HTTP 200. Such
-    output is treated as failure so callers fall through to a working tier
-    instead of showing tofu boxes.
+    The fine-tuned Whisper model can hallucinate replacement-character soup,
+    runaway combining-mark diacritic soup, repetition loops, or a non-Burmese
+    script (Thai, Devanagari) with HTTP 200. Rejecting those lets callers fall
+    through cleanly to a working tier instead of surfacing garbage.
     """
     t = (text or "").strip()
     if not t:
@@ -168,9 +251,28 @@ def looks_like_burmese(text: str) -> bool:
     replacement_count = len(re.findall(r"\ufffd", t))
     if replacement_count > 4 or replacement_count / len(t) > 0.1:
         return False
-    if MYANMAR_SCRIPT_RE.search(t):
+    tokens = t.split()
+    if len(tokens) >= 4:
+        run = 1
+        for idx in range(1, len(tokens)):
+            if tokens[idx] == tokens[idx - 1]:
+                run += 1
+                if run >= 4:
+                    return False
+            else:
+                run = 1
+    myanmar_chars = MYANMAR_SCRIPT_RE.findall(t)
+    if myanmar_chars:
+        if IMPOSSIBLE_REPEAT_MARK_RE.search(t) or RUNAWAY_COMBINING_RE.search(t):
+            return False
+        base_count = len(MYANMAR_BASE_RE.findall(t))
+        combining_count = len(MYANMAR_COMBINING_RE.findall(t))
+        if len(myanmar_chars) >= 4 and base_count == 0:
+            return False
+        if len(myanmar_chars) >= 6 and combining_count / len(myanmar_chars) > 0.65:
+            return False
         return True
-    return len(t) <= 3
+    return len(t) <= 3 or has_chess_notation_only(t)
 
 
 _transcribe_model = None
@@ -186,15 +288,12 @@ def get_transcribe_model():
                     from faster_whisper import WhisperModel
                 except ImportError:
                     raise HTTPException(
-                        status_code=500,
+                        status_code=503,
                         detail="faster-whisper is not installed in the backend environment.",
                     )
-                if not os.path.isdir(WHISPER_MODEL_DIR):
-                    raise HTTPException(
-                        status_code=503,
-                        detail="Local Burmese transcription model is not converted yet "
-                        f"(expected at {WHISPER_MODEL_DIR}).",
-                    )
+                available, reason = local_transcription_status()
+                if not available:
+                    raise HTTPException(status_code=503, detail=reason)
                 print(f"[sentio] Loading local Whisper model from {WHISPER_MODEL_DIR} ...")
                 _transcribe_model = WhisperModel(
                     WHISPER_MODEL_DIR, device="cpu", compute_type="int8"
@@ -203,7 +302,11 @@ def get_transcribe_model():
 
 
 @app.post("/api/transcribe")
-async def transcribe_audio(file: UploadFile = File(...), language: str = Form("")):
+async def transcribe_audio(
+    file: UploadFile = File(...),
+    language: str = Form(""),
+    prompt: str = Form(""),
+):
     try:
         model = get_transcribe_model()
     except HTTPException:
@@ -223,7 +326,9 @@ async def transcribe_audio(file: UploadFile = File(...), language: str = Form(""
         f"size={len(data)} language={language or '(auto)'}"
     )
 
-    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".audio")
+    _, raw_ext = os.path.splitext((file.filename or "").lower())
+    suffix = raw_ext if raw_ext in ALLOWED_AUDIO_EXTENSIONS else ".webm"
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
     try:
         tmp.write(data)
         tmp.close()
@@ -239,17 +344,49 @@ async def transcribe_audio(file: UploadFile = File(...), language: str = Form(""
                     save.write(data)
             except Exception:
                 pass
+        base_lang = (language or "").split("-")[0].lower() or None
+        effective_prompt = (
+            prompt.strip()
+            or (
+                WHISPER_INITIAL_PROMPT
+                if base_lang == "my"
+                else ENGLISH_WHISPER_INITIAL_PROMPT
+            )
+        )
+        common_kwargs = {
+            "language": base_lang,
+            "initial_prompt": effective_prompt,
+            "beam_size": 5,
+            "temperature": 0.0,
+            "condition_on_previous_text": False,
+            "no_speech_threshold": 0.6,
+        }
         segments_iter, _ = model.transcribe(
             tmp.name,
-            language=language or None,
-            initial_prompt=WHISPER_INITIAL_PROMPT if language == "my" else None,
+            vad_filter=True,
+            vad_parameters={
+                "threshold": 0.35,
+                "min_speech_duration_ms": 100,
+                "min_silence_duration_ms": 300,
+                "speech_pad_ms": 350,
+            },
+            **common_kwargs,
         )
         segments = list(segments_iter)
+        # Ultra-short chess utterances (e.g. "e4", "O-O") can be dropped by
+        # Silero VAD; retry once without VAD before giving up.
+        if not segments:
+            segments_iter, _ = model.transcribe(
+                tmp.name,
+                vad_filter=False,
+                **common_kwargs,
+            )
+            segments = list(segments_iter)
         text = " ".join(segment.text for segment in segments).strip()
         # Report unusable Burmese decodes as failure (empty text) so the
         # Next.js route proceeds to the next provider instead of receiving
         # replacement-character soup at HTTP 200.
-        if language == "my" and text and not looks_like_burmese(text):
+        if base_lang == "my" and text and not looks_like_burmese(text):
             print(
                 f"[sentio] transcribe result rejected (unusable Burmese "
                 f"output): {text[:80]!r}"
@@ -561,11 +698,12 @@ async def get_bot_move(request: MoveRequest):
 # ---------------------------------------------------------------------------
 # Logician panel (Prolog)
 #
-# Purely additive: converts a FEN into Prolog facts, asserts them into the
-# knowledge base in prolog/ai_system.pl, and queries advice/3 for prioritized,
-# human-readable recommendations. If SWI-Prolog / pyswip / python-chess are
-# not installed, this endpoint reports available=false and nothing else in
-# the app is affected.
+# Purely additive: converts a FEN into grounded Prolog facts (material,
+# attacks, pins, pawn structure, king zones, legal moves and tactical tags),
+# asserts them into the knowledge base in prolog/ai_system.pl, then queries
+# the position assessment, threats, prioritized advice and scored candidate
+# moves. If SWI-Prolog / pyswip / python-chess are not installed, this
+# endpoint reports available=false and nothing else in the app is affected.
 # ---------------------------------------------------------------------------
 
 PROLOG_KB_PATH = os.path.abspath(
@@ -575,16 +713,6 @@ PROLOG_KB_PATH = os.path.abspath(
 _prolog_instance = None
 _prolog_lock = threading.Lock()
 _prolog_unavailable_reason: str | None = None
-
-PIECE_TYPE_NAMES = {
-    1: "pawn",
-    2: "knight",
-    3: "bishop",
-    4: "rook",
-    5: "queen",
-    6: "king",
-}
-
 
 def _prolog_availability() -> str | None:
     """Return None when Prolog reasoning is usable, else a human-readable reason."""
@@ -597,13 +725,14 @@ def _prolog_availability() -> str | None:
     with _prolog_lock:
         if _prolog_instance is not None:
             return None
+        ready, reason = ensure_swipl_runtime()
+        if not ready:
+            _prolog_unavailable_reason = reason
+            return _prolog_unavailable_reason
         try:
             from pyswip import Prolog  # noqa: PLC0415
-        except ImportError:
-            _prolog_unavailable_reason = (
-                "pyswip is not installed in the backend environment "
-                "(pip install pyswip)."
-            )
+        except Exception as e:  # noqa: BLE001 - pyswip may raise ctypes/OSError
+            _prolog_unavailable_reason = f"pyswip could not load SWI-Prolog: {e}"
             return _prolog_unavailable_reason
         if not os.path.isfile(PROLOG_KB_PATH):
             _prolog_unavailable_reason = (
@@ -642,65 +771,159 @@ async def prolog_advice(request: PrologAdviceRequest):
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid FEN position.")
 
-    side = "white" if board.turn == chess.WHITE else "black"
-    facts: list[str] = []
-
-    for square, piece in board.piece_map().items():
-        name = chess.square_name(square)
-        color = "white" if piece.color == chess.WHITE else "black"
-        facts.append(f"piece({name}, {color}, {PIECE_TYPE_NAMES[piece.piece_type]})")
-
-    facts.append(f"turn({side})")
-    facts.append(f"move_number({board.fullmove_number})")
-
-    # Castling heuristic: a king that reached the c/g file has castled.
-    king_square = board.king(chess.WHITE)
-    if king_square is not None and chess.square_name(king_square) in ("c1", "g1"):
-        facts.append("castled(white)")
-    king_square = board.king(chess.BLACK)
-    if king_square is not None and chess.square_name(king_square) in ("c8", "g8"):
-        facts.append("castled(black)")
-
-    if board.is_check():
-        facts.append(f"in_check({side})")
-
-    for square in chess.SQUARES:
-        name = chess.square_name(square)
-        if board.attackers(chess.WHITE, square):
-            facts.append(f"attacked_by({name}, white)")
-        if board.attackers(chess.BLACK, square):
-            facts.append(f"attacked_by({name}, black)")
-        occupant = board.piece_at(square)
-        if occupant is not None and board.attackers(occupant.color, square):
-            facts.append(f"defended_by({name}, {'white' if occupant.color == chess.WHITE else 'black'})")
+    started = time.perf_counter()
+    facts, legal_move_count = build_prolog_facts(chess, board)
 
     prolog = _prolog_instance
-    results: list[dict] = []
+    advice_rows: list[dict] = []
+    candidate_rows: list[dict] = []
+    threat_rows: list[dict] = []
+    factor_rows: list[dict] = []
+    phase = "middlegame"
+    verdict_text = "Symbolic assessment unavailable."
+    plan_text = ""
+    symbolic_score = 0
+
     with _prolog_lock:
         try:
-            for functor, arity in (
-                ("piece", 3),
-                ("turn", 1),
-                ("move_number", 1),
-                ("castled", 1),
-                ("in_check", 1),
-                ("attacked_by", 2),
-                ("defended_by", 2),
-            ):
+            for functor, arity in PROLOG_DYNAMIC_PREDICATES:
                 args = ",".join("_" * arity)
                 list(prolog.query(f"retractall({functor}({args}))"))
             for fact in facts:
                 list(prolog.query(f"assertz({fact})"))
-            for solution in prolog.query("advice(P, C, T)", maxresult=24):
-                results.append(
+
+            for solution in prolog.query("phase(Phase)", maxresult=1):
+                phase = str(solution["Phase"])
+            for solution in prolog.query("verdict(Text)", maxresult=1):
+                verdict_text = str(solution["Text"])
+            for solution in prolog.query("plan(Text)", maxresult=1):
+                plan_text = str(solution["Text"])
+            for solution in prolog.query("position_score(Score)", maxresult=1):
+                symbolic_score = int(solution["Score"])
+
+            for solution in prolog.query(
+                "factor(Key, Value, Label, Detail)", maxresult=12
+            ):
+                factor_rows.append(
                     {
-                        "priority": int(solution["P"]),
-                        "category": str(solution["C"]),
-                        "text": str(solution["T"]),
+                        "key": str(solution["Key"]),
+                        "value": int(solution["Value"]),
+                        "label": str(solution["Label"]),
+                        "detail": str(solution["Detail"]),
+                    }
+                )
+
+            for solution in prolog.query(
+                "advice(Priority, Category, Text, Evidence, From, To)",
+                maxresult=48,
+            ):
+                from_square = str(solution["From"])
+                to_square = str(solution["To"])
+                advice_rows.append(
+                    {
+                        "priority": int(solution["Priority"]),
+                        "category": str(solution["Category"]),
+                        "text": str(solution["Text"]),
+                        "evidence": str(solution["Evidence"]),
+                        "suggestedMove": suggested_move(
+                            chess, board, from_square, to_square
+                        ),
+                    }
+                )
+
+            for solution in prolog.query(
+                "threat(Severity, Category, Text, Square)", maxresult=24
+            ):
+                threat_rows.append(
+                    {
+                        "severity": str(solution["Severity"]),
+                        "category": str(solution["Category"]),
+                        "text": str(solution["Text"]),
+                        "square": str(solution["Square"]),
+                    }
+                )
+
+            for solution in prolog.query(
+                "candidate(From, To, Score, Category, Reason)", maxresult=128
+            ):
+                move = suggested_move(
+                    chess, board, str(solution["From"]), str(solution["To"])
+                )
+                if move is None:
+                    continue
+                candidate_rows.append(
+                    {
+                        **move,
+                        "score": int(solution["Score"]),
+                        "category": str(solution["Category"]),
+                        "reason": str(solution["Reason"]),
                     }
                 )
         except Exception as e:  # pragma: no cover - depends on local SWI-Prolog
             return {"available": False, "detail": f"Prolog query failed: {e}"}
 
-    results.sort(key=lambda item: item["priority"], reverse=True)
-    return {"available": True, "advice": results[:6]}
+    # Factors in a stable display order, then de-duplicate advice/threats and
+    # pick the best symbolic candidates. Everything is already validated by
+    # python-chess; Prolog only supplies grounded facts and rule output.
+    factor_rows.sort(
+        key=lambda item: FACTOR_ORDER.index(item["key"])
+        if item["key"] in FACTOR_ORDER
+        else len(FACTOR_ORDER)
+    )
+
+    unique_advice: dict[tuple[int, str], dict] = {}
+    for item in advice_rows:
+        unique_advice.setdefault((item["priority"], item["text"]), item)
+    advice_rows = sorted(
+        unique_advice.values(), key=lambda item: item["priority"], reverse=True
+    )[:6]
+
+    unique_threats: dict[str, dict] = {}
+    for item in threat_rows:
+        unique_threats.setdefault(item["text"], item)
+    threat_rows = sorted(
+        unique_threats.values(),
+        key=lambda item: (
+            THREAT_SEVERITY_ORDER.get(item["severity"], 9),
+            item["category"],
+            item["text"],
+        ),
+    )[:6]
+
+    unique_candidates: dict[str, dict] = {}
+    for item in candidate_rows:
+        previous = unique_candidates.get(item["uci"])
+        if previous is None or item["score"] > previous["score"]:
+            unique_candidates[item["uci"]] = item
+    ranked_candidates = sorted(
+        unique_candidates.values(),
+        key=lambda item: (item["score"], item["uci"]),
+        reverse=True,
+    )
+    # Only surface moves with a real symbolic hook; if a quiet position has
+    # nothing above the threshold, keep a short fallback list anyway.
+    meaningful_candidates = [
+        item for item in ranked_candidates if item["score"] >= 20
+    ]
+    candidate_rows = (meaningful_candidates or ranked_candidates[:3])[:6]
+
+    elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
+    return {
+        "available": True,
+        "assessment": {
+            "phase": phase,
+            "score": symbolic_score,
+            "verdict": verdict_text,
+            "plan": plan_text,
+            "factors": factor_rows,
+        },
+        "advice": advice_rows,
+        "candidates": candidate_rows,
+        "threats": threat_rows,
+        "meta": {
+            "engine": "SWI-Prolog",
+            "factsAsserted": len(facts),
+            "legalMoves": legal_move_count,
+            "elapsedMs": elapsed_ms,
+        },
+    }

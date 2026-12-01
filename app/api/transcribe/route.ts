@@ -1,51 +1,90 @@
+import { Chess } from "chess.js";
 import { NextResponse } from "next/server";
-import { looksLikeBurmese } from "@/lib/burmese";
+import {
+  isNoSpeechTranscript,
+  looksLikeBurmese,
+  normalizeBurmeseTranscript,
+} from "@/lib/burmese";
+import { parseChessMove } from "@/lib/speechParser";
+import {
+  buildGeminiMoveJsonPrompt,
+  buildGeminiTranscribePrompt,
+  buildWhisperPrompt,
+  fuseDualEngineMoves,
+  parseGeminiMoveResponse,
+  toElevenLabsLanguageCode,
+  type MoveConfidence,
+  type TranscribePromptOptions,
+} from "@/lib/transcribeConfig";
 
 const GROQ_API_URL = "https://api.groq.com/openai/v1/audio/transcriptions";
-// whisper-large-v3-turbo handles Burmese acceptably; the non-turbo
-// whisper-large-v3 is stronger on low-resource languages when accuracy
-// matters more than latency — configurable via env.
+// whisper-large-v3-turbo is fast for major languages, while full
+// whisper-large-v3 is substantially stronger on Burmese tonality and script.
 const GROQ_MODEL = process.env.GROQ_STT_MODEL ?? "whisper-large-v3-turbo";
+const GROQ_BURMESE_MODEL =
+  process.env.GROQ_BURMESE_STT_MODEL ??
+  process.env.GROQ_STT_MODEL ??
+  "whisper-large-v3";
 // Reject oversized uploads before buffering them into memory (and before
 // base64-encoding them for Gemini).
 const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
+const MAX_REFERENCE_AUDIO_BYTES = 1.5 * 1024 * 1024;
 const GROQ_API_KEY = process.env.GROQ_API_KEY;
 const BACKEND_TRANSCRIBE_URL =
   process.env.BACKEND_TRANSCRIBE_URL ?? "http://localhost:8000/api/transcribe";
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
-const GEMINI_MODEL = process.env.GEMINI_MODEL ?? "gemini-2.0-flash";
+// Default to gemini-2.5-flash; if a configured GEMINI_MODEL returns 404
+// (retired or typoed model ID), switch to the fallback and cache it so we
+// don't pay a 404 round-trip on every subsequent voice clip.
+const GEMINI_FALLBACK_MODEL = "gemini-2.5-flash";
+let activeGeminiModel = process.env.GEMINI_MODEL ?? GEMINI_FALLBACK_MODEL;
 const ELEVENLABS_API_KEY = process.env.ELEVENLABS_API_KEY;
 const ELEVENLABS_MODEL = process.env.ELEVENLABS_MODEL ?? "scribe_v2";
 const ASSEMBLYAI_API_KEY = process.env.ASSEMBLYAI_API_KEY;
 
-/**
- * Vocabulary boost for Whisper decoding of Burmese chess speech. The prompt
- * biases the decoder toward the piece words and square-letter sounds it
- * habitually mangles (Burmese has no /f/, so "f3" surfaces as အာပ်/အဖ်...).
- * Also carries the English notation the parser expects back.
- */
-const BURMESE_STT_PROMPT = [
-  "မြန်မာစကား စစ်ဆေးရန် အသံ။",
-  "Chess vocabulary: ဘုရင် (king), မိဖုရား (queen), ရိုက် (rook), လှေ (rook),",
-  "ဆင် (bishop), မြင်း (knight), နိုင်/စစ်သား (pawn).",
-  'Squares sound like: "အီး သုံး" = e3, "အာပ် ဖိုး" = f4, "ဘီ နှစ်" = b2.',
-  "Keep chess notation (a-h, 1-8, Nf3, O-O) in Latin letters.",
-].join(" ");
+type ReferenceAudioContext = {
+  blob: Blob;
+  phrase?: string;
+};
 
-/**
- * Groq-hosted Whisper transcription. `prompt` optionally steers decoding
- * toward domain vocabulary; temperature 0 keeps results deterministic so
- * retries don't reshuffle mishearings.
- */
+function parseLegalMoveSan(
+  text: string,
+  lang: string,
+  chess?: Chess,
+): string | null {
+  const parsed = parseChessMove(text, lang, chess);
+  if (!parsed) return null;
+  if (!chess) return parsed;
+  try {
+    const uci = parsed.match(/^([a-h][1-8])([a-h][1-8])$/);
+    const move = uci
+      ? chess.move({ from: uci[1], to: uci[2], promotion: "q" })
+      : chess.move(parsed);
+    chess.undo();
+    return move ? move.san : null;
+  } catch {
+    return null;
+  }
+}
+
+function isLegalParsedMove(
+  text: string,
+  lang: string,
+  chess?: Chess,
+): boolean {
+  return Boolean(parseLegalMoveSan(text, lang, chess));
+}
+
 async function transcribeWithGroq(
   audioFile: Blob,
   language?: string,
   prompt?: string,
+  modelOverride?: string,
 ): Promise<string | null> {
   if (!GROQ_API_KEY) return null;
   const groqForm = new FormData();
   groqForm.append("file", audioFile);
-  groqForm.append("model", GROQ_MODEL);
+  groqForm.append("model", modelOverride ?? GROQ_MODEL);
   groqForm.append("response_format", "json");
   groqForm.append("temperature", "0");
   if (language) groqForm.append("language", language);
@@ -65,6 +104,50 @@ async function transcribeWithGroq(
 
   const data = (await response.json()) as { text?: string };
   return (data.text ?? "").trim() || null;
+}
+
+async function transcribeEnglishFallback(
+  audioFile: Blob,
+  chess?: Chess,
+  promptOpts?: TranscribePromptOptions,
+  reference?: ReferenceAudioContext,
+): Promise<{ text: string; provider: string; move?: string } | null> {
+  const prompt = buildWhisperPrompt("en", "move", promptOpts);
+  if (GROQ_API_KEY) {
+    try {
+      const text = await transcribeWithGroq(audioFile, "en", prompt);
+      const san = text ? parseLegalMoveSan(text, "my", chess) : null;
+      if (text && san) {
+        return { text, move: san, provider: "groq-en" };
+      }
+    } catch (error) {
+      console.warn(
+        "[transcribe] Groq English move fallback failed:",
+        error instanceof Error ? error.message : error,
+      );
+    }
+  }
+  if (GEMINI_API_KEY) {
+    try {
+      const text = await transcribeWithGemini(
+        audioFile,
+        "en",
+        "move",
+        promptOpts,
+        reference,
+      );
+      const san = text ? parseLegalMoveSan(text, "my", chess) : null;
+      if (text && san) {
+        return { text, move: san, provider: "gemini-en" };
+      }
+    } catch (error) {
+      console.warn(
+        "[transcribe] Gemini English move fallback failed:",
+        error instanceof Error ? error.message : error,
+      );
+    }
+  }
+  return null;
 }
 
 async function transcribeWithAssemblyAI(
@@ -137,13 +220,42 @@ async function transcribeWithAssemblyAI(
   throw new Error("AssemblyAI transcription timed out");
 }
 
+function audioMimeType(audioFile: Blob): string {
+  const declared = (audioFile.type || "").toLowerCase();
+  if (declared.startsWith("audio/") && declared !== "audio/octet-stream") {
+    return declared;
+  }
+  const name =
+    typeof File !== "undefined" && audioFile instanceof File
+      ? audioFile.name.toLowerCase()
+      : "";
+  if (name.endsWith(".wav")) return "audio/wav";
+  if (name.endsWith(".mp3")) return "audio/mpeg";
+  if (name.endsWith(".m4a") || name.endsWith(".mp4")) return "audio/mp4";
+  if (name.endsWith(".ogg") || name.endsWith(".oga")) return "audio/ogg";
+  if (name.endsWith(".flac")) return "audio/flac";
+  return "audio/webm";
+}
+
+function audioExtension(mimeType: string): string {
+  if (mimeType === "audio/wav" || mimeType === "audio/x-wav") return "wav";
+  if (mimeType === "audio/mpeg") return "mp3";
+  if (mimeType.startsWith("audio/mp4")) return "m4a";
+  if (mimeType.startsWith("audio/ogg")) return "ogg";
+  if (mimeType === "audio/flac") return "flac";
+  return "webm";
+}
+
 async function transcribeWithElevenLabs(
   audioFile: Blob,
+  language = "my",
 ): Promise<string | null> {
+  const mimeType = audioMimeType(audioFile);
   const form = new FormData();
-  form.append("file", audioFile, "recording.webm");
+  form.append("file", audioFile, `recording.${audioExtension(mimeType)}`);
   form.append("model_id", ELEVENLABS_MODEL);
-  form.append("language_code", "mya");
+  form.append("language_code", toElevenLabsLanguageCode(language));
+  form.append("tag_audio_events", "false");
   const response = await fetch("https://api.elevenlabs.io/v1/speech-to-text", {
     method: "POST",
     headers: { "xi-api-key": ELEVENLABS_API_KEY as string },
@@ -160,10 +272,13 @@ async function transcribeWithElevenLabs(
 
 async function transcribeWithLocalBackend(
   audioFile: Blob,
+  language = "my",
+  prompt?: string,
 ): Promise<string | null> {
   const backendForm = new FormData();
   backendForm.append("file", audioFile);
-  backendForm.append("language", "my");
+  backendForm.append("language", language);
+  if (prompt) backendForm.append("prompt", prompt);
   try {
     const response = await fetch(BACKEND_TRANSCRIBE_URL, {
       method: "POST",
@@ -190,24 +305,31 @@ async function transcribeWithLocalBackend(
   }
 }
 
-async function transcribeWithGemini(audioFile: Blob): Promise<string | null> {
-  // The API key goes in a header, not the URL — keys in query strings leak
-  // into server logs, proxies, and error reporters.
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
-  const buf = Buffer.from(await audioFile.arrayBuffer());
-  const mimeType = audioFile.type || "audio/webm";
+async function callGeminiAudio(
+  model: string,
+  audioParts: Array<{ mimeType: string; data: string }>,
+  prompt: string,
+  jsonMode = false,
+): Promise<string | null> {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+  const generationConfig: Record<string, unknown> = {
+    temperature: 0,
+  };
+  if (jsonMode) {
+    generationConfig.responseMimeType = "application/json";
+  }
+
   const body = {
     contents: [
       {
         role: "user",
         parts: [
-          { inlineData: { mimeType, data: buf.toString("base64") } },
-          {
-            text: "Transcribe this audio exactly as heard. It is spoken in Burmese (Myanmar) — it may be a chess move command or a general question about the game. Write Burmese in Myanmar script and keep any chess notation (piece letters, squares like e4, Nf3, O-O) in Latin letters. Return only the transcription, no commentary.",
-          },
+          ...audioParts.map((a) => ({ inlineData: a })),
+          { text: prompt },
         ],
       },
     ],
+    generationConfig,
   };
   const response = await fetch(url, {
     method: "POST",
@@ -220,7 +342,9 @@ async function transcribeWithGemini(audioFile: Blob): Promise<string | null> {
   });
   if (!response.ok) {
     const text = await response.text();
-    throw new Error(`Gemini API error (${response.status}): ${text}`);
+    const err = new Error(`Gemini API error (${response.status}): ${text}`);
+    (err as Error & { status?: number }).status = response.status;
+    throw err;
   }
   const data = (await response.json()) as {
     candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
@@ -233,103 +357,681 @@ async function transcribeWithGemini(audioFile: Blob): Promise<string | null> {
   return text || null;
 }
 
-// ---------------------------------------------------------------------------
-// Burmese transcription chain
-//
-// The local Whisper fine-tune can hallucinate replacement-character soup or a
-// non-Burmese script (Thai, Devanagari, Han) while reporting HTTP 200, and
-// whisper-large on Groq struggles with Burmese tonality the same way. Every
-// tier is therefore gated on `looksLikeBurmese` and the chain keeps trying
-// providers until one actually returns Myanmar script text (or a short chess
-// token such as "O-O"). ElevenLabs Scribe with `language_code: mya` is the
-// most reliable recorded Burmese engine, so it leads the default chain; the
-// offline local model is always the last resort and its garbage can never
-// shadow a working cloud tier.
-// ---------------------------------------------------------------------------
+async function runGeminiWithModelFallback(
+  audioParts: Array<{ mimeType: string; data: string }>,
+  prompt: string,
+  jsonMode = false,
+): Promise<string | null> {
+  try {
+    return await callGeminiAudio(
+      activeGeminiModel,
+      audioParts,
+      prompt,
+      jsonMode,
+    );
+  } catch (error) {
+    const status = (error as Error & { status?: number }).status;
+    if (status === 404 && activeGeminiModel !== GEMINI_FALLBACK_MODEL) {
+      activeGeminiModel = GEMINI_FALLBACK_MODEL;
+      return await callGeminiAudio(
+        GEMINI_FALLBACK_MODEL,
+        audioParts,
+        prompt,
+        jsonMode,
+      );
+    }
+    throw error;
+  }
+}
 
-type BurmeseTier = {
-  name: string;
-  run: () => Promise<string | null>;
+async function buildGeminiAudioParts(
+  liveAudio: Blob,
+  reference?: ReferenceAudioContext,
+): Promise<Array<{ mimeType: string; data: string }>> {
+  const parts: Array<{ mimeType: string; data: string }> = [];
+  if (reference && reference.blob.size > 0 && reference.blob.size <= MAX_REFERENCE_AUDIO_BYTES) {
+    const refBuf = Buffer.from(await reference.blob.arrayBuffer());
+    parts.push({
+      mimeType: audioMimeType(reference.blob),
+      data: refBuf.toString("base64"),
+    });
+  }
+  const liveBuf = Buffer.from(await liveAudio.arrayBuffer());
+  parts.push({
+    mimeType: audioMimeType(liveAudio),
+    data: liveBuf.toString("base64"),
+  });
+  return parts;
+}
+
+async function transcribeWithGemini(
+  audioFile: Blob,
+  language = "my",
+  purpose?: string,
+  promptOpts?: TranscribePromptOptions,
+  reference?: ReferenceAudioContext,
+): Promise<string | null> {
+  const audioParts = await buildGeminiAudioParts(audioFile, reference);
+  const basePrompt = buildGeminiTranscribePrompt(language, purpose, promptOpts);
+  const prompt =
+    audioParts.length > 1
+      ? `Two audio clips are attached. The FIRST clip is this speaker's personal voice sample ("${(reference?.phrase ?? "").slice(0, 180)}") to help you recognize their voice and accent. Transcribe ONLY the SECOND audio clip. ${basePrompt}`
+      : basePrompt;
+  return await runGeminiWithModelFallback(audioParts, prompt, false);
+}
+
+type GeminiMoveOutput = {
+  text: string;
+  move: string | null;
+  confidence: MoveConfidence;
+  alternatives: string[];
 };
+
+async function transcribeMoveWithGemini(
+  audioFile: Blob,
+  language: string | undefined,
+  chess: Chess,
+  promptOpts?: TranscribePromptOptions,
+  reference?: ReferenceAudioContext,
+): Promise<GeminiMoveOutput | null> {
+  if (!GEMINI_API_KEY) return null;
+  const legalMoves = chess.moves();
+  if (legalMoves.length === 0) return null;
+
+  const audioParts = await buildGeminiAudioParts(audioFile, reference);
+  const prompt = buildGeminiMoveJsonPrompt(language, legalMoves, {
+    voiceHint: promptOpts?.voiceHint,
+    hasReferenceAudio: audioParts.length > 1,
+    referencePhrase: reference?.phrase,
+  });
+  const raw = await runGeminiWithModelFallback(audioParts, prompt, true);
+  if (!raw) return null;
+
+  const parsed = parseGeminiMoveResponse(raw, legalMoves);
+  if (!parsed) return null;
+  const text =
+    language === "my"
+      ? normalizeBurmeseTranscript(parsed.transcript)
+      : parsed.transcript;
+  if (!text && !parsed.move) return null;
+  return {
+    text: text || parsed.move || "",
+    move: parsed.move,
+    confidence: parsed.confidence,
+    alternatives: parsed.alternatives,
+  };
+}
+
+type ProviderTier = {
+  name: string;
+  run: () => Promise<{
+    text: string | null;
+    move?: string | null;
+    confidence?: MoveConfidence;
+    alternatives?: string[];
+  }>;
+};
+
+function normalizePreferred(preferred?: string): string | undefined {
+  if (!preferred) return undefined;
+  const lower = preferred.toLowerCase();
+  return lower === "auto" ? undefined : lower;
+}
 
 function buildBurmeseTiers(
   audioFile: Blob,
   preferred?: string,
-): BurmeseTier[] {
-  const tiers: BurmeseTier[] = [];
+  purpose?: string,
+  chess?: Chess,
+  promptOpts?: TranscribePromptOptions,
+  reference?: ReferenceAudioContext,
+  skipNames: Set<string> = new Set(),
+): ProviderTier[] {
+  const tiers: ProviderTier[] = [];
   const push = (
     name: string,
     available: boolean,
-    run: () => Promise<string | null>,
+    run: ProviderTier["run"],
+  ) => {
+    if (available && !skipNames.has(name)) tiers.push({ name, run });
+  };
+  const pref = normalizePreferred(preferred);
+  const whisperPrompt = buildWhisperPrompt("my", purpose, promptOpts);
+
+  const byName: Record<string, { available: boolean; run: ProviderTier["run"] }> = {
+    gemini: {
+      available: Boolean(GEMINI_API_KEY),
+      run: async () => {
+        if (purpose === "move" && chess) {
+          const result = await transcribeMoveWithGemini(
+            audioFile,
+            "my",
+            chess,
+            promptOpts,
+            reference,
+          );
+          if (result) {
+            return {
+              text: result.text,
+              move: result.move,
+              confidence: result.confidence,
+              alternatives: result.alternatives,
+            };
+          }
+        }
+        const text = await transcribeWithGemini(
+          audioFile,
+          "my",
+          purpose,
+          promptOpts,
+          reference,
+        );
+        return { text };
+      },
+    },
+    elevenlabs: {
+      available: Boolean(ELEVENLABS_API_KEY),
+      run: async () => ({
+        text: await transcribeWithElevenLabs(audioFile, "my"),
+      }),
+    },
+    groq: {
+      available: Boolean(GROQ_API_KEY),
+      run: async () => ({
+        text: await transcribeWithGroq(
+          audioFile,
+          "my",
+          whisperPrompt,
+          GROQ_BURMESE_MODEL,
+        ),
+      }),
+    },
+    assemblyai: {
+      available: Boolean(ASSEMBLYAI_API_KEY),
+      run: async () => ({
+        text: await transcribeWithAssemblyAI(audioFile, "my"),
+      }),
+    },
+  };
+
+  if (pref && byName[pref]) {
+    push(pref, byName[pref].available, byName[pref].run);
+  }
+  for (const name of ["gemini", "elevenlabs", "groq", "assemblyai"]) {
+    if (name !== pref) {
+      push(name, byName[name].available, byName[name].run);
+    }
+  }
+  push("local", true, async () => ({
+    text: await transcribeWithLocalBackend(audioFile, "my", whisperPrompt),
+  }));
+  return tiers;
+}
+
+function buildGeneralTiers(
+  audioFile: Blob,
+  language: string | undefined,
+  purpose: string | undefined,
+  preferred?: string,
+  chess?: Chess,
+  promptOpts?: TranscribePromptOptions,
+  reference?: ReferenceAudioContext,
+): ProviderTier[] {
+  const tiers: ProviderTier[] = [];
+  const push = (
+    name: string,
+    available: boolean,
+    run: ProviderTier["run"],
   ) => {
     if (available) tiers.push({ name, run });
   };
-  const pref = preferred?.toLowerCase();
+  const pref = normalizePreferred(preferred);
+  const whisperPrompt = buildWhisperPrompt(language, purpose, promptOpts);
+  const langCode = language ?? "en";
 
-  // The provider explicitly picked in the Speech tab leads the chain.
-  if (pref === "elevenlabs") {
-    push("elevenlabs", Boolean(ELEVENLABS_API_KEY), () =>
-      transcribeWithElevenLabs(audioFile),
-    );
-  }
-  if (pref === "assemblyai") {
-    push("assemblyai", Boolean(ASSEMBLYAI_API_KEY), () =>
-      transcribeWithAssemblyAI(audioFile, "my"),
-    );
-  }
-  if (pref === "groq") {
-    push("groq", Boolean(GROQ_API_KEY), () =>
-      transcribeWithGroq(audioFile, "my", BURMESE_STT_PROMPT),
-    );
-  }
+  const byName: Record<string, { available: boolean; run: ProviderTier["run"] }> = {
+    groq: {
+      available: Boolean(GROQ_API_KEY),
+      run: async () => ({
+        text: await transcribeWithGroq(audioFile, language, whisperPrompt),
+      }),
+    },
+    gemini: {
+      available: Boolean(GEMINI_API_KEY),
+      run: async () => {
+        if (purpose === "move" && chess) {
+          const result = await transcribeMoveWithGemini(
+            audioFile,
+            langCode,
+            chess,
+            promptOpts,
+            reference,
+          );
+          if (result) {
+            return {
+              text: result.text,
+              move: result.move,
+              confidence: result.confidence,
+              alternatives: result.alternatives,
+            };
+          }
+        }
+        return {
+          text: await transcribeWithGemini(
+            audioFile,
+            langCode,
+            purpose,
+            promptOpts,
+            reference,
+          ),
+        };
+      },
+    },
+    elevenlabs: {
+      available: Boolean(ELEVENLABS_API_KEY),
+      run: async () => ({
+        text: await transcribeWithElevenLabs(audioFile, langCode),
+      }),
+    },
+    assemblyai: {
+      available: Boolean(ASSEMBLYAI_API_KEY),
+      run: async () => ({
+        text: await transcribeWithAssemblyAI(audioFile, language),
+      }),
+    },
+  };
 
-  // Default quality chain (also follows an explicit preference so a failing
-  // or garbage tier falls through to better options).
-  if (pref !== "elevenlabs") {
-    push("elevenlabs", Boolean(ELEVENLABS_API_KEY), () =>
-      transcribeWithElevenLabs(audioFile),
-    );
+  if (pref && byName[pref]) {
+    push(pref, byName[pref].available, byName[pref].run);
   }
-  if (pref !== "gemini") {
-    push("gemini", Boolean(GEMINI_API_KEY), () =>
-      transcribeWithGemini(audioFile),
-    );
+  for (const name of ["groq", "gemini", "elevenlabs", "assemblyai"]) {
+    if (name !== pref) {
+      push(name, byName[name].available, byName[name].run);
+    }
   }
-  if (pref !== "groq") {
-    push("groq", Boolean(GROQ_API_KEY), () =>
-      transcribeWithGroq(audioFile, "my", BURMESE_STT_PROMPT),
-    );
-  }
-  if (pref !== "assemblyai") {
-    push("assemblyai", Boolean(ASSEMBLYAI_API_KEY), () =>
-      transcribeWithAssemblyAI(audioFile, "my"),
-    );
-  }
-
-  // Offline last resort.
-  push("local", true, () => transcribeWithLocalBackend(audioFile));
+  push("local", true, async () => ({
+    text: await transcribeWithLocalBackend(audioFile, langCode, whisperPrompt),
+  }));
   return tiers;
 }
+
+type TranscribeOutcome =
+  | {
+      ok: true;
+      text: string;
+      move?: string | null;
+      confidence?: MoveConfidence;
+      alternatives?: string[];
+      tier: string;
+      attempts: string[];
+    }
+  | {
+      ok: false;
+      reason: "no-speech" | "no-provider" | "failed";
+      attempts: string[];
+    };
 
 async function transcribeBurmese(
   audioFile: Blob,
   preferred?: string,
-): Promise<string | null> {
-  for (const tier of buildBurmeseTiers(audioFile, preferred)) {
+  purpose?: string,
+  chess?: Chess,
+  promptOpts?: TranscribePromptOptions,
+  reference?: ReferenceAudioContext,
+): Promise<TranscribeOutcome> {
+  const attempts: string[] = [];
+  let cloudSilenceVerdicts = 0;
+  let cloudHeardSpeech = false;
+  let anyCloudConfigured = false;
+  let nonMoveFallback: { text: string; tier: string } | null = null;
+  const pref = normalizePreferred(preferred);
+  const alreadyTried = new Set<string>();
+
+  // Parallel dual-engine voting in Burmese Auto move mode: fire Gemini
+  // (audio-direct + legal moves + enrollment reference) and ElevenLabs Scribe
+  // concurrently so latency stays ~1 call while cross-checking disagreements.
+  if (
+    purpose === "move" &&
+    !pref &&
+    chess &&
+    GEMINI_API_KEY &&
+    ELEVENLABS_API_KEY
+  ) {
+    anyCloudConfigured = true;
+    alreadyTried.add("gemini");
+    alreadyTried.add("elevenlabs");
+
+    const [geminiRes, elevenRes] = await Promise.allSettled([
+      transcribeMoveWithGemini(audioFile, "my", chess, promptOpts, reference),
+      transcribeWithElevenLabs(audioFile, "my"),
+    ]);
+
+    let geminiClean: GeminiMoveOutput | null = null;
+    if (geminiRes.status === "fulfilled" && geminiRes.value) {
+      const val = geminiRes.value;
+      const textUsable = Boolean(val.text && (looksLikeBurmese(val.text) || val.move));
+      if (textUsable) {
+        geminiClean = val;
+        cloudHeardSpeech = true;
+        attempts.push(val.move ? "gemini:ok" : "gemini:no-move");
+      } else {
+        const noSpeech = !val.text || isNoSpeechTranscript(val.text);
+        if (noSpeech) cloudSilenceVerdicts += 1;
+        else cloudHeardSpeech = true;
+        attempts.push(`gemini:${noSpeech ? "no-speech" : "unusable"}`);
+      }
+    } else if (geminiRes.status === "fulfilled") {
+      cloudSilenceVerdicts += 1;
+      attempts.push("gemini:no-speech");
+    } else {
+      attempts.push("gemini:error");
+      console.warn(
+        "[transcribe] parallel gemini failed:",
+        geminiRes.reason instanceof Error
+          ? geminiRes.reason.message
+          : geminiRes.reason,
+      );
+    }
+
+    let elevenClean: { text: string; parsedMove: string | null } | null = null;
+    if (elevenRes.status === "fulfilled" && elevenRes.value) {
+      const norm = normalizeBurmeseTranscript(elevenRes.value);
+      const parsedSan = norm ? parseLegalMoveSan(norm, "my", chess) : null;
+      if (norm && (looksLikeBurmese(norm) || parsedSan)) {
+        elevenClean = { text: norm, parsedMove: parsedSan };
+        cloudHeardSpeech = true;
+        attempts.push(parsedSan ? "elevenlabs:ok" : "elevenlabs:no-move");
+      } else {
+        const noSpeech =
+          !norm ||
+          isNoSpeechTranscript(elevenRes.value) ||
+          isNoSpeechTranscript(norm);
+        if (noSpeech) cloudSilenceVerdicts += 1;
+        else cloudHeardSpeech = true;
+        attempts.push(`elevenlabs:${noSpeech ? "no-speech" : "unusable"}`);
+      }
+    } else if (elevenRes.status === "fulfilled") {
+      cloudSilenceVerdicts += 1;
+      attempts.push("elevenlabs:no-speech");
+    } else {
+      attempts.push("elevenlabs:error");
+      console.warn(
+        "[transcribe] parallel elevenlabs failed:",
+        elevenRes.reason instanceof Error
+          ? elevenRes.reason.message
+          : elevenRes.reason,
+      );
+    }
+
+    const fused = fuseDualEngineMoves({
+      gemini: geminiClean,
+      elevenlabs: elevenClean,
+    });
+    if (fused?.move) {
+      return {
+        ok: true,
+        text: fused.text,
+        move: fused.move,
+        confidence: fused.confidence,
+        alternatives: fused.alternatives,
+        tier: fused.provider,
+        attempts,
+      };
+    }
+    if (fused?.text) {
+      nonMoveFallback = { text: fused.text, tier: fused.provider };
+    }
+  }
+
+  for (const tier of buildBurmeseTiers(
+    audioFile,
+    preferred,
+    purpose,
+    chess,
+    promptOpts,
+    reference,
+    alreadyTried,
+  )) {
+    if (
+      tier.name === "local" &&
+      cloudSilenceVerdicts >= 2 &&
+      !cloudHeardSpeech
+    ) {
+      attempts.push("local:skipped-silence");
+      continue;
+    }
+
     try {
-      const text = await tier.run();
-      if (text && looksLikeBurmese(text)) return text;
-      if (text) {
+      const {
+        text: rawText,
+        move: directMove,
+        confidence,
+        alternatives,
+      } = await tier.run();
+      const text = rawText ? normalizeBurmeseTranscript(rawText) : null;
+      const legalMove =
+        Boolean(directMove) ||
+        Boolean(text && isLegalParsedMove(text, "my", chess));
+      const usableBurmese = Boolean(text && looksLikeBurmese(text));
+
+      if (text && (usableBurmese || legalMove)) {
+        if (
+          purpose === "move" &&
+          !pref &&
+          !legalMove &&
+          !nonMoveFallback &&
+          tier.name !== "local"
+        ) {
+          nonMoveFallback = { text, tier: tier.name };
+          attempts.push(`${tier.name}:no-move`);
+          continue;
+        }
+        attempts.push(`${tier.name}:ok`);
+        return {
+          ok: true,
+          text,
+          move: directMove ?? undefined,
+          confidence,
+          alternatives,
+          tier: tier.name,
+          attempts,
+        };
+      }
+
+      const noSpeech =
+        !text || isNoSpeechTranscript(rawText ?? "") || isNoSpeechTranscript(text);
+      if (tier.name !== "local") {
+        anyCloudConfigured = true;
+        if (noSpeech) cloudSilenceVerdicts += 1;
+        else cloudHeardSpeech = true;
+      }
+      attempts.push(`${tier.name}:${noSpeech ? "no-speech" : "unusable"}`);
+      if (text && !noSpeech) {
         console.warn(
           `[transcribe] ${tier.name} tier returned unusable Burmese output ` +
             `(${JSON.stringify(text.slice(0, 80))}) — trying the next tier.`,
         );
       }
     } catch (error) {
-      console.warn(`[transcribe] ${tier.name} tier failed:`, error);
+      if (tier.name !== "local") anyCloudConfigured = true;
+      attempts.push(`${tier.name}:error`);
+      console.warn(
+        `[transcribe] ${tier.name} tier failed:`,
+        error instanceof Error ? error.message : error,
+      );
     }
   }
-  return null;
+
+  if (nonMoveFallback) {
+    return {
+      ok: true,
+      text: nonMoveFallback.text,
+      tier: nonMoveFallback.tier,
+      attempts,
+    };
+  }
+  if (cloudSilenceVerdicts > 0) {
+    return { ok: false, reason: "no-speech", attempts };
+  }
+  if (!anyCloudConfigured) {
+    return { ok: false, reason: "no-provider", attempts };
+  }
+  return { ok: false, reason: "failed", attempts };
+}
+
+async function transcribeGeneral(
+  audioFile: Blob,
+  language: string | undefined,
+  purpose: string | undefined,
+  preferred: string | undefined,
+  chess?: Chess,
+  promptOpts?: TranscribePromptOptions,
+  reference?: ReferenceAudioContext,
+): Promise<TranscribeOutcome> {
+  const attempts: string[] = [];
+  const langKey = (language ?? "en").split("-")[0].toLowerCase();
+  let cloudSilenceVerdicts = 0;
+  let cloudHeardSpeech = false;
+  let anyCloudConfigured = false;
+  let nonMoveFallback: { text: string; tier: string } | null = null;
+
+  for (const tier of buildGeneralTiers(
+    audioFile,
+    language,
+    purpose,
+    preferred,
+    chess,
+    promptOpts,
+    reference,
+  )) {
+    if (
+      tier.name === "local" &&
+      cloudSilenceVerdicts >= 2 &&
+      !cloudHeardSpeech
+    ) {
+      attempts.push("local:skipped-silence");
+      continue;
+    }
+
+    try {
+      const {
+        text: rawText,
+        move: directMove,
+        confidence,
+        alternatives,
+      } = await tier.run();
+      const text = (rawText ?? "").trim();
+      const noSpeech = !text || isNoSpeechTranscript(text);
+
+      if (noSpeech && !directMove) {
+        if (tier.name !== "local") {
+          anyCloudConfigured = true;
+          cloudSilenceVerdicts += 1;
+        }
+        attempts.push(`${tier.name}:no-speech`);
+        continue;
+      }
+
+      if (tier.name !== "local") {
+        anyCloudConfigured = true;
+        cloudHeardSpeech = true;
+      }
+
+      if (purpose !== "move") {
+        attempts.push(`${tier.name}:ok`);
+        return { ok: true, text, tier: tier.name, attempts };
+      }
+
+      if (directMove || isLegalParsedMove(text, langKey, chess)) {
+        attempts.push(`${tier.name}:ok`);
+        return {
+          ok: true,
+          text,
+          move: directMove ?? undefined,
+          confidence,
+          alternatives,
+          tier: tier.name,
+          attempts,
+        };
+      }
+
+      if (!nonMoveFallback) {
+        nonMoveFallback = { text, tier: tier.name };
+        attempts.push(`${tier.name}:no-move`);
+        if (tier.name === "local") break;
+        continue;
+      }
+
+      attempts.push(`${tier.name}:no-move`);
+      break;
+    } catch (error) {
+      if (tier.name !== "local") anyCloudConfigured = true;
+      attempts.push(`${tier.name}:error`);
+      console.warn(
+        `[transcribe] ${tier.name} tier failed:`,
+        error instanceof Error ? error.message : error,
+      );
+    }
+  }
+
+  if (nonMoveFallback) {
+    return {
+      ok: true,
+      text: nonMoveFallback.text,
+      tier: nonMoveFallback.tier,
+      attempts,
+    };
+  }
+  if (cloudSilenceVerdicts > 0) {
+    return { ok: false, reason: "no-speech", attempts };
+  }
+  if (!anyCloudConfigured) {
+    return { ok: false, reason: "no-provider", attempts };
+  }
+  return { ok: false, reason: "failed", attempts };
+}
+
+function errorResponseForOutcome(
+  outcome: Extract<TranscribeOutcome, { ok: false }>,
+  languageLabel: string,
+) {
+  const debug =
+    process.env.NODE_ENV === "production"
+      ? {}
+      : { attempts: outcome.attempts };
+
+  if (outcome.reason === "no-speech") {
+    return NextResponse.json(
+      {
+        detail:
+          "No speech detected. Check your microphone, record again, and speak clearly — or type your command instead.",
+        code: "NO_SPEECH",
+        ...debug,
+      },
+      { status: 422 },
+    );
+  }
+
+  if (outcome.reason === "no-provider") {
+    return NextResponse.json(
+      {
+        detail: `No ${languageLabel} transcription provider is available. Add a cloud API key or start the local Whisper backend.`,
+        code: "NO_PROVIDER",
+        ...debug,
+      },
+      { status: 503 },
+    );
+  }
+
+  return NextResponse.json(
+    {
+      detail:
+        "Transcription failed. Check the dev-server logs for the provider that failed, then try again.",
+      code: "TRANSCRIPTION_FAILED",
+      ...debug,
+    },
+    { status: 502 },
+  );
 }
 
 export async function POST(request: Request) {
@@ -357,72 +1059,103 @@ export async function POST(request: Request) {
 
   const language = formData.get("language")?.toString() || undefined;
   const provider = formData.get("provider")?.toString() || undefined;
+  const purpose = formData.get("purpose")?.toString() || undefined;
+  const fen = formData.get("fen")?.toString() || undefined;
+  const voiceHint =
+    formData.get("voiceHint")?.toString()?.trim().slice(0, 600) || undefined;
 
-  // Burmese path: quality-ordered, garbage-gated tier chain. The explicitly
-  // selected provider leads; otherwise ElevenLabs Scribe (mya) is tried
-  // first, then Gemini, Groq Whisper, AssemblyAI, and finally the offline
-  // local model. Each result must actually contain Burmese content — a
-  // failing engine can no longer shadow a working one.
+  const refFile = formData.get("referenceAudio");
+  const refPhrase =
+    formData.get("referencePhrase")?.toString()?.trim().slice(0, 220) ||
+    undefined;
+  const reference: ReferenceAudioContext | undefined =
+    refFile instanceof Blob &&
+    refFile.size > 0 &&
+    refFile.size <= MAX_REFERENCE_AUDIO_BYTES
+      ? { blob: refFile, phrase: refPhrase }
+      : undefined;
+
+  let chess: Chess | undefined;
+  if (fen) {
+    try {
+      chess = new Chess(fen);
+    } catch {
+      chess = undefined;
+    }
+  }
+
+  const promptOpts: TranscribePromptOptions = {
+    legalMoves: chess ? chess.moves() : undefined,
+    voiceHint,
+  };
+
   if (language === "my") {
-    const text = await transcribeBurmese(audioFile, provider);
-    if (text) return NextResponse.json({ text });
-    return NextResponse.json(
-      { detail: "All Burmese transcription tiers failed." },
-      { status: 502 },
+    const outcome = await transcribeBurmese(
+      audioFile,
+      provider,
+      purpose,
+      chess,
+      promptOpts,
+      reference,
     );
-  }
-
-  if (provider === "assemblyai") {
-    if (ASSEMBLYAI_API_KEY) {
-      try {
-        const assemblyText = await transcribeWithAssemblyAI(
+    if (outcome.ok) {
+      if (
+        purpose === "move" &&
+        !outcome.move &&
+        !isLegalParsedMove(outcome.text, "my", chess)
+      ) {
+        const fallback = await transcribeEnglishFallback(
           audioFile,
-          language,
+          chess,
+          promptOpts,
+          reference,
         );
-        if (assemblyText) return NextResponse.json({ text: assemblyText });
-      } catch (error) {
-        console.error("AssemblyAI transcription failed:", error);
+        if (fallback) return NextResponse.json(fallback);
       }
+      return NextResponse.json({
+        text: outcome.text,
+        ...(outcome.move ? { move: outcome.move } : {}),
+        ...(outcome.confidence ? { confidence: outcome.confidence } : {}),
+        ...(outcome.alternatives?.length
+          ? { alternatives: outcome.alternatives }
+          : {}),
+        provider: outcome.tier,
+      });
     }
-    const localText = await transcribeWithLocalBackend(audioFile);
-    if (localText) return NextResponse.json({ text: localText });
-    return NextResponse.json(
-      { detail: "AssemblyAI and local transcription both failed." },
-      { status: 502 },
-    );
+
+    if (purpose === "move") {
+      const fallback = await transcribeEnglishFallback(
+        audioFile,
+        chess,
+        promptOpts,
+        reference,
+      );
+      if (fallback) return NextResponse.json(fallback);
+    }
+
+    return errorResponseForOutcome(outcome, "Burmese");
   }
 
-  if (provider === "elevenlabs") {
-    if (ELEVENLABS_API_KEY) {
-      try {
-        const elevenLabsText = await transcribeWithElevenLabs(audioFile);
-        if (elevenLabsText) return NextResponse.json({ text: elevenLabsText });
-      } catch (error) {
-        console.error("ElevenLabs transcription failed:", error);
-      }
-    }
-    const localText = await transcribeWithLocalBackend(audioFile);
-    if (localText) return NextResponse.json({ text: localText });
-    return NextResponse.json(
-      { detail: "ElevenLabs and local transcription both failed." },
-      { status: 502 },
-    );
+  const outcome = await transcribeGeneral(
+    audioFile,
+    language,
+    purpose,
+    provider,
+    chess,
+    promptOpts,
+    reference,
+  );
+  if (outcome.ok) {
+    return NextResponse.json({
+      text: outcome.text,
+      ...(outcome.move ? { move: outcome.move } : {}),
+      ...(outcome.confidence ? { confidence: outcome.confidence } : {}),
+      ...(outcome.alternatives?.length
+        ? { alternatives: outcome.alternatives }
+        : {}),
+      provider: outcome.tier,
+    });
   }
 
-  try {
-    const groqText = await transcribeWithGroq(audioFile, language);
-    if (groqText !== null) return NextResponse.json({ text: groqText });
-    return NextResponse.json(
-      { detail: "GROQ_API_KEY is not configured in environment." },
-      { status: 400 },
-    );
-  } catch (error) {
-    return NextResponse.json(
-      {
-        detail:
-          error instanceof Error ? error.message : "Groq transcription failed.",
-      },
-      { status: 502 },
-    );
-  }
+  return errorResponseForOutcome(outcome, "speech");
 }

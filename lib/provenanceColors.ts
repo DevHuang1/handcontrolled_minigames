@@ -4,7 +4,7 @@
  * Each actor / engine family gets a stable base color. Different engine
  * versions are differentiated with labels / secondary styling (badges), NOT
  * random colors. Colors are chosen to hold sufficient contrast in both the
- * dark (zinc) and "light:" (slate) themes used by the app.
+ * dark (zinc) and light (warm stone) themes used by the app.
  */
 
 import type { MoveProvenance } from "./provenance";

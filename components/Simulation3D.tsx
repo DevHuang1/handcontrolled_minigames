@@ -4,32 +4,54 @@ import { Chess, Square } from "chess.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import GameInfo from "@/components/GameInfo";
 import { FilesetResolver, GestureRecognizer } from "@mediapipe/tasks-vision";
 import { validateDropTarget } from "@/lib/dropValidation";
+import {
+  MEDIAPIPE_WASM_PATH,
+  installMediaPipeConsoleFilter,
+} from "@/lib/mediapipe";
+import {
+  createPrimaryHandSelector,
+  palmCenter,
+  palmSpan,
+  type HandCandidate,
+} from "@/lib/primaryHand";
+import { OneEuroFilter } from "@/lib/oneEuroFilter";
 import type { MoveProvenance } from "@/lib/provenance";
+import { createHuman, createRobot } from "@/lib/avatarModels3D";
+import { createArenaVfx } from "@/lib/arenaVfx3D";
+import {
+  computeNaturalWristOrientation,
+  evaluateNaturalHandMove,
+  minimumJerk,
+} from "@/lib/handKinematics";
+import {
+  ROBOT_EMOTE_LABELS,
+  choosePostMoveEmote,
+  chooseRobotMoveStyle,
+  computeLookAtCameraAngles,
+  createRobotEmote,
+  evaluateRobotEmotePose,
+  type RobotEmoteKind,
+  type RobotEmoteState,
+  type RobotMoveStyle,
+  type RobotMoveStylePreference,
+} from "@/lib/robotEmotes";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 
-// MediaPipe's wasm writes its internal logs (e.g. "INFO: Created TensorFlow
-// Lite XNNPACK delegate for CPU.") to stderr, which emscripten routes through
-// console.error. Next.js dev intercepts every console.error and pops an
-// "error" overlay over the board, blocking piece interaction. Filter those
-// wasm-origin writes out; real errors from our code still log normally.
-{
-  const origError = console.error;
-  console.error = (...args: unknown[]) => {
-    if (/vision_wasm|put_char|fd_write/.test(new Error().stack ?? "")) return;
-    origError(...args);
-  };
-}
+// Keep MediaPipe's stderr INFO lines out of the Next.js dev overlay.
+installMediaPipeConsoleFilter();
 
 type HandLandmark = [number, number, number];
 type Gesture = "none" | "fist" | "palm";
+type CalibrationStep = "off" | "top" | "bottom" | "left" | "right";
 type LightingPresetName = "studio" | "warm" | "cool" | "dramatic";
 
 type LightingPreset = {
@@ -111,8 +133,65 @@ const SQUARE_SIZE = 1;
 const BOARD_OFFSET = (BOARD_SIZE - 1) * SQUARE_SIZE / 2;
 const FILES = ["a", "b", "c", "d", "e", "f", "g", "h"];
 const DEFAULT_ORBIT = { theta: Math.PI / 2, phi: 0.84, radius: 19 };
-const GESTURE_CONFIRMATION_FRAMES = 8;
-const DWELL_MS = 2200;
+// Gesture intent is confirmed from a short rolling window rather than a run
+// of identical frames. Votes carry the classifier's confidence so a string of
+// weak guesses cannot outweigh a few decisive ones. The minimum span keeps the
+// confirmation time stable as the detection rate adapts to the CPU.
+const GESTURE_WINDOW_MS = 620;
+const GESTURE_WINDOW_SIZE = 16;
+const GESTURE_MIN_WEIGHT = 3.0;
+const GESTURE_DOMINANCE = 1.3;
+const GESTURE_MIN_SPAN_MS = 150;
+const GESTURE_MIN_SCORE = 0.55;
+// MediaPipe occasionally drops a hand for a frame or two; keep the grab and
+// cursor alive briefly instead of resetting the interaction.
+const HAND_LOST_GRACE_MS = 350;
+
+// Hand aiming precision. The One Euro filter suppresses landmark jitter at
+// rest but opens up for fast moves, so the cursor is both steadier and less
+// laggy than the old fixed-alpha EMA. Beta is tuned for normalized camera
+// coordinates sampled at 8–20 Hz.
+const HAND_FILTER_MIN_CUTOFF = 0.65;
+const HAND_FILTER_BETA = 2.6;
+const HAND_FILTER_D_CUTOFF = 1.1;
+// A palm spans a stable fraction of the camera frame. A frame whose span
+// suddenly changes is almost always a bad detection, so reject it before it
+// can yank the cursor across the board.
+const HAND_MIN_SPAN = 0.035;
+const HAND_SPAN_MIN_RATIO = 0.55;
+const HAND_SPAN_MAX_RATIO = 1.85;
+const HAND_SPAN_MAX_REJECTS = 2;
+// MediaPipe's hand model consumes a small square input (224 px), so a 720p
+// camera buys no landmark accuracy while costing a full-resolution decode,
+// texture upload and copy for every inference. 640×480 is plenty for 8×8
+// board targeting and is dramatically cheaper, especially on dev builds.
+const HAND_VIDEO_WIDTH = 640;
+const HAND_VIDEO_HEIGHT = 480;
+const HAND_VIDEO_FPS = 20;
+// Two hands are enough to keep the active hand stable when the other one
+// enters the frame; each extra hand costs another gesture inference.
+const HAND_MAX_HANDS = 2;
+// Infer on a budget instead of as fast as possible. 20 Hz is more than enough
+// for a hand cursor (the One Euro filter interpolates the gaps), and the
+// governor backs off further when inference is slow. The old 30 Hz target kept
+// a CPU core pinned and made the dev server crawl.
+const DETECT_MIN_INTERVAL_MS = 50;
+const DETECT_MAX_INTERVAL_MS = 120;
+const DETECT_INTERVAL_HEADROOM = 2.5;
+// With no hand in view there is nothing to aim; poll slowly until one arrives.
+const NO_HAND_DETECT_INTERVAL_MS = 120;
+// While a move animation owns the board, only wake up often enough to clear
+// stale tracking state.
+const PAUSED_DETECT_INTERVAL_MS = 200;
+// Sticky cursor hysteresis: a slow hand stays locked to its square, while a
+// deliberate fast move only needs to clear a small margin.
+const STICKY_SLOW_MARGIN = 0.16;
+const STICKY_FAST_MARGIN = 0.045;
+const STICKY_FAST_SPEED = 1.6;
+const DWELL_MS = 2000;
+// A hand hovering on a square edge can slip off for a frame or two; keep the
+// placement timer alive through a short excursion instead of restarting it.
+const DWELL_GRACE_MS = 220;
 const PLAYER_MOVE_DURATION = 0.72;
 const ROBOT_MOVE_SPEED = 5.2;
 
@@ -164,6 +243,7 @@ function getPieceMaterials(color: string) {
         clearcoat: isWhite ? 0.12 : 0.5,
         clearcoatRoughness: isWhite ? 0.45 : 0.25,
         reflectivity: isWhite ? 0.28 : 0.55,
+        envMapIntensity: isWhite ? 0.85 : 1.15,
       }),
       accent: new THREE.MeshPhysicalMaterial({
         color: isWhite ? 0xe0d2b8 : 0x272933,
@@ -171,11 +251,31 @@ function getPieceMaterials(color: string) {
         metalness: isWhite ? 0.0 : 0.15,
         clearcoat: isWhite ? 0.1 : 0.35,
         clearcoatRoughness: isWhite ? 0.5 : 0.3,
+        envMapIntensity: isWhite ? 0.8 : 1.05,
       }),
     };
     pieceMaterials.set(color, mats);
   }
   return mats;
+}
+
+/**
+ * A beveled box for armour, furniture and clothing details. Hard 90° edges
+ * read as untextured primitives; a small radius catches a highlight on every
+ * edge and makes the models look manufactured instead of blocky.
+ */
+function roundedBoxGeometry(
+  width: number,
+  height: number,
+  depth: number,
+  radius = 0.04,
+  segments = 2,
+): RoundedBoxGeometry {
+  const r = Math.max(
+    0.001,
+    Math.min(radius, Math.min(width, height, depth) / 2 - 0.001),
+  );
+  return new RoundedBoxGeometry(width, height, depth, segments, r);
 }
 
 // Bakes each mesh's local transform into its geometry and merges them into a
@@ -185,7 +285,10 @@ function mergePieceMeshes(meshes: THREE.Mesh[]): THREE.BufferGeometry | null {
   const geos: THREE.BufferGeometry[] = [];
   for (const m of meshes) {
     m.updateMatrix();
-    geos.push(m.geometry.applyMatrix4(m.matrix));
+    const geo = m.geometry.applyMatrix4(m.matrix);
+    // Extruded shapes (the knight) are non-indexed while lathes are indexed.
+    // Normalise before merging so both can live in the same piece.
+    geos.push(geo.index ? geo.toNonIndexed() : geo);
   }
   return mergeGeometries(geos);
 }
@@ -203,18 +306,28 @@ function positionToSquare(x: number, z: number): string | null {
   return `${FILES[f]}${r + 1}`;
 }
 
-// Vertical NDC band the board occupies on screen for the current camera.
-// top = highest square on screen (black's back rank), bottom = lowest (white's back rank).
-function boardNdcBounds(cam: THREE.PerspectiveCamera): { top: number; bottom: number } {
+// Screen-space NDC band the board occupies for the current camera.
+// top = highest square on screen (black's back rank), bottom = lowest (white's
+// back rank), left/right = the outermost projected board corners.
+function boardNdcBounds(cam: THREE.PerspectiveCamera): {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+} {
   const v = _v;
   let top = -Infinity;
   let bottom = Infinity;
+  let left = Infinity;
+  let right = -Infinity;
   for (const c of _boardCorners) {
     v.copy(c).project(cam);
     if (v.y > top) top = v.y;
     if (v.y < bottom) bottom = v.y;
+    if (v.x < left) left = v.x;
+    if (v.x > right) right = v.x;
   }
-  return { top, bottom };
+  return { top, bottom, left, right };
 }
 
 type Particle = {
@@ -239,7 +352,11 @@ type ParticleField = {
   update: (deltaSeconds: number) => void;
 };
 
-function createParticleField(scene: THREE.Scene, capacity = 240): ParticleField {
+function createParticleField(
+  scene: THREE.Scene,
+  capacity = 240,
+  spriteMap?: THREE.Texture | null,
+): ParticleField {
   const positions = new Float32Array(capacity * 3);
   const colors = new Float32Array(capacity * 3);
   const particles: Particle[] = Array.from({ length: capacity }, () => ({
@@ -260,13 +377,14 @@ function createParticleField(scene: THREE.Scene, capacity = 240): ParticleField 
   geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   const material = new THREE.PointsMaterial({
-    size: 0.08,
+    size: 0.24,
     sizeAttenuation: true,
     vertexColors: true,
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.96,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
+    ...(spriteMap ? { map: spriteMap } : {}),
   });
   const points = new THREE.Points(geometry, material);
   points.frustumCulled = false;
@@ -351,7 +469,7 @@ function createPieceGeometry(type: string, color: string): THREE.Group {
   const group = new THREE.Group();
   const { base: baseMat, accent: accentMat } = getPieceMaterials(color);
 
-function lathe(points: [number, number][], segments = 36): THREE.Mesh {
+function lathe(points: [number, number][], segments = 56): THREE.Mesh {
     const vec2 = points.map(([x, y]) => new THREE.Vector2(x, y));
     const m = new THREE.Mesh(new THREE.LatheGeometry(vec2, segments), baseMat);
     m.castShadow = true;
@@ -359,17 +477,22 @@ function lathe(points: [number, number][], segments = 36): THREE.Mesh {
     return m;
   }
 
-  // Shared foot: a flared bowl with a beveled shoulder. Every piece's stem
-  // sprouts from y ≈ 0.13 so the whole set reads as one coherent design.
+  // Shared foot: a flared bowl with a rolled lower edge and a beveled
+  // shoulder. Every piece's stem sprouts from y ≈ 0.13 so the set reads as
+  // one coherent, hand-turned design.
   function base(yOffset: number, scale = 1): THREE.Mesh {
     const b = lathe([
       [0, 0],
-      [0.28 * scale, 0],
-      [0.36 * scale, 0.02],
-      [0.36 * scale, 0.055],
-      [0.285 * scale, 0.085],
-      [0.205 * scale, 0.11],
-      [0.165 * scale, 0.13],
+      [0.18 * scale, 0],
+      [0.27 * scale, 0.004],
+      [0.325 * scale, 0.014],
+      [0.355 * scale, 0.032],
+      [0.36 * scale, 0.052],
+      [0.348 * scale, 0.072],
+      [0.305 * scale, 0.092],
+      [0.245 * scale, 0.108],
+      [0.198 * scale, 0.12],
+      [0.172 * scale, 0.13],
     ]);
     b.position.y = yOffset;
     return b;
@@ -426,7 +549,9 @@ function lathe(points: [number, number][], segments = 36): THREE.Mesh {
       break;
     }
     case "n": {
-      // Knight: foot, tapered body, thrust neck, ears + muzzle
+      // Knight: a real horse-head silhouette (forehead, ears, muzzle, jaw and
+      // arched neck) extruded with a soft bevel instead of a stack of spheres.
+      // The mane is a row of accent beads following the back of the neck.
       const bodyMesh = lathe([
         [0.15, 0.13],
         [0.15, 0.19],
@@ -434,36 +559,70 @@ function lathe(points: [number, number][], segments = 36): THREE.Mesh {
         [0.158, 0.28],
         [0.135, 0.325],
       ]);
-      const neck = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.062, 0.1, 0.2, 14),
-        baseMat,
-      );
-      neck.position.set(0, 0.42, 0.1);
-      neck.rotation.z = 0.12;
-      const skull = new THREE.Mesh(
-        new THREE.SphereGeometry(0.095, 16, 12),
-        baseMat,
-      );
-      skull.position.set(0.12, 0.51, 0.1);
-      skull.scale.set(0.95, 0.78, 1.05);
-      const muzzle = new THREE.Mesh(
-        new THREE.SphereGeometry(0.058, 12, 10),
-        accentMat,
-      );
-muzzle.position.set(0.22, 0.46, 0.1);
-      muzzle.scale.set(1.25, 0.55, 0.85);
-      const earL = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.08, 8), accentMat);
-      earL.position.set(-0.05, 0.56, 0.1);
-      earL.rotation.x = 0.4;
-      const earR = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.08, 8), accentMat);
-      earR.position.set(0.035, 0.575, 0.1);
-      earR.rotation.x = -0.15;
-      group.add(base(0, 0.95), seatRing(0.95), bodyMesh, neck, skull, muzzle, earL, earR);
-      break;
+
+      const profile = new THREE.Shape();
+      profile.moveTo(-0.055, 0.26);
+      profile.lineTo(0.075, 0.26);
+      profile.quadraticCurveTo(0.13, 0.35, 0.115, 0.435);
+      profile.quadraticCurveTo(0.145, 0.465, 0.235, 0.462);
+      profile.quadraticCurveTo(0.315, 0.462, 0.335, 0.492);
+      profile.quadraticCurveTo(0.35, 0.525, 0.325, 0.555);
+      profile.quadraticCurveTo(0.27, 0.585, 0.205, 0.592);
+      profile.quadraticCurveTo(0.155, 0.6, 0.13, 0.64);
+      profile.quadraticCurveTo(0.095, 0.675, 0.075, 0.725);
+      profile.quadraticCurveTo(0.06, 0.75, 0.04, 0.728);
+      profile.quadraticCurveTo(0.025, 0.7, 0.005, 0.688);
+      profile.quadraticCurveTo(-0.055, 0.655, -0.085, 0.6);
+      profile.quadraticCurveTo(-0.12, 0.52, -0.105, 0.44);
+      profile.quadraticCurveTo(-0.09, 0.35, -0.055, 0.26);
+
+      const headGeo = new THREE.ExtrudeGeometry(profile, {
+        depth: 0.17,
+        steps: 1,
+        curveSegments: 16,
+        bevelEnabled: true,
+        bevelThickness: 0.018,
+        bevelSize: 0.018,
+        bevelSegments: 3,
+      });
+      headGeo.translate(0, 0, 0.015);
+      const head = new THREE.Mesh(headGeo, baseMat);
+      head.castShadow = true;
+      head.receiveShadow = true;
+
+      for (let i = 0; i < 4; i++) {
+        const bead = new THREE.Mesh(
+          new THREE.SphereGeometry(0.03 - i * 0.003, 12, 9),
+          accentMat,
+        );
+        bead.position.set(-0.102 + i * 0.004, 0.43 + i * 0.058, 0.1);
+        bead.scale.set(1.15, 0.9, 0.75);
+        group.add(bead);
+      }
+      group.add(head);
+      for (const z of [0.198, 0.002]) {
+        const nostril = new THREE.Mesh(
+          new THREE.SphereGeometry(0.016, 10, 8),
+          accentMat,
+        );
+        nostril.position.set(0.305, 0.508, z);
+        nostril.scale.set(1.1, 0.65, 0.45);
+        const eye = new THREE.Mesh(
+          new THREE.SphereGeometry(0.019, 10, 8),
+          accentMat,
+        );
+        eye.position.set(0.203, 0.603, z);
+        eye.scale.set(0.85, 0.8, 0.5);
+        group.add(nostril, eye);
+      }
+
+      group.add(base(0, 0.95), seatRing(0.95), bodyMesh);
       break;
     }
     case "b": {
-      // Bishop: foot, tall tapered body, ring, rounded mitre with cleft
+      // Bishop: turned stem and a pointed onion-dome mitre with a diagonal
+      // accent slit. The lathe profile gives the dome a proper shoulder
+      // instead of a squashed sphere.
       const bodyMesh = lathe([
         [0.155, 0.13],
         [0.155, 0.21],
@@ -471,34 +630,38 @@ muzzle.position.set(0.22, 0.46, 0.1);
         [0.14, 0.36],
         [0.12, 0.43],
         [0.105, 0.5],
-        [0.09, 0.555],
+        [0.09, 0.545],
       ]);
-      const mitre = new THREE.Mesh(
-        new THREE.SphereGeometry(0.105, 20, 16),
-        baseMat,
+      const mitre = lathe(
+        [
+          [0, 0],
+          [0.09, 0],
+          [0.112, 0.01],
+          [0.12, 0.032],
+          [0.118, 0.06],
+          [0.108, 0.09],
+          [0.09, 0.12],
+          [0.064, 0.147],
+          [0.034, 0.165],
+          [0, 0.172],
+        ],
+        48,
       );
-      mitre.position.y = 0.61;
-      mitre.scale.set(1, 0.8, 1);
-      const cleftL = new THREE.Mesh(
-        new THREE.SphereGeometry(0.026, 10, 8),
+      mitre.position.y = 0.545;
+      const slit = new THREE.Mesh(
+        new THREE.BoxGeometry(0.016, 0.095, 0.024),
         accentMat,
       );
-      cleftL.position.set(-0.042, 0.675, 0);
-      const cleftR = new THREE.Mesh(
-        new THREE.SphereGeometry(0.026, 10, 8),
-        accentMat,
-      );
-cleftR.position.set(0.042, 0.675, 0);
+      slit.position.set(0, 0.655, 0.086);
+      slit.rotation.z = -0.38;
       group.add(
         base(0),
         seatRing(),
         bodyMesh,
         accentRing(0.115, 0.52),
         mitre,
-        cleftL,
-        cleftR,
+        slit,
       );
-      break;
       break;
     }
     case "r": {
@@ -512,23 +675,40 @@ cleftR.position.set(0.042, 0.675, 0);
         [0.152, 0.475],
         [0.168, 0.505],
       ]);
-      const crownDisk = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.215, 0.215, 0.07, 24),
-        baseMat,
+      const crownDisk = lathe(
+        [
+          [0, 0],
+          [0.185, 0],
+          [0.212, 0.008],
+          [0.22, 0.03],
+          [0.216, 0.052],
+          [0.195, 0.068],
+          [0.16, 0.075],
+          [0, 0.075],
+        ],
+        48,
       );
-crownDisk.position.y = 0.54;
+      crownDisk.position.y = 0.505;
+      const crownLip = accentRing(0.206, 0.585, 0.012);
       const merlons: THREE.Mesh[] = [];
       for (let i = 0; i < 8; i++) {
         const angle = (i / 8) * Math.PI * 2;
         const m = new THREE.Mesh(
-          new THREE.BoxGeometry(0.05, 0.085, 0.05),
+          roundedBoxGeometry(0.052, 0.088, 0.052, 0.012, 2),
           accentMat,
         );
-        m.position.set(Math.cos(angle) * 0.2, 0.595, Math.sin(angle) * 0.2);
+        m.position.set(Math.cos(angle) * 0.2, 0.605, Math.sin(angle) * 0.2);
         merlons.push(m);
       }
-group.add(base(0, 0.95), seatRing(0.95), column, crownDisk, accentRing(0.16, 0.5), ...merlons);
-      break;
+      group.add(
+        base(0, 0.95),
+        seatRing(0.95),
+        column,
+        crownDisk,
+        crownLip,
+        accentRing(0.16, 0.5),
+        ...merlons,
+      );
       break;
     }
     case "q": {
@@ -551,6 +731,16 @@ group.add(base(0, 0.95), seatRing(0.95), column, crownDisk, accentRing(0.16, 0.5
         );
         s.position.set(Math.cos(angle) * 0.15, 0.625, Math.sin(angle) * 0.15);
         spikes.push(s);
+        const pearl = new THREE.Mesh(
+          new THREE.SphereGeometry(0.013, 10, 8),
+          accentMat,
+        );
+        pearl.position.set(
+          Math.cos(angle) * 0.15,
+          0.682,
+          Math.sin(angle) * 0.15,
+        );
+        spikes.push(pearl);
       }
       const topBall = new THREE.Mesh(
         new THREE.SphereGeometry(0.05, 12, 10),
@@ -586,12 +776,12 @@ group.add(base(0, 0.95), seatRing(0.95), column, crownDisk, accentRing(0.16, 0.5
       );
       ball.position.y = 0.645;
       const crossV = new THREE.Mesh(
-        new THREE.BoxGeometry(0.045, 0.16, 0.045),
+        roundedBoxGeometry(0.045, 0.16, 0.045, 0.01, 2),
         accentMat,
       );
       crossV.position.y = 0.72;
       const crossH = new THREE.Mesh(
-        new THREE.BoxGeometry(0.11, 0.035, 0.045),
+        roundedBoxGeometry(0.11, 0.035, 0.045, 0.01, 2),
         accentMat,
       );
       crossH.position.y = 0.76;
@@ -654,449 +844,13 @@ function disposeThreeResources(roots: THREE.Object3D[]) {
   for (const material of materials) material.dispose();
 }
 
-type ArticulatedHand = {
-  group: THREE.Group;
-  setGrip: (amount: number) => void;
-};
-
-function createArticulatedHand(
-  skinMaterial: THREE.MeshStandardMaterial,
-  accentMaterial: THREE.MeshStandardMaterial,
-  isRobot: boolean,
-): ArticulatedHand {
-  const group = new THREE.Group();
-  const palm = new THREE.Mesh(new THREE.SphereGeometry(0.17, 18, 14), skinMaterial);
-  palm.scale.set(0.88, 0.7, 1.08);
-  group.add(palm);
-
-  const fingerJoints: THREE.Object3D[] = [];
-  const fingerX = [-0.105, -0.035, 0.035, 0.105];
-  for (const [index, x] of fingerX.entries()) {
-    const finger = new THREE.Object3D();
-    finger.position.set(x, -0.015, -0.115);
-    const proximal = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.035, 0.11, 5, 8),
-      skinMaterial,
-    );
-    proximal.rotation.x = Math.PI / 2;
-    proximal.position.z = -0.045;
-    const distal = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.032, 0.09, 5, 8),
-      skinMaterial,
-    );
-    distal.rotation.x = Math.PI / 2;
-    distal.position.set(0, 0.005, -0.13);
-    finger.add(proximal, distal);
-    fingerJoints.push(finger);
-    group.add(finger);
-    if (index === 3) {
-      const knuckle = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), accentMaterial);
-      knuckle.position.set(x, 0.015, 0.01);
-      group.add(knuckle);
-    }
-  }
-
-  const thumb = new THREE.Object3D();
-  thumb.position.set(isRobot ? -0.14 : 0.14, -0.015, -0.005);
-  const thumbMesh = new THREE.Mesh(
-    new THREE.CapsuleGeometry(0.04, 0.12, 5, 8),
-    skinMaterial,
-  );
-  thumbMesh.rotation.z = isRobot ? -0.65 : 0.65;
-  thumbMesh.position.set(isRobot ? -0.045 : 0.045, 0, -0.09);
-  thumb.add(thumbMesh);
-  group.add(thumb);
-
-  const setGrip = (amount: number) => {
-    const grip = THREE.MathUtils.clamp(amount, 0, 1);
-    for (const [index, finger] of fingerJoints.entries()) {
-      const spread = (index - 1.5) * 0.035;
-      finger.rotation.x = grip * 0.78;
-      finger.rotation.z = spread * (1 - grip * 0.7);
-    }
-    thumb.rotation.x = grip * 0.42;
-    thumb.rotation.z = (isRobot ? -0.65 : 0.65) + (isRobot ? 1 : -1) * grip * 0.38;
-    palm.scale.y = 0.7 + grip * 0.06;
-  };
-
-  setGrip(0.08);
-  group.userData = { palm, fingerJoints, thumb, setGrip };
-  group.traverse((object) => {
-    if (object instanceof THREE.Mesh) object.castShadow = true;
-  });
-  return { group, setGrip };
-}
-
-function createRobot(): THREE.Group {
-  const group = new THREE.Group();
-
-  const bodyMat = new THREE.MeshStandardMaterial({
-    color: 0xb8c5d1,
-    roughness: 0.28,
-    metalness: 0.82,
-  });
-  const edgeMat = new THREE.MeshStandardMaterial({
-    color: 0xe2e8f0,
-    roughness: 0.22,
-    metalness: 0.9,
-  });
-  const darkMat = new THREE.MeshStandardMaterial({
-    color: 0x172234,
-    roughness: 0.3,
-    metalness: 0.62,
-  });
-  const rubberMat = new THREE.MeshStandardMaterial({
-    color: 0x070b12,
-    roughness: 0.82,
-    metalness: 0.05,
-  });
-  const accentMat = new THREE.MeshStandardMaterial({
-    color: 0x0b1220,
-    roughness: 0.38,
-    metalness: 0.48,
-  });
-  const handMat = new THREE.MeshStandardMaterial({
-    color: 0x38d9f3,
-    emissive: 0x0e7490,
-    emissiveIntensity: 0.28,
-    roughness: 0.2,
-    metalness: 0.74,
-  });
-  const glowMat = new THREE.MeshStandardMaterial({
-    color: 0x9ff5ff,
-    emissive: 0x22d3ee,
-    emissiveIntensity: 1.35,
-    roughness: 0.18,
-    metalness: 0.22,
-  });
-
-  // Layered base gives the machine a believable weight and a visible service seam.
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.92, 1.08, 0.28, 32), rubberMat);
-  base.position.y = 0.14;
-  const baseDeck = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 0.9, 0.09, 32), darkMat);
-  baseDeck.position.y = 0.32;
-  const baseRing = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.04, 10, 32), glowMat);
-  baseRing.rotation.x = Math.PI / 2;
-  baseRing.position.y = 0.36;
-  const baseHatch = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.52, 0.045, 24), accentMat);
-  baseHatch.position.set(0, 0.31, 0.04);
-  const baseHatchLine = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.012, 0.025), edgeMat);
-  baseHatchLine.position.set(0, 0.34, 0.04);
-
-  // Mechanical lower body: pelvis, thigh actuators, knee caps, shins and feet.
-  const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.34, 0.58), darkMat);
-  pelvis.position.y = 0.56;
-  pelvis.rotation.y = Math.PI / 4;
-  const hipBand = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.035, 8, 24), edgeMat);
-  hipBand.rotation.x = Math.PI / 2;
-  hipBand.position.y = 0.68;
-  const thighL = new THREE.Mesh(new THREE.CapsuleGeometry(0.15, 0.34, 6, 12), bodyMat);
-  thighL.position.set(-0.26, 0.85, 0);
-  const thighR = thighL.clone();
-  thighR.position.x = 0.26;
-  const kneeL = new THREE.Mesh(new THREE.SphereGeometry(0.17, 16, 12), darkMat);
-  kneeL.position.set(-0.26, 1.14, 0.08);
-  const kneeR = kneeL.clone();
-  kneeR.position.x = 0.26;
-  const shinL = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.42, 6, 12), edgeMat);
-  shinL.position.set(-0.26, 1.36, 0);
-  const shinR = shinL.clone();
-  shinR.position.x = 0.26;
-  const footL = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.18, 0.55), rubberMat);
-  footL.position.set(-0.26, 0.1, 0.14);
-  const footR = footL.clone();
-  footR.position.x = 0.26;
-  const footPlateL = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.025, 0.36), edgeMat);
-  footPlateL.position.set(-0.26, 0.2, 0.15);
-  const footPlateR = footPlateL.clone();
-  footPlateR.position.x = 0.26;
-
-  // Torso shell with a dark underframe, shoulder line and layered chest electronics.
-  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.72, 1.12, 24), bodyMat);
-  torso.position.y = 1.86;
-  const torsoUnderframe = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.6, 1.18, 20), darkMat);
-  torsoUnderframe.position.set(0, 1.84, -0.035);
-  const chestArmor = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.72, 0.14), edgeMat);
-  chestArmor.position.set(0, 1.94, 0.5);
-  chestArmor.rotation.x = -0.08;
-  const chestPanel = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.24, 0.055), accentMat);
-  chestPanel.position.set(0, 2.08, 0.585);
-  const chestCore = new THREE.Mesh(new THREE.CircleGeometry(0.16, 28), glowMat);
-  chestCore.position.set(0, 1.82, 0.59);
-  const chestCoreRing = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.024, 8, 24), glowMat);
-  chestCoreRing.rotation.x = Math.PI / 2;
-  chestCoreRing.position.set(0, 1.82, 0.605);
-  const ventBarMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.4, metalness: 0.7 });
-  const ventBars: THREE.Mesh[] = [];
-  for (let i = -2; i <= 2; i++) {
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.015, 0.035), ventBarMat);
-    bar.position.set(i * 0.1, 1.64, 0.59);
-    ventBars.push(bar);
-  }
-  const waistRing = new THREE.Mesh(new THREE.TorusGeometry(0.6, 0.045, 8, 24), accentMat);
-  waistRing.rotation.x = Math.PI / 2;
-  waistRing.position.y = 1.34;
-
-  // Head assembly: helmet shell, recessed faceplate, visor, jaw plate, ear modules and sensor.
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.21, 0.2, 16), rubberMat);
-  neck.position.y = 2.55;
-  const neckRing = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.025, 8, 20), glowMat);
-  neckRing.rotation.x = Math.PI / 2;
-  neckRing.position.y = 2.48;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.37, 28, 22), bodyMat);
-  head.scale.set(1, 0.96, 1.08);
-  head.position.y = 2.84;
-  const helmetTop = new THREE.Mesh(new THREE.SphereGeometry(0.33, 24, 16, 0, Math.PI * 2, 0, Math.PI / 2), edgeMat);
-  helmetTop.position.set(0, 2.92, 0.01);
-  const faceplate = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.5, 0.15), darkMat);
-  faceplate.position.set(0, 2.8, 0.36);
-  const jawPlate = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.13, 0.11), accentMat);
-  jawPlate.position.set(0, 2.6, 0.39);
-  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.13, 0.1), glowMat);
-  visor.position.set(0, 2.88, 0.45);
-  const visorInner = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.035, 0.018), new THREE.MeshBasicMaterial({ color: 0xffffff }));
-  visorInner.position.set(0, 2.9, 0.51);
-  const earR = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.12, 12), darkMat);
-  earR.rotation.z = Math.PI / 2;
-  earR.position.set(0.39, 2.82, 0);
-  const earL = earR.clone();
-  earL.position.x = -0.39;
-  const earGlowR = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), glowMat);
-  earGlowR.position.set(0.47, 2.82, 0.02);
-  const earGlowL = earGlowR.clone();
-  earGlowL.position.x = -0.47;
-  const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.035, 0.28, 8), bodyMat);
-  antenna.position.y = 3.25;
-  const antennaBall = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 10), glowMat);
-  antennaBall.position.y = 3.41;
-
-  // Right arm is driven by the existing move choreography. The stretchable arm
-  // remains the authoritative animated segment, with a shoulder actuator and wrist cuff.
-  const shoulder = new THREE.Object3D();
-  shoulder.position.set(0.66, 2.38, 0);
-  const shoulderPadR = new THREE.Mesh(new THREE.SphereGeometry(0.27, 20, 16), darkMat);
-  shoulderPadR.scale.set(0.84, 0.58, 1.18);
-  shoulderPadR.position.set(0.66, 2.38, 0);
-  const shoulderPadL = shoulderPadR.clone();
-  shoulderPadL.position.x = -0.66;
-  const shoulderBoltR = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 10), glowMat);
-  shoulderBoltR.position.set(0.66, 2.38, 0.2);
-  const shoulderBoltL = shoulderBoltR.clone();
-  shoulderBoltL.position.x = -0.66;
-  const armMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.11, 1, 16), bodyMat);
-  armMesh.position.copy(shoulder.position);
-  const shoulderJoint = new THREE.Mesh(new THREE.SphereGeometry(0.15, 18, 14), darkMat);
-  shoulderJoint.position.copy(shoulder.position);
-  const wristCuff = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.025, 8, 16), glowMat);
-  wristCuff.rotation.x = Math.PI / 2;
-  wristCuff.position.z = 0.15;
-
-  const articulatedHand = createArticulatedHand(handMat, glowMat, true);
-  const hand = articulatedHand.group;
-  hand.position.set(0.66, 2.0, 0.6);
-  hand.add(wristCuff);
-
-  // Static left arm is fully jointed rather than a single rigid cylinder.
-  const armLUpper = new THREE.Mesh(new THREE.CapsuleGeometry(0.09, 0.38, 6, 12), bodyMat);
-  armLUpper.position.set(-0.72, 2.04, 0.05);
-  armLUpper.rotation.z = 0.22;
-  const elbowL = new THREE.Mesh(new THREE.SphereGeometry(0.12, 14, 10), darkMat);
-  elbowL.position.set(-0.84, 1.7, 0.06);
-  const armLFore = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.3, 6, 12), edgeMat);
-  armLFore.position.set(-0.92, 1.42, 0.08);
-  armLFore.rotation.z = -0.18;
-  const handL = new THREE.Mesh(new THREE.SphereGeometry(0.13, 16, 12), handMat);
-  handL.position.set(-0.96, 1.18, 0.1);
-
-  group.add(
-    base, baseDeck, baseRing, baseHatch, baseHatchLine,
-    pelvis, hipBand, thighL, thighR, kneeL, kneeR, shinL, shinR, footL, footR, footPlateL, footPlateR,
-    torsoUnderframe, torso, chestArmor, chestPanel, chestCore, chestCoreRing, ...ventBars, waistRing,
-    neck, neckRing, head, helmetTop, faceplate, jawPlate, visor, visorInner, earR, earL, earGlowR, earGlowL,
-    antenna, antennaBall, shoulderPadR, shoulderPadL, shoulderBoltR, shoulderBoltL, shoulder, armMesh,
-    shoulderJoint, hand, armLUpper, elbowL, armLFore, handL,
-  );
-  group.userData = {
-    shoulder,
-    hand,
-    armMesh,
-    handMat,
-    setGrip: articulatedHand.setGrip,
-    idle: { torso, head, chestCore, chestCoreRing, antennaBall, visor },
-  };
-  group.traverse((obj) => {
-    if (obj instanceof THREE.Mesh) {
-      obj.castShadow = true;
-      obj.receiveShadow = true;
-    }
-  });
-  return group;
-}
-
-function createHuman(): THREE.Group {
-  const group = new THREE.Group();
-
-  const skinMat = new THREE.MeshStandardMaterial({ color: 0xe3a77d, roughness: 0.58, metalness: 0 });
-  const skinLightMat = new THREE.MeshStandardMaterial({ color: 0xf0bd96, roughness: 0.52, metalness: 0 });
-  const shirtMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.72, metalness: 0.03 });
-  const shirtLightMat = new THREE.MeshStandardMaterial({ color: 0x3b82f6, roughness: 0.78, metalness: 0.02 });
-  const pantMat = new THREE.MeshStandardMaterial({ color: 0x172033, roughness: 0.82, metalness: 0.01 });
-  const shoeMat = new THREE.MeshStandardMaterial({ color: 0x0b1220, roughness: 0.62, metalness: 0.08 });
-  const hairMat = new THREE.MeshStandardMaterial({ color: 0x24170f, roughness: 0.94, metalness: 0 });
-  const hairHighlightMat = new THREE.MeshStandardMaterial({ color: 0x4b2c1b, roughness: 0.88, metalness: 0 });
-  const handMat = new THREE.MeshStandardMaterial({ color: 0xe3a77d, emissive: 0xff8a2a, emissiveIntensity: 0, roughness: 0.54, metalness: 0 });
-  const eyeWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.28, metalness: 0 });
-  const irisMat = new THREE.MeshStandardMaterial({ color: 0x3b2418, roughness: 0.34, metalness: 0.02 });
-  const mouthMat = new THREE.MeshStandardMaterial({ color: 0x7f3340, roughness: 0.7, metalness: 0 });
-  const buttonMat = new THREE.MeshStandardMaterial({ color: 0xdbeafe, roughness: 0.3, metalness: 0.45 });
-
-  // Seated lower body: separate thighs, knees, shoes and a visible hip seam.
-  const pelvis = new THREE.Mesh(new THREE.CapsuleGeometry(0.31, 0.22, 6, 14), pantMat);
-  pelvis.position.y = 0.72;
-  pelvis.scale.z = 0.84;
-  const legL = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.48, 6, 12), pantMat);
-  legL.position.set(-0.27, 0.46, 0);
-  const legR = legL.clone();
-  legR.position.x = 0.27;
-  const kneeL = new THREE.Mesh(new THREE.SphereGeometry(0.14, 14, 10), pantMat);
-  kneeL.position.set(-0.27, 0.73, -0.02);
-  const kneeR = kneeL.clone();
-  kneeR.position.x = 0.27;
-  const shoeL = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.14, 0.44), shoeMat);
-  shoeL.position.set(-0.27, 0.08, -0.13);
-  shoeL.rotation.x = -0.08;
-  const shoeR = shoeL.clone();
-  shoeR.position.x = 0.27;
-  const soleL = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.025, 0.43), buttonMat);
-  soleL.position.set(-0.27, 0.01, -0.13);
-  const soleR = soleL.clone();
-  soleR.position.x = 0.27;
-
-  // Clothing layers: fitted shirt, chest plane, collar, belt and buttons.
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.34, 0.58, 8, 16), shirtMat);
-  torso.position.y = 1.42;
-  torso.scale.z = 0.86;
-  const shirtFront = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.72, 0.035), shirtLightMat);
-  shirtFront.position.set(0, 1.44, -0.34);
-  shirtFront.scale.x = 0.82;
-  const belt = new THREE.Mesh(new THREE.TorusGeometry(0.37, 0.026, 8, 22), shoeMat);
-  belt.rotation.x = Math.PI / 2;
-  belt.position.y = 1.0;
-  const beltBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.07, 0.025), buttonMat);
-  beltBuckle.position.set(0, 1.0, -0.39);
-  const shirtButton = new THREE.Mesh(new THREE.SphereGeometry(0.026, 10, 8), buttonMat);
-  shirtButton.position.set(0, 1.57, -0.37);
-  const shirtButton2 = shirtButton.clone();
-  shirtButton2.position.y = 1.4;
-  const shirtButton3 = shirtButton.clone();
-  shirtButton3.position.y = 1.23;
-  const collarL = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.06, 0.08), shirtLightMat);
-  collarL.position.set(-0.12, 1.82, -0.23);
-  collarL.rotation.z = -0.42;
-  const collarR = collarL.clone();
-  collarR.position.x = 0.12;
-  collarR.rotation.z = 0.42;
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.18, 14), skinMat);
-  neck.position.y = 1.88;
-
-  // Head with jaw, ears, textured-looking hair mass, brows, irises and lips.
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.27, 24, 18), skinLightMat);
-  head.scale.set(0.96, 1.08, 0.9);
-  head.position.y = 2.12;
-  const jaw = new THREE.Mesh(new THREE.SphereGeometry(0.2, 18, 14), skinMat);
-  jaw.scale.set(1.08, 0.62, 0.8);
-  jaw.position.set(0, 1.99, -0.015);
-  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.282, 24, 18, 0, Math.PI * 2, 0, Math.PI / 2.15), hairMat);
-  hair.position.y = 2.2;
-  const hairline = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.035, 8, 24, Math.PI), hairHighlightMat);
-  hairline.rotation.x = Math.PI / 2;
-  hairline.position.set(0, 2.16, -0.13);
-  const sideHairL = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.16, 5, 8), hairMat);
-  sideHairL.position.set(-0.25, 2.08, -0.02);
-  const sideHairR = sideHairL.clone();
-  sideHairR.position.x = 0.25;
-  const earL = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 10), skinMat);
-  earL.scale.set(0.75, 1, 0.5);
-  earL.position.set(-0.26, 2.1, 0);
-  const earR = earL.clone();
-  earR.position.x = 0.26;
-  const nose = new THREE.Mesh(new THREE.CapsuleGeometry(0.028, 0.07, 5, 8), skinMat);
-  nose.rotation.x = Math.PI / 2;
-  nose.position.set(0, 2.08, -0.245);
-  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.04, 14, 10), eyeWhiteMat);
-  eyeL.scale.set(1.2, 0.68, 0.45);
-  eyeL.position.set(-0.095, 2.17, -0.23);
-  const eyeR = eyeL.clone();
-  eyeR.position.x = 0.095;
-  const irisL = new THREE.Mesh(new THREE.SphereGeometry(0.018, 10, 8), irisMat);
-  irisL.position.set(-0.095, 2.17, -0.255);
-  const irisR = irisL.clone();
-  irisR.position.x = 0.095;
-  const browL = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.025, 0.025), hairMat);
-  browL.position.set(-0.095, 2.245, -0.235);
-  browL.rotation.z = 0.08;
-  const browR = browL.clone();
-  browR.position.x = 0.095;
-  browR.rotation.z = -0.08;
-  const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.018, 0.018), mouthMat);
-  mouth.position.set(0, 1.99, -0.19);
-
-  // Right arm remains driven by hand tracking; the surrounding clothing and cuff
-  // make the stretched segment read as a sleeve rather than a floating rod.
-  const shoulder = new THREE.Object3D();
-  shoulder.position.set(0.42, 1.66, 0);
-  const shoulderCap = new THREE.Mesh(new THREE.SphereGeometry(0.2, 16, 12), shirtMat);
-  shoulderCap.scale.set(0.9, 0.65, 1.05);
-  shoulderCap.position.copy(shoulder.position);
-  const armMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 1, 12), shirtMat);
-  armMesh.position.copy(shoulder.position);
-  const articulatedHand = createArticulatedHand(handMat, eyeWhiteMat, false);
-  const hand = articulatedHand.group;
-  hand.position.set(0.5, 1.14, -1.0);
-  const wristBand = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.018, 8, 16), buttonMat);
-  wristBand.rotation.x = Math.PI / 2;
-  wristBand.position.z = 0.13;
-  hand.add(wristBand);
-
-  // Left arm rests naturally at the side with a sleeve, elbow and hand.
-  const armLUpper = new THREE.Mesh(new THREE.CapsuleGeometry(0.07, 0.34, 6, 10), shirtMat);
-  armLUpper.position.set(-0.66, 1.38, 0.05);
-  armLUpper.rotation.z = -0.25;
-  const elbowL = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 10), shirtMat);
-  elbowL.position.set(-0.76, 1.08, 0.06);
-  const armLFore = new THREE.Mesh(new THREE.CapsuleGeometry(0.055, 0.28, 6, 10), skinMat);
-  armLFore.position.set(-0.84, 0.86, 0.08);
-  armLFore.rotation.z = -0.14;
-  const handL = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 10), skinMat);
-  handL.position.set(-0.9, 0.65, 0.1);
-
-  group.add(
-    pelvis, legL, legR, kneeL, kneeR, shoeL, shoeR, soleL, soleR,
-    torso, shirtFront, belt, beltBuckle, shirtButton, shirtButton2, shirtButton3,
-    collarL, collarR, neck, head, jaw, hair, hairline, sideHairL, sideHairR, earL, earR,
-    nose, eyeL, eyeR, irisL, irisR, browL, browR, mouth,
-    shoulder, shoulderCap, armMesh, hand, armLUpper, elbowL, armLFore, handL,
-  );
-  group.userData = {
-    shoulder,
-    hand,
-    armMesh,
-    handMat,
-    setGrip: articulatedHand.setGrip,
-    idle: { torso, head, jaw, hair, chest: shirtFront, eyeL, eyeR },
-  };
-  group.traverse((obj) => {
-    if (obj instanceof THREE.Mesh) {
-      obj.castShadow = true;
-      obj.receiveShadow = true;
-    }
-  });
-  return group;
-}
+// Avatar 3D builders (createRobot, createHuman, createArticulatedHand) live in @/lib/avatarModels3D.
 
 type RobotAnim = {
+  style: RobotMoveStyle;
   waypoints: { pos: THREE.Vector3; carry: boolean; pieceY: number }[];
   piece: THREE.Group | null;
+  fromPos: THREE.Vector3;
   dropPos: THREE.Vector3;
   secondaryPiece: THREE.Group | null;
   capturedPiece: THREE.Group | null;
@@ -1108,6 +862,8 @@ type RobotAnim = {
   speed: number;
   totalDuration: number;
   attached: boolean;
+  laserFired: boolean;
+  captureDetonated: boolean;
   done: () => void;
 };
 
@@ -1124,6 +880,8 @@ export type ReplayMove = {
 export type ReplayGame = {
   id: string;
   label: string;
+  /** Starting position for training/custom games; omitted = standard chess. */
+  startFen?: string;
   moves: ReplayMove[];
 };
 
@@ -1147,6 +905,8 @@ type Simulation3DProps = {
   onReplayStep?: (direction: -1 | 1) => void;
   onReplayPlayingChange?: (playing: boolean) => void;
   progress?: { xp: number; level?: number };
+  gameResult?: "win" | "loss" | "draw" | "resign" | null;
+  onResign?: () => void;
   setStatusMessage: (msg: string) => void;
   onExit: () => void;
   theme?: "dark" | "light";
@@ -1172,6 +932,8 @@ export default function Simulation3D({
   onReplayStep,
   onReplayPlayingChange,
   progress,
+  gameResult = null,
+  onResign,
   setStatusMessage,
   onExit,
   theme = "dark",
@@ -1209,20 +971,40 @@ export default function Simulation3D({
   const firstRunRef = useRef(true);
   const [selectedSquare, setSelectedSquare] = useState<string | null>(null);
   const [legalSquares, setLegalSquares] = useState<string[]>([]);
+  const [webglError, setWebglError] = useState(false);
+  const [cameraUnavailable, setCameraUnavailable] = useState(false);
   const [handActive, setHandActive] = useState(false);
   const [gestureLabel, setGestureLabel] = useState("");
+  const [handCount, setHandCount] = useState(0);
   const [hoveredSquare, setHoveredSquare] = useState<string | null>(null);
   const [, forceUpdate] = useState(0);
-  const smoothHitRef = useRef({ x: 0, z: 0, y: 0 });
-  const calibModeRef = useRef<"off" | "top" | "bottom">("off");
-  const [calibMode, setCalibMode] = useState<"off" | "top" | "bottom">("off");
-  const calibRef = useRef<{ topY: number | null; bottomY: number | null }>({ topY: null, bottomY: null });
+  const calibModeRef = useRef<CalibrationStep>("off");
+  const [calibMode, setCalibMode] = useState<CalibrationStep>("off");
+  const calibRef = useRef<{
+    topY: number | null;
+    bottomY: number | null;
+    leftX: number | null;
+    rightX: number | null;
+  }>({ topY: null, bottomY: null, leftX: null, rightX: null });
   const lastHandPosRef = useRef<{ x: number; y: number } | null>(null);
   const [lightingPreset, setLightingPreset] = useState<LightingPresetName>("studio");
   const [lightingStrength, setLightingStrength] = useState(1);
   const [shadowsEnabled, setShadowsEnabled] = useState(true);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const soundEnabledRef = useRef(true);
+  const [autoTauntsEnabled, setAutoTauntsEnabled] = useState(true);
+  const [aiControlsOpen, setAiControlsOpen] = useState(true);
+  const autoTauntsRef = useRef(true);
+  const [robotMoveStylePref, setRobotMoveStylePref] =
+    useState<RobotMoveStylePreference>("auto");
+  const robotMoveStyleRef = useRef<RobotMoveStylePreference>("auto");
+  const [activeEmoteBanner, setActiveEmoteBanner] = useState<{
+    kind: RobotEmoteKind;
+    quip: string;
+  } | null>(null);
+  const triggerRobotEmoteRef = useRef<
+    (kind: RobotEmoteKind, customQuip?: string) => void
+  >(() => {});
   const audioUnlockRef = useRef<() => void>(() => {});
   const lightingSettingsRef = useRef({
     preset: "studio" as LightingPresetName,
@@ -1242,6 +1024,30 @@ export default function Simulation3D({
   };
   // eslint-disable-next-line react-hooks/refs
   soundEnabledRef.current = soundEnabled;
+  // eslint-disable-next-line react-hooks/refs
+  autoTauntsRef.current = autoTauntsEnabled;
+  // eslint-disable-next-line react-hooks/refs
+  robotMoveStyleRef.current = robotMoveStylePref;
+  const celebratedOutcomeRef = useRef<string | null>(null);
+
+  // Trigger an over-the-top victory celebration whenever the player loses or resigns
+  useEffect(() => {
+    if (!gameResult) {
+      celebratedOutcomeRef.current = null;
+      return;
+    }
+    if (
+      (gameResult === "loss" || gameResult === "resign") &&
+      celebratedOutcomeRef.current !== gameResult
+    ) {
+      celebratedOutcomeRef.current = gameResult;
+      const quip =
+        gameResult === "resign"
+          ? "HAHA! You resigned?! Victory dance activated!"
+          : "CHECKMATE! Bow down to the silicon champion!";
+      triggerRobotEmoteRef.current("celebrate", quip);
+    }
+  }, [gameResult]);
 
   const rebuildPieces = useCallback((chess: Chess, scene: THREE.Scene, pieces: Map<string, THREE.Group>) => {
     for (const [, mesh] of pieces) scene.remove(mesh);
@@ -1353,9 +1159,9 @@ export default function Simulation3D({
       const isLight = theme === "light";
       const grad = bgCtx.createRadialGradient(256, 180, 40, 256, 256, 360);
       if (isLight) {
-        grad.addColorStop(0, "#f1f5f9");
-        grad.addColorStop(0.5, "#e2e8f0");
-        grad.addColorStop(1, "#cbd5e1");
+        grad.addColorStop(0, "#faf5ea");
+        grad.addColorStop(0.5, "#efe5d2");
+        grad.addColorStop(1, "#d8cbb2");
       } else {
         grad.addColorStop(0, "#1a1d28");
         grad.addColorStop(0.5, "#0f1118");
@@ -1368,14 +1174,40 @@ export default function Simulation3D({
     bgTex.colorSpace = THREE.SRGBColorSpace;
     scene.background = bgTex;
     scene.fog = theme === "light"
-      ? new THREE.Fog(0xcbd5e1, 24, 64)
+      ? new THREE.Fog(0xd8cbb2, 24, 64)
       : new THREE.Fog(0x07080c, 24, 64);
 
     const camera = new THREE.PerspectiveCamera(35, w / h, 0.1, 100);
     camera.position.set(0, 12.5, 13.8);
     camera.lookAt(0, 0, 0);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "high-performance" });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        alpha: false,
+        powerPreference: "high-performance",
+      });
+    } catch (error) {
+      // Some machines/browsers refuse the high-performance context (GPU
+      // blocklists, low memory). Try a conservative context before giving up.
+      try {
+        renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false });
+      } catch (fallbackError) {
+        console.error("3D renderer unavailable:", fallbackError ?? error);
+        window.requestAnimationFrame(() => setWebglError(true));
+        return;
+      }
+    }
+    renderer.domElement.addEventListener(
+      "webglcontextlost",
+      (event) => {
+        event.preventDefault();
+        console.error("3D WebGL context lost");
+        setWebglError(true);
+      },
+      { once: true },
+    );
     const isLowPowerDevice = (navigator.hardwareConcurrency ?? 8) <= 4;
     const pixelRatioCap = isLowPowerDevice ? 1.25 : 1.5;
     renderer.setSize(w, h);
@@ -1469,7 +1301,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
 
     // Beveled hardwood frame surrounding the board
     const frameMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(9.6, 0.16, 9.6),
+      roundedBoxGeometry(9.6, 0.16, 9.6, 0.06, 2),
       new THREE.MeshStandardMaterial({
         color: 0x1a1b24,
         roughness: 0.35,
@@ -1548,8 +1380,35 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
     const tileMeshes: THREE.Mesh[] = [mergedLightTiles, mergedDarkTiles];
 
     const pieces = new Map<string, THREE.Group>();
-    const particleField = createParticleField(scene, isLowPowerDevice ? 150 : 300);
+    const arenaVfx = createArenaVfx(scene, isLowPowerDevice);
+    arenaVfx.root.visible = !isE2ETest;
+    const particleField = createParticleField(
+      scene,
+      isLowPowerDevice ? 320 : 680,
+      arenaVfx.glowTexture,
+    );
     particleField.points.visible = !isE2ETest;
+
+    function syncCheckBeacon() {
+      const chess = chessRef.current;
+      if (!chess.inCheck()) {
+        arenaVfx.setCheckSquare(null);
+        return;
+      }
+      const turn = chess.turn();
+      const board = chess.board();
+      for (let r = 0; r < 8; r++) {
+        for (let f = 0; f < 8; f++) {
+          const sqPiece = board[r][f];
+          if (sqPiece && sqPiece.type === "k" && sqPiece.color === turn) {
+            const sq = `${FILES[f]}${8 - r}`;
+            arenaVfx.setCheckSquare(squareToPosition(sq));
+            return;
+          }
+        }
+      }
+      arenaVfx.setCheckSquare(null);
+    }
     const particleOrigin = new THREE.Vector3();
     const coreParticleOrigin = new THREE.Vector3();
     let lastCoreParticleAt = 0;
@@ -1697,6 +1556,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
 
     let audioContext: AudioContext | null = null;
     let audioMasterGain: GainNode | null = null;
+    let noiseBuffer: AudioBuffer | null = null;
 
     function unlockAudio() {
       if (typeof window === "undefined") return;
@@ -1705,14 +1565,27 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
           const AudioContextConstructor = window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
           if (!AudioContextConstructor) return;
           audioContext = new AudioContextConstructor();
+          const compressor = audioContext.createDynamicsCompressor();
+          compressor.threshold.value = -14;
+          compressor.knee.value = 18;
+          compressor.ratio.value = 6;
           audioMasterGain = audioContext.createGain();
-          audioMasterGain.gain.value = 0.18;
-          audioMasterGain.connect(audioContext.destination);
+          audioMasterGain.gain.value = 0.48;
+          audioMasterGain.connect(compressor);
+          compressor.connect(audioContext.destination);
+          // Cached procedural white noise buffer for punchy explosions & laser sizzles
+          const bufLen = Math.floor(audioContext.sampleRate * 0.7);
+          noiseBuffer = audioContext.createBuffer(1, bufLen, audioContext.sampleRate);
+          const channel = noiseBuffer.getChannelData(0);
+          for (let i = 0; i < bufLen; i++) {
+            channel[i] = Math.random() * 2 - 1;
+          }
         }
         if (audioContext.state === "suspended") void audioContext.resume();
       } catch {
         audioContext = null;
         audioMasterGain = null;
+        noiseBuffer = null;
       }
     }
 
@@ -1733,9 +1606,9 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
       const gain = audioContext.createGain();
       oscillator.type = type;
       oscillator.frequency.setValueAtTime(frequency, start);
-      oscillator.frequency.exponentialRampToValueAtTime(Math.max(30, endFrequency), start + duration);
+      oscillator.frequency.exponentialRampToValueAtTime(Math.max(24, endFrequency), start + duration);
       gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, volume), start + 0.012);
+      gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, volume), start + 0.01);
       gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
       oscillator.connect(gain);
       gain.connect(audioMasterGain);
@@ -1743,27 +1616,282 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
       oscillator.stop(start + duration + 0.02);
     }
 
+    function playNoiseBurst(
+      duration: number,
+      volume: number,
+      startFreq: number,
+      endFreq: number,
+      filterType: BiquadFilterType = "lowpass",
+    ) {
+      if (!soundEnabledRef.current) return;
+      unlockAudio();
+      if (!audioContext || !audioMasterGain || !noiseBuffer || audioContext.state !== "running") return;
+      const start = audioContext.currentTime;
+      const src = audioContext.createBufferSource();
+      src.buffer = noiseBuffer;
+      const filter = audioContext.createBiquadFilter();
+      filter.type = filterType;
+      filter.frequency.setValueAtTime(Math.max(40, startFreq), start);
+      filter.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), start + duration);
+      const gain = audioContext.createGain();
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, volume), start + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(audioMasterGain);
+      src.start(start);
+      src.stop(start + duration + 0.03);
+    }
+
     function playServoSound(intensity = 1) {
-      playTone(150 + intensity * 35, 0.18, 0.035 * intensity, "sawtooth", 82 + intensity * 18);
-      playTone(420 + intensity * 50, 0.12, 0.018 * intensity, "square", 230);
+      playTone(155 + intensity * 35, 0.2, 0.07 * intensity, "sawtooth", 84 + intensity * 18);
+      playTone(430 + intensity * 50, 0.14, 0.035 * intensity, "square", 240);
     }
 
     function playPickupSound() {
-      playTone(520, 0.09, 0.045, "triangle", 780);
+      playTone(480, 0.1, 0.09, "triangle", 820);
+      playNoiseBurst(0.05, 0.05, 2200, 900, "bandpass");
     }
 
     function playPlacementSound(capture = false) {
-      playTone(capture ? 110 : 260, capture ? 0.24 : 0.16, capture ? 0.07 : 0.05, "sine", capture ? 62 : 420);
-      playTone(capture ? 190 : 520, 0.11, 0.025, "triangle", capture ? 90 : 680);
+      playTone(capture ? 105 : 220, capture ? 0.3 : 0.16, capture ? 0.18 : 0.11, "sine", capture ? 48 : 340);
+      playTone(capture ? 210 : 520, 0.12, capture ? 0.09 : 0.055, "triangle", capture ? 75 : 660);
+      playNoiseBurst(capture ? 0.18 : 0.07, capture ? 0.16 : 0.07, capture ? 1600 : 1200, 180, "lowpass");
     }
 
     function playCancelSound() {
       playTone(180, 0.13, 0.028, "sine", 100);
     }
 
+    const ROBOT_HAND_REST = new THREE.Vector3(0.6, 1.75, 0.6);
+    const robotBaseVisorColor = new THREE.Color(0x22d3ee);
+    const robotEmoteVisorColor = new THREE.Color();
+    const robotHeadWorld = new THREE.Vector3();
+    const robotEmoteHandTarget = new THREE.Vector3();
+    let activeEmote: RobotEmoteState | null = null;
+    let lastPlayerActivityAt = performance.now();
+    let lastCelebrationBurstAt = 0;
+    let celebrationBurstCount = 0;
+    let idleTauntCount = 0;
+    let introGreeted = false;
+
+    function playEmoteSound(kind: RobotEmoteKind) {
+      switch (kind) {
+        case "nod":
+          playTone(460, 0.12, 0.09, "triangle", 620);
+          break;
+        case "shake":
+          playTone(185, 0.18, 0.1, "sawtooth", 118);
+          playNoiseBurst(0.1, 0.06, 900, 300, "bandpass");
+          break;
+        case "beckon":
+          playTone(340, 0.18, 0.09, "triangle", 580);
+          break;
+        case "glare":
+          playTone(110, 0.36, 0.13, "sawtooth", 72);
+          playNoiseBurst(0.24, 0.08, 700, 180, "lowpass");
+          break;
+        case "salute":
+          playTone(600, 0.14, 0.1, "sine", 920);
+          break;
+        case "shrug":
+          playTone(380, 0.18, 0.085, "triangle", 215);
+          break;
+        case "celebrate": {
+          // Punchy 5-note victory fanfare + celebratory firework pops
+          const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+          notes.forEach((freq, i) => {
+            window.setTimeout(() => {
+              if (!disposed) {
+                const dur = i === notes.length - 1 ? 0.48 : 0.16;
+                playTone(freq, dur, 0.14, "triangle", freq * 1.02);
+                playTone(freq * 0.5, dur, 0.09, "sawtooth", freq * 0.51);
+                playNoiseBurst(0.16, 0.12, 2600, 420, "bandpass");
+              }
+            }, i * 135);
+          });
+          break;
+        }
+      }
+    }
+
+    // Telepathy levitation aura rings + twin visor eye laser beams + explosion shockwave
+    const telepathyRingMatA = new THREE.MeshBasicMaterial({
+      color: 0xa855f7,
+      transparent: true,
+      opacity: 0.82,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const telepathyRingMatB = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const telepathyRingA = new THREE.Mesh(
+      new THREE.TorusGeometry(0.46, 0.024, 10, 32),
+      telepathyRingMatA,
+    );
+    const telepathyRingB = new THREE.Mesh(
+      new THREE.TorusGeometry(0.34, 0.018, 10, 28),
+      telepathyRingMatB,
+    );
+    telepathyRingA.rotation.x = Math.PI / 2;
+    telepathyRingB.rotation.x = Math.PI / 2;
+    telepathyRingA.visible = false;
+    telepathyRingB.visible = false;
+    scene.add(telepathyRingA, telepathyRingB);
+
+    const laserBeamMat = new THREE.MeshBasicMaterial({
+      color: 0xff2a55,
+      transparent: true,
+      opacity: 0.94,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const laserBeamGeo = new THREE.CylinderGeometry(0.048, 0.085, 1, 12, 1, true);
+    const laserCoreGeo = new THREE.CylinderGeometry(0.016, 0.028, 1, 10, 1, true);
+    const laserCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.98,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const laserBeamL = new THREE.Mesh(laserBeamGeo, laserBeamMat);
+    const laserBeamR = new THREE.Mesh(laserBeamGeo, laserBeamMat);
+    const laserCoreL = new THREE.Mesh(laserCoreGeo, laserCoreMat);
+    const laserCoreR = new THREE.Mesh(laserCoreGeo, laserCoreMat);
+    laserBeamL.visible = false;
+    laserBeamR.visible = false;
+    laserCoreL.visible = false;
+    laserCoreR.visible = false;
+    scene.add(laserBeamL, laserBeamR, laserCoreL, laserCoreR);
+
+    const telepathyColumnMat = new THREE.MeshBasicMaterial({
+      color: 0xa855f7,
+      transparent: true,
+      opacity: 0.38,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const telepathyColumn = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18, 0.42, 1, 16, 1, true),
+      telepathyColumnMat,
+    );
+    telepathyColumn.visible = false;
+    scene.add(telepathyColumn);
+
+    const laserTargetMat = new THREE.MeshBasicMaterial({
+      color: 0xff2a55,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const laserTargetRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.55, 0.036, 10, 32),
+      laserTargetMat,
+    );
+    laserTargetRing.rotation.x = Math.PI / 2;
+    laserTargetRing.visible = false;
+    scene.add(laserTargetRing);
+
+    const explosionRingMat = new THREE.MeshBasicMaterial({
+      color: 0xff8c1a,
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const explosionRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.45, 0.08, 12, 36),
+      explosionRingMat,
+    );
+    explosionRing.rotation.x = Math.PI / 2;
+    explosionRing.visible = false;
+    const explosionRing2Mat = new THREE.MeshBasicMaterial({
+      color: 0xff2a55,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const explosionRing2 = new THREE.Mesh(
+      new THREE.TorusGeometry(0.32, 0.055, 10, 32),
+      explosionRing2Mat,
+    );
+    explosionRing2.rotation.x = Math.PI / 2;
+    explosionRing2.visible = false;
+    scene.add(explosionRing, explosionRing2);
+
+    // Dedicated dynamic VFX light for laser blasts, telepathy glow, and victory fireworks
+    const vfxLight = new THREE.PointLight(0xff3b30, 0, 14, 1.5);
+    vfxLight.position.set(0, 1.5, 0);
+    scene.add(vfxLight);
+    let cameraShakeIntensity = 0;
+
+    const laserEyeLocalL = new THREE.Vector3(-0.092, 0.072, 0.34);
+    const laserEyeLocalR = new THREE.Vector3(0.092, 0.072, 0.34);
+    const laserEyeWorldL = new THREE.Vector3();
+    const laserEyeWorldR = new THREE.Vector3();
+    const laserTargetWorld = new THREE.Vector3();
+    const laserDirScratch = new THREE.Vector3();
+    const telepathyHandPos = new THREE.Vector3(0.44, 2.28, 0.72);
+    const telepathyVisorColor = new THREE.Color(0xa855f7);
+    const laserVisorColor = new THREE.Color(0xff2a55);
+
+    function hideMoveVfx() {
+      telepathyRingA.visible = false;
+      telepathyRingB.visible = false;
+      telepathyColumn.visible = false;
+      laserBeamL.visible = false;
+      laserBeamR.visible = false;
+      laserCoreL.visible = false;
+      laserCoreR.visible = false;
+      laserTargetRing.visible = false;
+      explosionRing.visible = false;
+      explosionRing2.visible = false;
+      vfxLight.intensity = 0;
+      arenaVfx.clearTransient();
+    }
+
+    function playTelepathySound() {
+      playTone(220, 0.55, 0.1, "sine", 520);
+      playTone(330, 0.52, 0.07, "triangle", 780);
+      playTone(440, 0.46, 0.05, "sine", 1040);
+      playNoiseBurst(0.45, 0.06, 900, 2800, "bandpass");
+    }
+
+    function playLaserChargeSound() {
+      playTone(180, 0.58, 0.11, "sawtooth", 1180);
+      playTone(270, 0.56, 0.075, "triangle", 1740);
+      playNoiseBurst(0.5, 0.08, 600, 3600, "highpass");
+    }
+
+    function playLaserBlastSound() {
+      // Twin razor laser zap + massive sub-bass boom + roaring filtered explosion noise
+      playTone(1620, 0.28, 0.18, "sawtooth", 110);
+      playTone(980, 0.24, 0.13, "square", 72);
+      playTone(115, 0.52, 0.28, "sine", 26);
+      playNoiseBurst(0.55, 0.34, 1500, 85, "lowpass");
+      playNoiseBurst(0.24, 0.18, 3400, 600, "bandpass");
+    }
+
+    function triggerRobotEmote(kind: RobotEmoteKind, customQuip?: string) {
+      activeEmote = createRobotEmote(kind, customQuip);
+      lastPlayerActivityAt = performance.now();
+      setActiveEmoteBanner({ kind, quip: activeEmote.quip });
+      playEmoteSound(kind);
+    }
+    triggerRobotEmoteRef.current = triggerRobotEmote;
+
     function startRobotAnim(fromSq: string, toSq: string, flags: string, done: () => void) {
       robotAnimatingRef.current = true;
-      playServoSound(0.85);
+      hideMoveVfx();
       const piece = pieces.get(fromSq) ?? null;
       const fromPos = squareToPosition(fromSq);
       const toPos = squareToPosition(toSq);
@@ -1776,13 +1904,31 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
       const secondaryTo = secondaryToSq ? squareToPosition(secondaryToSq) : null;
 
       const captured = pieces.get(toSq);
-      if (captured && captured !== piece && captured !== secondaryPiece) {
-        captured.visible = false;
-        captured.scale.setScalar(0.78);
-        particleOrigin.copy(toPos);
-        particleOrigin.y = 0.48;
-        particleField.burst(particleOrigin, 0xfbbf24, 26);
-        playPlacementSound(true);
+      const validCaptured =
+        captured && captured !== piece && captured !== secondaryPiece ? captured : null;
+
+      const style = chooseRobotMoveStyle({
+        preference: robotMoveStyleRef.current,
+        isCapture: Boolean(validCaptured),
+        isCastle: isCastleKingSide || isCastleQueenSide,
+        moveCount: chessRef.current.history().length,
+        isE2ETest,
+      });
+
+      if (style === "hand") {
+        playServoSound(0.85);
+        if (validCaptured) {
+          validCaptured.visible = false;
+          validCaptured.scale.setScalar(0.78);
+          particleOrigin.copy(toPos);
+          particleOrigin.y = 0.48;
+          particleField.burst(particleOrigin, 0xfbbf24, 26);
+          playPlacementSound(true);
+        }
+      } else if (style === "telepathy") {
+        playTelepathySound();
+      } else if (style === "laser") {
+        playLaserChargeSound();
       }
 
       const rest = new THREE.Vector3(0.3, 1.7, -4.6);
@@ -1800,24 +1946,42 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
       const totalDistance = waypoints
         .slice(0, -1)
         .reduce((sum, waypoint, index) => sum + waypoint.pos.distanceTo(waypoints[index + 1].pos), 0);
+      const totalDuration =
+        style === "laser"
+          ? 2.05
+          : style === "telepathy"
+            ? 1.45
+            : totalDistance / (isE2ETest ? 24 : ROBOT_MOVE_SPEED);
+
       robotAnim = {
+        style,
         waypoints,
         piece,
+        fromPos: fromPos.clone(),
         dropPos: new THREE.Vector3(toPos.x, 0.15, toPos.z),
         secondaryPiece,
-        capturedPiece: captured && captured !== piece && captured !== secondaryPiece ? captured : null,
+        capturedPiece: validCaptured,
         secondaryFrom,
         secondaryTo,
         seg: 0,
         t: 0,
         elapsed: 0,
         speed: isE2ETest ? 24 : ROBOT_MOVE_SPEED,
-        totalDuration: totalDistance / (isE2ETest ? 24 : ROBOT_MOVE_SPEED),
+        totalDuration,
         attached: false,
+        laserFired: false,
+        captureDetonated: style === "hand",
         done,
       };
-      const moveLabel = isCastleKingSide || isCastleQueenSide ? "castles" : `plays ${fromSq}→${toSq}`;
-      setStatusMessage(`Robot ${moveLabel}...`);
+      const moveLabel =
+        style === "laser"
+          ? `vaporizes ${toSq} with eye lasers!`
+          : style === "telepathy"
+            ? `levitates ${fromSq}→${toSq} with telepathy...`
+            : isCastleKingSide || isCastleQueenSide
+              ? "castles..."
+              : `plays ${fromSq}→${toSq}...`;
+      setStatusMessage(`Robot ${moveLabel}`);
     }
 
     const raycaster = new THREE.Raycaster();
@@ -1828,7 +1992,15 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
     let videoStream: MediaStream | null = null;
     let gestureRecognizer: GestureRecognizer | null = null;
     let grabbedPieceGroup: THREE.Group | null = null;
-    let detectRaf = 0;
+    let detectTimer = 0;
+    let cameraStartTimer = 0;
+    let gesturesInitializing = false;
+    // StrictMode mounts, cleans up and remounts this effect in development.
+    // The camera/model setup is async, so without this flag a late
+    // getUserMedia promise (and its MediaPipe loop) would survive cleanup and
+    // run alongside the second instance — two camera streams and two models
+    // pegging the CPU in the dev server.
+    let disposed = false;
 
     // Pointer interaction state (right-drag orbit + wheel zoom + calibration clicks)
     let isOrbiting = false;
@@ -1850,93 +2022,188 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
     // Orbit target for smooth camera interpolation
     const smoothOrbit = { ...DEFAULT_ORBIT };
 
-    if (!isE2ETest) {
-      navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" },
-      })
-        .then((stream) => {
-          videoStream = stream;
-          const vid = videoRef.current;
-          if (!vid) { stream.getTracks().forEach(t => t.stop()); return; }
-          vid.srcObject = stream;
-          vid.playsInline = true;
-          vid.muted = true;
-          vid.play().catch(() => {});
+    async function startCamera() {
+      if (disposed) return;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            width: { ideal: HAND_VIDEO_WIDTH },
+            height: { ideal: HAND_VIDEO_HEIGHT },
+            frameRate: { ideal: HAND_VIDEO_FPS, max: 30 },
+            facingMode: "user",
+          },
+        });
+        if (disposed) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        const vid = videoRef.current;
+        if (!vid) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        videoStream = stream;
+        vid.srcObject = stream;
+        vid.playsInline = true;
+        vid.muted = true;
+        void vid.play().catch(() => {});
+        void initGestures(vid);
+      } catch {
+        if (!disposed) setCameraUnavailable(true);
+      }
+    }
 
-          initGestures(vid);
-        })
-        .catch(() => {});
+    if (!isE2ETest) {
+      // Defer one task so StrictMode's first mount is torn down before the
+      // camera opens. Opening getUserMedia synchronously here makes the dev
+      // server acquire two hardware streams (and two decoders) on every mount.
+      cameraStartTimer = window.setTimeout(() => {
+        void startCamera();
+      }, 0);
+    }
+
+    function supportsWebGl2(): boolean {
+      // Three already owns a live WebGL2 context; reuse its capability check
+      // instead of creating a second throwaway context for MediaPipe.
+      return renderer.capabilities.isWebGL2;
     }
 
     async function initGestures(video: HTMLVideoElement) {
+      if (disposed || gesturesInitializing) return;
+      gesturesInitializing = true;
       try {
         const fileset = await FilesetResolver.forVisionTasks(
-          "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.0.1/wasm",
+          MEDIAPIPE_WASM_PATH,
         );
-        gestureRecognizer = await GestureRecognizer.createFromOptions(fileset, {
+        if (disposed) return;
+
+        const options = (delegate: "GPU" | "CPU") => ({
           baseOptions: {
             modelAssetPath:
               "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task",
-            delegate: "CPU",
+            delegate,
           },
-          runningMode: "VIDEO",
-          numHands: 1,
-          minHandDetectionConfidence: 0.6,
-          minHandPresenceConfidence: 0.6,
-          minTrackingConfidence: 0.6,
-          cannedGesturesClassifierOptions: { scoreThreshold: 0.5 },
+          runningMode: "VIDEO" as const,
+          numHands: HAND_MAX_HANDS,
+          minHandDetectionConfidence: 0.55,
+          minHandPresenceConfidence: 0.55,
+          minTrackingConfidence: 0.55,
+          cannedGesturesClassifierOptions: { scoreThreshold: 0.55 },
         });
+
+        // The GPU delegate offloads the WASM inference to WebGL and is far
+        // cheaper on the CPU. Fall back to CPU only when it cannot start.
+        let recognizer: GestureRecognizer;
+        if (supportsWebGl2()) {
+          try {
+            recognizer = await GestureRecognizer.createFromOptions(fileset, options("GPU"));
+          } catch {
+            if (disposed) return;
+            recognizer = await GestureRecognizer.createFromOptions(fileset, options("CPU"));
+          }
+        } else {
+          recognizer = await GestureRecognizer.createFromOptions(fileset, options("CPU"));
+        }
+        if (disposed) {
+          recognizer.close();
+          return;
+        }
+        gestureRecognizer = recognizer;
+        const handSelector = createPrimaryHandSelector();
 
         let lastDetectError = 0;
         let lastVideoTime = -1;
-        let lastDetectAt = 0;
-        const DETECT_INTERVAL_MS = 100;
+        let detectInterval = DETECT_MIN_INTERVAL_MS;
+        let pausedAt = 0;
+
+        function scheduleNext(delayMs: number) {
+          if (disposed) return;
+          window.clearTimeout(detectTimer);
+          detectTimer = window.setTimeout(detect, Math.max(16, delayMs));
+        }
+
         function detect() {
-          if (!gestureRecognizer) return;
-          if (robotAnimatingRef.current || gestureAnim) {
-            detectRaf = requestAnimationFrame(detect);
+          if (disposed || !gestureRecognizer) return;
+          if (document.visibilityState === "hidden") {
+            scheduleNext(PAUSED_DETECT_INTERVAL_MS);
             return;
           }
-          const now = performance.now();
+          const loopAt = performance.now();
+          if (robotAnimatingRef.current || gestureAnim) {
+            // Long animations leave the filter state stale. Reset after a
+            // grace period so the first frame afterwards snaps to the hand
+            // instead of sweeping the cursor in from where it used to be.
+            if (pausedAt === 0) pausedAt = loopAt;
+            else if (loopAt - pausedAt > HAND_LOST_GRACE_MS && handActiveRef.current) {
+              resetHandTracking();
+            }
+            scheduleNext(PAUSED_DETECT_INTERVAL_MS);
+            return;
+          }
+          pausedAt = 0;
           const hasNewFrame = video.currentTime !== lastVideoTime;
           if (
             hasNewFrame &&
-            now - lastDetectAt >= DETECT_INTERVAL_MS &&
             video.readyState >= 2 &&
             video.videoWidth > 0 &&
             video.currentTime > 0
           ) {
             try {
-              const result = gestureRecognizer.recognizeForVideo(video, now);
-              lastVideoTime = video.currentTime;
-              lastDetectAt = now;
-              const cat0 = result.gestures?.[0]?.[0];
-              const lm0 = result.landmarks?.[0];
+              const frameTime = video.currentTime;
+              const detectionAt = performance.now();
+              const result = gestureRecognizer.recognizeForVideo(video, detectionAt);
+              const inferenceMs = performance.now() - detectionAt;
+              lastVideoTime = frameTime;
+              // Keep the model's share of the main thread bounded. With the
+              // GPU delegate this settles at the 20 Hz floor; a CPU-only
+              // machine automatically drops to ~8–16 Hz instead of pinning a
+              // core.
+              detectInterval = THREE.MathUtils.clamp(
+                inferenceMs * DETECT_INTERVAL_HEADROOM,
+                DETECT_MIN_INTERVAL_MS,
+                DETECT_MAX_INTERVAL_MS,
+              );
+              // Keep one hand in control even when both are visible. MediaPipe
+              // may reorder hands between frames; the selector follows the
+              // hand that was already driving the cursor.
+              const hands = result.landmarks ?? [];
+              const candidates: HandCandidate[] = hands.map((landmarks) => ({
+                center: palmCenter(landmarks),
+                span: palmSpan(landmarks),
+              }));
+              const pick = handSelector.select(candidates);
 
-              if (cat0 && lm0) {
+              if (pick.index >= 0) {
+                const landmarks = hands[pick.index];
+                const category = result.gestures?.[pick.index]?.[0];
+
+                // A different hand must not inherit the old filter, dwell
+                // timer or gesture votes.
+                if (pick.changed) resetHandTracking();
+
+                lastHandSeenAt = detectionAt;
                 const rawGesture: Gesture =
-                  cat0.categoryName === "Open_Palm"
+                  category?.categoryName === "Open_Palm"
                     ? "palm"
-                    : cat0.categoryName === "Closed_Fist"
+                    : category?.categoryName === "Closed_Fist"
                       ? "fist"
                       : "none";
-                const lm = lm0.map((l) => [l.x, l.y, l.z]) as HandLandmark[];
-                processHand(lm, rawGesture);
-              } else {
-                handActiveRef.current = false;
-                activeGesture = "none";
-                setHandActive(false);
-                setGestureLabel("");
-                destHighlight.visible = false;
-                cursorRing.visible = false;
-                lastHandPosRef.current = null;
-                dwellSquare = null;
-                lastDwellRemaining = -1;
-                // Clear stale gesture state so a returning hand must build up
-                // a fresh 12-frame confirmation instead of firing instantly.
-                stableGesture = "none";
-                stableCount = 0;
+                const lm = landmarks.map((l) => [
+                  l.x,
+                  l.y,
+                  l.z,
+                ]) as HandLandmark[];
+                processHand(lm, rawGesture, category?.score ?? 0, detectionAt);
+              } else if (
+                lastHandSeenAt > 0 &&
+                detectionAt - lastHandSeenAt > HAND_LOST_GRACE_MS
+              ) {
+                // Give MediaPipe a few frames of grace before tearing the
+                // interaction down; brief dropouts used to cancel dwell and
+                // force a fresh grab confirmation.
+                resetHandTracking();
               }
+              publishHandCount(pick.handCount);
             } catch (e) {
               const now = performance.now();
               if (now - lastDetectError > 2000) {
@@ -1948,20 +2215,74 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
               }
             }
           }
-          detectRaf = requestAnimationFrame(detect);
+
+          // Idle hands do not need 20 Hz updates; polling slowly when nothing
+          // is in frame saves a surprising amount of CPU in long sessions.
+          const elapsed = performance.now() - loopAt;
+          const targetInterval = handActiveRef.current
+            ? detectInterval
+            : Math.max(detectInterval, NO_HAND_DETECT_INTERVAL_MS);
+          scheduleNext(targetInterval - elapsed);
         }
         detect();
       } catch {
-        setStatusMessage("Hand tracking model failed to load");
+        if (!disposed) setStatusMessage("Hand tracking model failed to load");
       }
     }
 
     const handActiveRef = { current: false };
+    // React state is only pushed when these actually change. processHand runs
+    // up to 20 times per second and dispatching no-op state updates still
+    // wakes the renderer in dev builds.
+    let publishedHandActive = false;
+    let publishedGestureLabel = "";
+    let publishedHandCount = -1;
+    function publishHandActive(active: boolean) {
+      if (publishedHandActive === active) return;
+      publishedHandActive = active;
+      handActiveRef.current = active;
+      setHandActive(active);
+    }
+    function publishGestureLabel(label: string) {
+      if (publishedGestureLabel === label) return;
+      publishedGestureLabel = label;
+      setGestureLabel(label);
+    }
+    function publishHandCount(count: number) {
+      if (publishedHandCount === count) return;
+      publishedHandCount = count;
+      setHandCount(count);
+    }
     let activeGesture: Gesture = "none";
     let grabbedPieceSquare: string | null = null;
-    let stableGesture: Gesture = "none";
-    let stableCount = 0;
     let lastBlockMsgTime = 0;
+    // Rolling, confidence-weighted gesture votes. Replaces the old "N
+    // consecutive identical frames" rule, which reset on every one-frame
+    // classifier flicker.
+    const gestureWindow: { gesture: Gesture; score: number; at: number }[] = [];
+    let lastHandSeenAt = 0;
+    // Sticky cursor square: only hop to a neighbour once the palm is clearly
+    // closer to the new square, so a hand hovering on a boundary does not
+    // rattle between two squares.
+    let stickyCursorSq: string | null = null;
+    // The palm centre is filtered per axis so landmark jitter shrinks without
+    // the fixed-alpha EMA's constant lag.
+    const handFilterX = new OneEuroFilter({
+      minCutoff: HAND_FILTER_MIN_CUTOFF,
+      beta: HAND_FILTER_BETA,
+      dCutoff: HAND_FILTER_D_CUTOFF,
+    });
+    const handFilterY = new OneEuroFilter({
+      minCutoff: HAND_FILTER_MIN_CUTOFF,
+      beta: HAND_FILTER_BETA,
+      dCutoff: HAND_FILTER_D_CUTOFF,
+    });
+    // Palm span (wrist → middle knuckle) changes slowly in reality, so sudden
+    // jumps identify bad detections that would otherwise throw the cursor.
+    const handSpan = { value: 0, ready: false, rejects: 0 };
+    // Short history of filtered samples: a calibration click averages the
+    // last few frames instead of trusting a single noisy (or stale) detection.
+    const recentHandSamples: { x: number; y: number; at: number }[] = [];
     // Last square under the hand that is a legal target, so the held piece
     // rests there (instead of snapping back to its origin) whenever the cursor
     // leaves the board.
@@ -1970,12 +2291,38 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
     // it places automatically.
     let dwellSquare: string | null = null;
     let dwellStartedAt = 0;
+    let dwellLastValidAt = 0;
     let lastDwellRemaining = -1;
     const DWELL_STATUS_SECONDS = Math.ceil(DWELL_MS / 1000);
+
+    /**
+     * Tear down transient hand state without disturbing an active grab: the
+     * piece stays attached while the hand is briefly lost or the robot moves.
+     */
+    function resetHandTracking() {
+      publishHandActive(false);
+      publishHandCount(0);
+      activeGesture = "none";
+      publishGestureLabel("");
+      destHighlight.visible = false;
+      cursorRing.visible = false;
+      lastHandPosRef.current = null;
+      dwellSquare = null;
+      lastDwellRemaining = -1;
+      gestureWindow.length = 0;
+      stickyCursorSq = null;
+      handFilterX.reset();
+      handFilterY.reset();
+      handSpan.ready = false;
+      handSpan.rejects = 0;
+      recentHandSamples.length = 0;
+      lastHandSeenAt = 0;
+    }
 
     function cancelActiveAnimations() {
       robotAnim = null;
       robotAnimatingRef.current = false;
+      hideMoveVfx();
       onAnimationStateChangeRef.current?.(false);
       playerAnimatingRef.current = false;
       pendingGamePositionRef.current = null;
@@ -2123,7 +2470,12 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
                 }
                 particleOrigin.copy(targetPos);
                 particleOrigin.y = 0.28;
-                particleField.burst(particleOrigin, committedMove.captured ? 0xfbbf24 : 0x34d399, committedMove.captured ? 24 : 16);
+                particleField.burst(particleOrigin, committedMove.captured ? 0xfbbf24 : 0x34d399, committedMove.captured ? 34 : 22);
+                arenaVfx.spawnLandingRipple(targetPos, committedMove.captured ? 0xfbbf24 : 0x34d399, committedMove.captured ? 2.6 : 1.9);
+                if (committedMove.captured) {
+                  arenaVfx.spawnDebris(targetPos, 0xfbbf24, 16);
+                }
+                syncCheckBeacon();
                 playPlacementSound(Boolean(committedMove.captured));
                 setStatusMessage(`3D Move: ${committedMove.san}`);
                 // Publish while the transaction is still marked active. The
@@ -2161,6 +2513,13 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
             ? `Illegal move ${fromSq}→${toSq} — piece returned, still your turn`
             : "Move cancelled — piece returned to its square",
         );
+        if (
+          validation.reason === "illegal" &&
+          autoTauntsRef.current &&
+          !isE2ETest
+        ) {
+          triggerRobotEmote("shake", "Nice try. That's not legal.");
+        }
       }
 
       grabbedPieceSquare = null;
@@ -2186,10 +2545,64 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
       dropPiece(validation.accepted ? validation.target : null);
     }
 
-    function processHand(lm: HandLandmark[], rawGesture: Gesture) {
+    /**
+     * Confidence-weighted vote over the last ~0.6 s. The classifier's score
+     * is used as the vote weight, so a run of weak guesses cannot outweigh a
+     * couple of confident frames. The elapsed-time floor keeps the response
+     * time consistent as the detection rate adapts.
+     */
+    function confirmedGesture(rawGesture: Gesture, score: number, now: number): Gesture {
+      if (rawGesture !== "none" && score >= GESTURE_MIN_SCORE) {
+        gestureWindow.push({ gesture: rawGesture, score, at: now });
+      }
+      while (
+        gestureWindow.length > 0 &&
+        (gestureWindow.length > GESTURE_WINDOW_SIZE ||
+          now - gestureWindow[0].at > GESTURE_WINDOW_MS)
+      ) {
+        gestureWindow.shift();
+      }
+
+      let palmWeight = 0;
+      let fistWeight = 0;
+      let palmSince = Infinity;
+      let fistSince = Infinity;
+      for (const vote of gestureWindow) {
+        if (vote.gesture === "palm") {
+          palmWeight += vote.score;
+          if (vote.at < palmSince) palmSince = vote.at;
+        } else if (vote.gesture === "fist") {
+          fistWeight += vote.score;
+          if (vote.at < fistSince) fistSince = vote.at;
+        }
+      }
+      // Require a clear, confident majority so brief fist/palm transitions
+      // settle to "none" instead of firing the wrong action.
+      if (
+        palmWeight >= GESTURE_MIN_WEIGHT &&
+        palmWeight > fistWeight * GESTURE_DOMINANCE &&
+        now - palmSince >= GESTURE_MIN_SPAN_MS
+      ) {
+        return "palm";
+      }
+      if (
+        fistWeight >= GESTURE_MIN_WEIGHT &&
+        fistWeight > palmWeight * GESTURE_DOMINANCE &&
+        now - fistSince >= GESTURE_MIN_SPAN_MS
+      ) {
+        return "fist";
+      }
+      return "none";
+    }
+
+    function processHand(
+      lm: HandLandmark[],
+      rawGesture: Gesture,
+      gestureScore: number,
+      sampleAt: number,
+    ) {
       if (robotAnimatingRef.current || liveAiModeRef.current !== "off" || replayActiveRef.current) return;
-      handActiveRef.current = true;
-      setHandActive(true);
+      publishHandActive(true);
 
       // Defensive: a grab should always have both a square and a live group.
       // If the square is set but the group is gone (e.g. board rebuilt), clear
@@ -2201,28 +2614,80 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
         selectionRing.visible = false;
       }
 
-      // Hysteresis: require a short stable gesture window before acting.
-      // This confirms intent and rejects one-frame misdetections.
-      if (rawGesture === stableGesture) {
-        stableCount++;
-      } else {
-        stableGesture = rawGesture;
-        stableCount = 0;
+      // Palm centre is the average of the wrist and the four finger MCPs; it is
+      // far less jittery than a single fingertip or knuckle. Reject frames
+      // whose palm span jumps implausibly before they can disturb the filter.
+      const palmIndices = [0, 5, 9, 13, 17] as const;
+      let rawX = 0;
+      let rawY = 0;
+      for (const index of palmIndices) {
+        rawX += lm[index][0];
+        rawY += lm[index][1];
       }
-      const gesture: Gesture = stableCount >= GESTURE_CONFIRMATION_FRAMES ? stableGesture : "none";
+      rawX /= palmIndices.length;
+      rawY /= palmIndices.length;
+
+      const palmSpan = Math.hypot(lm[0][0] - lm[9][0], lm[0][1] - lm[9][1]);
+      if (palmSpan < HAND_MIN_SPAN) return;
+      if (!handSpan.ready) {
+        handSpan.value = palmSpan;
+        handSpan.ready = true;
+        handSpan.rejects = 0;
+      } else if (
+        palmSpan < handSpan.value * HAND_SPAN_MIN_RATIO ||
+        palmSpan > handSpan.value * HAND_SPAN_MAX_RATIO
+      ) {
+        handSpan.rejects++;
+        // Accept a persistent change (hand moved toward/away from the camera)
+        // but ignore one- or two-frame landmark glitches.
+        if (handSpan.rejects <= HAND_SPAN_MAX_REJECTS) return;
+        handSpan.value = palmSpan;
+        handSpan.rejects = 0;
+      } else {
+        handSpan.rejects = 0;
+        handSpan.value += (palmSpan - handSpan.value) * 0.12;
+      }
+
+      const gesture = confirmedGesture(rawGesture, gestureScore, sampleAt);
       activeGesture = gesture;
 
-      // MediaPipe returns normalized [0..1] landmark coordinates.
-      const handX = lm[9][0];
-      const handY = lm[9][1];
+      // One Euro per axis: steady at rest, responsive during deliberate moves.
+      const handX = handFilterX.filter(rawX, sampleAt);
+      const handY = handFilterY.filter(rawY, sampleAt);
+      const handSpeed = Math.hypot(handFilterX.velocity, handFilterY.velocity);
       lastHandPosRef.current = { x: handX, y: handY };
+      recentHandSamples.push({ x: handX, y: handY, at: sampleAt });
+      while (
+        recentHandSamples.length > 16 ||
+        (recentHandSamples.length > 0 &&
+          sampleAt - recentHandSamples[0].at > 300)
+      ) {
+        recentHandSamples.shift();
+      }
 
-      // Mirror X so the hand icon follows the same direction as the real hand
-      // (matches the mirrored webcam view).
-      const ndcX = 1 - handX * 2;
-      // Map the user's calibrated hand range onto the board's screen band.
+      // Map the calibrated hand range onto the board's screen band. Both axes
+      // are calibrated: horizontal calibration makes the cursor's sensitivity
+      // match the board instead of the whole camera frame, which is the
+      // difference between a precise hover and a twitchy one.
       const bounds = boardNdcBounds(camera);
       const cal = calibRef.current;
+      let ndcX: number;
+      if (
+        cal.leftX !== null &&
+        cal.rightX !== null &&
+        Math.abs(cal.leftX - cal.rightX) > 0.15
+      ) {
+        const t = THREE.MathUtils.clamp(
+          (handX - cal.leftX) / (cal.rightX - cal.leftX),
+          0,
+          1,
+        );
+        ndcX = bounds.left + t * (bounds.right - bounds.left);
+      } else {
+        // Mirror X so the hand icon follows the same direction as the real
+        // hand (matches the mirrored webcam view).
+        ndcX = 1 - handX * 2;
+      }
       let ndcY: number;
       if (cal.topY !== null && cal.bottomY !== null && cal.bottomY > cal.topY + 0.05) {
         const t = THREE.MathUtils.clamp((handY - cal.topY) / (cal.bottomY - cal.topY), 0, 1);
@@ -2235,22 +2700,40 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
 
       const ray = raycaster.ray;
       const hit = ray.intersectPlane(gesturePlane, gestureHitPoint);
-      const hitPoint = gestureHitPoint;
-      const overBoard = hit && hitPoint.x > -BOARD_OFFSET - 0.5 && hitPoint.x < BOARD_OFFSET + 0.5 &&
-        hitPoint.z > -BOARD_OFFSET - 0.5 && hitPoint.z < BOARD_OFFSET + 0.5;
-
-      // Smooth finger position with EMA
+      const aimX = gestureHitPoint.x;
+      const aimZ = gestureHitPoint.z;
       if (hit) {
-        const smooth = smoothHitRef.current;
-        smooth.x += (hitPoint.x - smooth.x) * 0.4;
-        smooth.z += (hitPoint.z - smooth.z) * 0.4;
-        smooth.y = hitPoint.y;
-        finger3dRef.current = { x: smooth.x, z: smooth.z };
+        finger3dRef.current = { x: aimX, z: aimZ };
       } else {
         finger3dRef.current = null;
       }
 
-      const cursorSq = hit && overBoard ? positionToSquare(hitPoint.x, hitPoint.z) : null;
+      const overBoard =
+        !!hit &&
+        aimX > -BOARD_OFFSET - 0.5 &&
+        aimX < BOARD_OFFSET + 0.5 &&
+        aimZ > -BOARD_OFFSET - 0.5 &&
+        aimZ < BOARD_OFFSET + 0.5;
+
+      // Sticky square selection: a neighbour only wins once the palm is
+      // materially closer to its centre. The margin tightens as the hand
+      // speeds up, so a slow hover is rock steady while a fast deliberate
+      // move is not dragged back to the old square.
+      let cursorSq =
+        hit && overBoard ? positionToSquare(aimX, aimZ) : null;
+      if (cursorSq && stickyCursorSq && cursorSq !== stickyCursorSq) {
+        const currentCenter = squareToPosition(stickyCursorSq);
+        const nextCenter = squareToPosition(cursorSq);
+        const dCurrent = Math.hypot(aimX - currentCenter.x, aimZ - currentCenter.z);
+        const dNext = Math.hypot(aimX - nextCenter.x, aimZ - nextCenter.z);
+        const stickyMargin = THREE.MathUtils.lerp(
+          STICKY_SLOW_MARGIN,
+          STICKY_FAST_MARGIN,
+          THREE.MathUtils.clamp(handSpeed / STICKY_FAST_SPEED, 0, 1),
+        );
+        if (dNext + stickyMargin >= dCurrent) cursorSq = stickyCursorSq;
+      }
+      stickyCursorSq = cursorSq;
       if (cursorSq !== hoveredRef.current) {
         setHoveredSquare(cursorSq);
       }
@@ -2270,9 +2753,15 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
       // hand jitter or classifier flickers can't reset it. The highlight turns
       // amber while charging so the countdown is visible.
       let dwelling = false;
-      if (holding && gesture !== "palm" && cursorSq && legalRef.current.includes(cursorSq)) {
+      if (
+        holding &&
+        gesture !== "palm" &&
+        cursorSq &&
+        legalRef.current.includes(cursorSq)
+      ) {
+        dwellLastValidAt = sampleAt;
         if (dwellSquare === cursorSq) {
-          if (performance.now() - dwellStartedAt >= DWELL_MS) {
+          if (sampleAt - dwellStartedAt >= DWELL_MS) {
             dropPiece(cursorSq);
             dwellSquare = null;
           } else {
@@ -2280,14 +2769,22 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
           }
         } else {
           dwellSquare = cursorSq;
-          dwellStartedAt = performance.now();
+          dwellStartedAt = sampleAt;
           dwelling = true;
         }
-      } else {
-        if (dwellSquare) {
-          dwellSquare = null;
-          lastDwellRemaining = -1;
-        }
+      } else if (
+        holding &&
+        gesture !== "palm" &&
+        dwellSquare &&
+        dwellLastValidAt > 0 &&
+        sampleAt - dwellLastValidAt <= DWELL_GRACE_MS
+      ) {
+        // Brief edge slip: the timer keeps running, but no placement can fire
+        // until the palm is back over the stored square.
+        dwelling = true;
+      } else if (dwellSquare) {
+        dwellSquare = null;
+        lastDwellRemaining = -1;
       }
 
       if (cursorSq) {
@@ -2324,7 +2821,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
         fingerFollowTarget.set(snap.x, 1.25, snap.z);
         humanHandFollowTarget.copy(fingerFollowTarget);
       } else if (cursorSq) {
-        humanHandFollowTarget.set(hitPoint.x, 1.15, hitPoint.z);
+        humanHandFollowTarget.set(aimX, 1.15, aimZ);
       } else {
         humanHandFollowTarget.copy(HUMAN_HAND_REST);
       }
@@ -2337,22 +2834,24 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
         );
         if (remaining !== lastDwellRemaining) {
           lastDwellRemaining = remaining;
-          setStatusMessage(`Placing on ${cursorSq} in ${remaining}s — hold still`);
+          setStatusMessage(
+            `Placing on ${dwellSquare ?? cursorSq} in ${remaining}s — hold still`,
+          );
         }
       }
 
       if (gesture === "palm") {
-        setGestureLabel("Palm");
+        publishGestureLabel("Palm");
         // Open palm releases onto a legal square. An open palm away from a
         // legal target remains a deliberate cancellation.
         if (holding) {
           releaseHeldPiece(cursorSq);
         }
       } else if (gesture === "fist") {
-        setGestureLabel("Fist");
+        publishGestureLabel("Fist");
 
-        // Grab the nearest movable white piece to the cursor. Proximity-based,
-        // so a slightly-off calibration or fist drift still grabs the right piece.
+        // Grab the piece under the cursor first; a fist can drift a little
+        // while the fingers fold, so fall back to the nearest movable piece.
         if (!grabbedPieceSquare) {
           // Let any in-flight placement/cancel animation finish first — a new
           // grab must not cancel it, or the committed move never completes and
@@ -2376,17 +2875,22 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
             }
             selectionRing.visible = false;
           } else {
-            let grabSq: string | null = null;
-            let bestDist = 1.3;
-            for (const [sq] of pieces) {
+            const isMovable = (sq: string) => {
               const p = chess.get(sq as Square);
-              if (!p || p.color !== "w") continue;
-              if (chess.moves({ square: sq as Square }).length === 0) continue;
-              const pos = squareToPosition(sq);
-              const d = Math.hypot(pos.x - hitPoint.x, pos.z - hitPoint.z);
-              if (d < bestDist) {
-                bestDist = d;
-                grabSq = sq;
+              return !!p && p.color === "w" && chess.moves({ square: sq as Square }).length > 0;
+            };
+            let grabSq: string | null =
+              cursorSq && isMovable(cursorSq) ? cursorSq : null;
+            if (!grabSq) {
+              let bestDist = 1.05;
+              for (const [sq] of pieces) {
+                if (!isMovable(sq)) continue;
+                const pos = squareToPosition(sq);
+                const d = Math.hypot(pos.x - aimX, pos.z - aimZ);
+                if (d < bestDist) {
+                  bestDist = d;
+                  grabSq = sq;
+                }
               }
             }
             if (grabSq && overBoard && hit) {
@@ -2415,7 +2919,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
           }
         }
       } else {
-        setGestureLabel("");
+        publishGestureLabel("");
       }
     }
 
@@ -2490,23 +2994,44 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
         return;
       }
 
-      // Hand-range calibration capture
+      // Hand-range calibration capture. Each click averages the most recent
+      // filtered samples so a single noisy frame cannot skew the saved edge.
       if (calibModeRef.current !== "off") {
+        const now = performance.now();
         const pos = lastHandPosRef.current;
-        if (!pos) {
+        if (!pos || now - lastHandSeenAt > HAND_LOST_GRACE_MS) {
           setStatusMessage("No hand detected — keep your hand in front of the camera, then click");
           return;
         }
+        const recent = recentHandSamples.filter((s) => now - s.at <= 150);
+        const sample = recent.length > 0
+          ? recent.reduce(
+              (acc, s) => ({ x: acc.x + s.x / recent.length, y: acc.y + s.y / recent.length }),
+              { x: 0, y: 0 },
+            )
+          : pos;
         if (calibModeRef.current === "top") {
-          calibRef.current.topY = pos.y;
+          calibRef.current.topY = sample.y;
           calibModeRef.current = "bottom";
           setCalibMode("bottom");
-          setStatusMessage("Now hold your hand over the BOTTOM row (your pieces) and click");
+          setStatusMessage("2/4 — hold your hand over the BOTTOM row (your pieces) and click");
+        } else if (calibModeRef.current === "bottom") {
+          calibRef.current.bottomY = sample.y;
+          calibModeRef.current = "left";
+          setCalibMode("left");
+          setStatusMessage("3/4 — hold your hand over the LEFT edge of the board and click");
+        } else if (calibModeRef.current === "left") {
+          calibRef.current.leftX = sample.x;
+          calibModeRef.current = "right";
+          setCalibMode("right");
+          setStatusMessage("4/4 — hold your hand over the RIGHT edge of the board and click");
         } else {
-          calibRef.current.bottomY = pos.y;
+          calibRef.current.rightX = sample.x;
           calibModeRef.current = "off";
           setCalibMode("off");
-          setStatusMessage("Calibration done — palm to move · fist to hold · hold still 4s over a green square to place");
+          setStatusMessage(
+            `Calibration done — palm to move · fist to hold · hold still ${DWELL_STATUS_SECONDS}s over a green square to place`,
+          );
         }
         return;
       }
@@ -2602,14 +3127,35 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
     let robotGrip = 0.08;
     const humanHandTargetLocal = new THREE.Vector3();
     const humanHandTargetWorld = new THREE.Vector3();
+    const prevHumanHandLocal = humanHand.position.clone();
+    const humanHandVel = new THREE.Vector3();
+    const prevRobotHandLocal = robotHand.position.clone();
+    const robotHandVel = new THREE.Vector3();
     const interactionTarget = new THREE.Vector3();
     const humanFocusTarget = new THREE.Vector3();
     const robotFocusTarget = new THREE.Vector3();
     const interactionLightOrigin = new THREE.Vector3(0, 1.7, 0);
     setStatusMessage("Entering 3D Mode — Morphing 2D board to 3D arena...");
 
+    // Render at most ~60 fps. ProMotion Macs otherwise render this scene at
+    // 120 fps, doubling CPU-side draw-call and React/Three work for no visible
+    // benefit. The accumulator keeps the cap accurate on 60/75/90/120/144 Hz.
+    const RENDER_BUDGET_MS = 1000 / 60;
+    let renderAccumulatorMs = RENDER_BUDGET_MS;
+    let lastFrameRequestAt = performance.now();
     function animate(now = performance.now()) {
       animRef.current = requestAnimationFrame(animate);
+      renderAccumulatorMs = Math.min(
+        renderAccumulatorMs + (now - lastFrameRequestAt),
+        RENDER_BUDGET_MS * 3,
+      );
+      lastFrameRequestAt = now;
+      if (renderAccumulatorMs < RENDER_BUDGET_MS) return;
+      renderAccumulatorMs = Math.min(
+        renderAccumulatorMs - RENDER_BUDGET_MS,
+        RENDER_BUDGET_MS,
+      );
+
       const deltaSeconds = Math.min(0.05, Math.max(0.001, (now - previousFrameTime) / 1000));
       previousFrameTime = now;
 
@@ -2660,16 +3206,31 @@ targetCamPos.set(cx, cy, cz);
 
         if (morphT >= 1.0) {
           setStatusMessage("3D Arena Active — Opponents seated face-to-face");
+          if (!introGreeted && autoTauntsRef.current && !isE2ETest) {
+            introGreeted = true;
+            triggerRobotEmote("nod", "Your move. Show me what you've got.");
+          }
         }
       } else {
-        camera.position.set(cx, cy, cz);
+        if (cameraShakeIntensity > 0.002) {
+          cameraShakeIntensity *= Math.exp(-9 * deltaSeconds);
+          camera.position.set(
+            cx + (Math.random() - 0.5) * cameraShakeIntensity,
+            cy + (Math.random() - 0.5) * cameraShakeIntensity,
+            cz + (Math.random() - 0.5) * cameraShakeIntensity,
+          );
+        } else {
+          cameraShakeIntensity = 0;
+          camera.position.set(cx, cy, cz);
+        }
         camera.lookAt(0, 0, 0);
 
         pedestal.scale.set(1, 1, 1);
         frameMesh.scale.set(1, 1, 1);
         for (const tile of tileMeshes) tile.scale.set(1, 1, 1);
         human.position.set(0, 0, 6.2);
-        robot.position.set(0, 0, -5.6);
+        robot.position.x = 0;
+        robot.position.z = -5.6;
       }
 
       arenaHalo.rotation.z += deltaSeconds * 0.06;
@@ -2717,6 +3278,11 @@ targetCamPos.set(cx, cy, cz);
         0,
       );
       const humanBreath = Math.sin(now * 0.00155);
+      const humanReachDepth = THREE.MathUtils.clamp((-humanHand.position.z - 1.0) * 0.045, 0, 0.14);
+      const humanReachTwist = THREE.MathUtils.clamp(-humanHand.position.x * 0.032, -0.14, 0.14);
+      const humanTorsoLerp = 1 - Math.exp(-7 * deltaSeconds);
+      humanIdle.torso.rotation.x += (-humanReachDepth - humanIdle.torso.rotation.x) * humanTorsoLerp;
+      humanIdle.torso.rotation.y += (humanReachTwist - humanIdle.torso.rotation.y) * humanTorsoLerp;
       humanIdle.torso.rotation.z = humanBreath * 0.008;
       humanIdle.chest.position.y = 1.44 + humanBreath * 0.006;
       humanIdle.head.rotation.y = humanBreath * 0.018 + humanFocusTarget.x * playerEngagement;
@@ -2729,16 +3295,126 @@ targetCamPos.set(cx, cy, cz);
       humanIdle.eyeL.scale.y = 0.68 * blink;
       humanIdle.eyeR.scale.y = 0.68 * blink;
 
+      if (grabbedPieceSquare || gestureAnim || robotAnim) {
+        lastPlayerActivityAt = now;
+      } else if (
+        morphT >= 1.0 &&
+        autoTauntsRef.current &&
+        !isE2ETest &&
+        !activeEmote &&
+        liveAiModeRef.current === "off" &&
+        !replayActiveRef.current &&
+        chessRef.current.turn() === "w" &&
+        !chessRef.current.isGameOver() &&
+        now - lastPlayerActivityAt > 18000
+      ) {
+        const idleKinds: RobotEmoteKind[] = ["beckon", "shrug", "shake"];
+        const nextKind = idleKinds[idleTauntCount % idleKinds.length];
+        idleTauntCount += 1;
+        triggerRobotEmote(nextKind);
+      }
+
+      let emotePose: ReturnType<typeof evaluateRobotEmotePose> | null = null;
+      if (activeEmote) {
+        activeEmote.elapsed += deltaSeconds;
+        if (activeEmote.elapsed >= activeEmote.duration) {
+          activeEmote = null;
+          setActiveEmoteBanner(null);
+        } else {
+          emotePose = evaluateRobotEmotePose(activeEmote);
+        }
+      }
+
+      robotHeadWorld.set(0, 2.78, 0.02);
+      robot.localToWorld(robotHeadWorld);
+      const camAngles = computeLookAtCameraAngles(
+        robotHeadWorld.x,
+        robotHeadWorld.y,
+        robotHeadWorld.z,
+        camera.position.x,
+        camera.position.y,
+        camera.position.z,
+      );
+      // Subtle periodic glance toward the viewer's screen even during calm idle
+      const ambientLook =
+        !robotAnim && !emotePose ? Math.max(0, Math.sin(now * 0.00055)) * 0.28 : 0;
+      const lookWeight = emotePose ? emotePose.lookAtCamera : ambientLook;
+
       const robotBreath = Math.sin(now * 0.00125);
-      robotIdle.torso.rotation.z = robotBreath * 0.006;
-      robotIdle.head.rotation.y = Math.sin(now * 0.0009) * 0.014 + robotFocusTarget.x * robotEngagement;
-      robotIdle.head.rotation.x = robotFocusTarget.y * robotEngagement;
-      robotIdle.head.rotation.z = robotBreath * 0.006;
+      const targetTorsoX = emotePose ? emotePose.torsoPitch : 0;
+      const targetTorsoY = emotePose ? emotePose.torsoYaw : 0;
+      const targetTorsoZ = robotBreath * 0.006 + (emotePose ? emotePose.torsoRoll : 0);
+      const torsoLerp = 1 - Math.exp(-9 * deltaSeconds);
+      robotIdle.torso.rotation.x += (targetTorsoX - robotIdle.torso.rotation.x) * torsoLerp;
+      robotIdle.torso.rotation.y += (targetTorsoY - robotIdle.torso.rotation.y) * torsoLerp;
+      robotIdle.torso.rotation.z += (targetTorsoZ - robotIdle.torso.rotation.z) * torsoLerp;
+
+      let baseHeadY = Math.sin(now * 0.0009) * 0.014 + robotFocusTarget.x * robotEngagement;
+      let baseHeadX = robotFocusTarget.y * robotEngagement;
+      if (robotAnim && (robotAnim.style === "laser" || robotAnim.style === "telepathy")) {
+        const aimPos =
+          robotAnim.style === "laser" && robotAnim.elapsed < robotAnim.totalDuration * 0.56
+            ? robotAnim.dropPos
+            : robotAnim.piece?.position ?? robotAnim.dropPos;
+        const aimAngles = computeLookAtCameraAngles(
+          robotHeadWorld.x,
+          robotHeadWorld.y,
+          robotHeadWorld.z,
+          aimPos.x,
+          aimPos.y + 0.45,
+          aimPos.z,
+        );
+        baseHeadY = aimAngles.yaw;
+        baseHeadX = aimAngles.pitch;
+      }
+      const effectiveLookWeight = robotAnim ? 0 : lookWeight;
+      const targetHeadY =
+        THREE.MathUtils.lerp(baseHeadY, camAngles.yaw, effectiveLookWeight) +
+        (emotePose ? emotePose.headYaw : 0);
+      const targetHeadX =
+        THREE.MathUtils.lerp(baseHeadX, camAngles.pitch, effectiveLookWeight) +
+        (emotePose ? emotePose.headPitch : 0);
+      const targetHeadZ = robotBreath * 0.006 + (emotePose ? emotePose.headRoll : 0);
+      const headLerp = 1 - Math.exp(-11 * deltaSeconds);
+      robotIdle.head.rotation.x += (targetHeadX - robotIdle.head.rotation.x) * headLerp;
+      robotIdle.head.rotation.y += (targetHeadY - robotIdle.head.rotation.y) * headLerp;
+      robotIdle.head.rotation.z += (targetHeadZ - robotIdle.head.rotation.z) * headLerp;
+
       robotIdle.chestCore.scale.setScalar(1 + Math.sin(now * 0.004) * 0.08);
-      robotIdle.chestCoreRing.rotation.z += deltaSeconds * 0.45;
+      const moveSpinBoost =
+        robotAnim?.style === "laser"
+          ? 6.5
+          : robotAnim?.style === "telepathy"
+            ? 4.2
+            : 1;
+      robotIdle.chestCoreRing.rotation.z +=
+        deltaSeconds * 0.45 * Math.max(moveSpinBoost, emotePose ? emotePose.coreSpinMultiplier : 1);
       robotIdle.antennaBall.scale.setScalar(1 + Math.sin(now * 0.005) * 0.08);
       const robotVisorMaterial = (robotIdle.visor as THREE.Mesh).material as THREE.MeshStandardMaterial;
-      robotVisorMaterial.emissiveIntensity = 1.15 + Math.sin(now * 0.003) * 0.18 + robotEngagement * 0.32;
+      if (robotAnim?.style === "laser") {
+        robotVisorMaterial.emissive.lerp(laserVisorColor, 1 - Math.exp(-14 * deltaSeconds));
+      } else if (robotAnim?.style === "telepathy") {
+        robotVisorMaterial.emissive.lerp(telepathyVisorColor, 1 - Math.exp(-10 * deltaSeconds));
+      } else if (emotePose && emotePose.visorTintWeight > 0) {
+        robotEmoteVisorColor.setHex(emotePose.visorColorHex);
+        robotVisorMaterial.emissive
+          .copy(robotBaseVisorColor)
+          .lerp(robotEmoteVisorColor, emotePose.visorTintWeight);
+      } else {
+        robotVisorMaterial.emissive.lerp(robotBaseVisorColor, 1 - Math.exp(-8 * deltaSeconds));
+      }
+      const moveVisorBoost =
+        robotAnim?.style === "laser"
+          ? 1.8
+          : robotAnim?.style === "telepathy"
+            ? 1.05
+            : 0;
+      robotVisorMaterial.emissiveIntensity =
+        1.15 +
+        Math.sin(now * 0.003) * 0.18 +
+        robotEngagement * 0.32 +
+        moveVisorBoost +
+        (emotePose ? emotePose.visorIntensityBoost : 0);
       interactionLight.position.lerpVectors(
         interactionLightOrigin,
         interactionTarget,
@@ -2748,10 +3424,38 @@ targetCamPos.set(cx, cy, cz);
       humanLight.intensity = (LIGHTING_PRESETS[lightingSettingsRef.current.preset].humanIntensity + playerEngagement * 0.18) * lightingSettingsRef.current.strength;
       robotLight.intensity = (LIGHTING_PRESETS[lightingSettingsRef.current.preset].robotIntensity + robotEngagement * 0.2) * lightingSettingsRef.current.strength;
 
+      if (morphT >= 1.0) {
+        const bodyLerp = 1 - Math.exp(-12 * deltaSeconds);
+        const targetJumpY = emotePose ? emotePose.bodyJumpY : 0;
+        const targetBodyYaw = emotePose ? emotePose.bodyYaw : 0;
+        robot.position.y += (targetJumpY - robot.position.y) * bodyLerp;
+        robot.rotation.y += (targetBodyYaw - robot.rotation.y) * bodyLerp;
+      }
+
+      // Victory fireworks & confetti bursts during over-the-top celebration
+      if (emotePose?.celebrationBurst && now - lastCelebrationBurstAt > 110) {
+        lastCelebrationBurstAt = now;
+        const burstPalette = [0xfbbf24, 0xf43f5e, 0x34d399, 0x38bdf8, 0xe879f9];
+        const colorHex = burstPalette[celebrationBurstCount % burstPalette.length];
+        const side = celebrationBurstCount % 2 === 0 ? 1 : -1;
+        celebrationBurstCount += 1;
+        particleOrigin.set(
+          robot.position.x + side * (0.45 + (celebrationBurstCount % 3) * 0.3),
+          2.85 + (celebrationBurstCount % 3) * 0.35,
+          robot.position.z + 0.3,
+        );
+        particleField.burst(particleOrigin, colorHex, 34);
+        vfxLight.color.setHex(colorHex);
+        vfxLight.position.copy(particleOrigin);
+        vfxLight.intensity = 4.2;
+      } else if (!robotAnim) {
+        vfxLight.intensity *= Math.exp(-8 * deltaSeconds);
+      }
+
       // Machine core energy and active-piece trails use the same pooled field.
       if (now - lastCoreParticleAt > 72) {
         lastCoreParticleAt = now;
-        coreParticleOrigin.set(0, 1.82, 0.59);
+        coreParticleOrigin.set(0, 1.98, 0.45);
         robot.localToWorld(coreParticleOrigin);
         particleField.emit(coreParticleOrigin, 0x67e8f9, 2, 0.12, 0.28, 0.55, 0.05);
       }
@@ -2783,27 +3487,53 @@ robotDir.subVectors(robotHand.position, robotShoulder.position);
         }
       }
 
-      // Human hand follows the tracked hand and holds the piece when grabbing
-humanHandTargetWorld.copy(humanHandFollowTarget);
+      // Human hand follows the tracked hand with biological follow-through, forearm-aligned wrist yaw, and velocity banking
+      if (gestureAnim && gestureAnim.progress < 0.78) {
+        humanHandTargetWorld.set(
+          gestureAnim.piece.position.x,
+          gestureAnim.piece.position.y + 0.56,
+          gestureAnim.piece.position.z,
+        );
+      } else {
+        humanHandTargetWorld.copy(humanHandFollowTarget);
+        if (!grabbedPieceSquare && !handActiveRef.current) {
+          humanHandTargetWorld.y += Math.sin(now * 0.0016) * 0.028;
+        }
+      }
       humanHandTargetLocal.copy(humanHandTargetWorld).sub(human.position);
+      prevHumanHandLocal.copy(humanHand.position);
       humanHand.position.lerp(
         humanHandTargetLocal,
-        1 - Math.exp(-11 * deltaSeconds),
+        1 - Math.exp(-9.5 * deltaSeconds),
       );
-      const humanGripTarget = grabbedPieceSquare && grabbedPieceGroup ? 0.96 : 0.08;
-      humanGrip += (humanGripTarget - humanGrip) * (1 - Math.exp(-13 * deltaSeconds));
+      humanHandVel
+        .subVectors(humanHand.position, prevHumanHandLocal)
+        .divideScalar(Math.max(0.004, deltaSeconds));
+      const humanWrist = computeNaturalWristOrientation({
+        shoulderLocal: [humanShoulder.position.x, humanShoulder.position.y, humanShoulder.position.z],
+        handLocal: [humanHand.position.x, humanHand.position.y, humanHand.position.z],
+        velocityLocal: [humanHandVel.x, humanHandVel.y, humanHandVel.z],
+        facingSign: -1,
+      });
+      const humanCarrying = Boolean(
+        (grabbedPieceSquare && grabbedPieceGroup) || (gestureAnim && gestureAnim.progress < 0.68),
+      );
+      const humanGripTarget = humanCarrying ? 0.94 : activeGesture === "palm" ? 0.06 : 0.22;
+      humanGrip += (humanGripTarget - humanGrip) * (1 - Math.exp(-12 * deltaSeconds));
       humanSetGrip(humanGrip);
+      const humanRotLerp = 1 - Math.exp(-9 * deltaSeconds);
+      humanHand.rotation.y = THREE.MathUtils.lerp(humanHand.rotation.y, humanWrist.yaw, humanRotLerp);
       humanHand.rotation.z = THREE.MathUtils.lerp(
         humanHand.rotation.z,
-        grabbedPieceSquare ? -0.12 : activeGesture === "palm" ? 0.02 : 0.08,
-        1 - Math.exp(-8 * deltaSeconds),
+        (humanCarrying ? -0.1 : activeGesture === "palm" ? 0.02 : 0.06) + humanWrist.bankRoll,
+        humanRotLerp,
       );
       humanHand.rotation.x = THREE.MathUtils.lerp(
         humanHand.rotation.x,
-        activeGesture === "palm" ? -0.12 : grabbedPieceSquare ? 0.16 : 0,
-        1 - Math.exp(-7 * deltaSeconds),
+        (activeGesture === "palm" ? -0.12 : humanCarrying ? 0.14 : -0.04) + humanWrist.velPitch,
+        humanRotLerp,
       );
-      humanHandMat.emissiveIntensity = humanGrip * 0.8;
+      humanHandMat.emissiveIntensity = Math.max(0, (humanGrip - 0.25) * 1.05);
       {
         humanDir.subVectors(humanHand.position, humanShoulder.position);
         const len = humanDir.length();
@@ -2814,78 +3544,346 @@ humanHandTargetWorld.copy(humanHandFollowTarget);
         }
       }
 
-      // Robot move animation
+      // Robot move animation (Hand, Telepathy levitation, or Laser capture blow-up)
       if (robotAnim) {
         const a = robotAnim;
-        const wp = a.waypoints;
         a.elapsed += deltaSeconds;
         const completed = a.elapsed >= a.totalDuration;
-        if (completed) {
-          a.seg = wp.length - 2;
-          a.t = 1;
-          setHandWorld(wp[wp.length - 1].pos);
-          if (a.piece && a.attached) {
-            a.piece.position.copy(a.dropPos);
-            a.attached = false;
-          }
-          const done = a.done;
-          robotAnim = null;
-          playServoSound(0.42);
-          setStatusMessage("Robot move completed.");
-          done();
-        } else {
-          let distanceRemaining = a.elapsed * a.speed;
-          let segment = 0;
-          while (segment < wp.length - 2) {
-            const segmentDistance = wp[segment].pos.distanceTo(wp[segment + 1].pos);
-            if (distanceRemaining <= segmentDistance) break;
-            distanceRemaining -= segmentDistance;
-            segment++;
-          }
-          a.seg = segment;
-          const segmentDistance = wp[segment].pos.distanceTo(wp[segment + 1].pos);
-          a.t = THREE.MathUtils.clamp(distanceRemaining / Math.max(segmentDistance, 0.001), 0, 1);
-        }
+        const normT = THREE.MathUtils.clamp(a.elapsed / Math.max(0.01, a.totalDuration), 0, 1);
 
-        const cp0 = wp[a.seg];
-        const cp1 = wp[a.seg + 1];
-framePos.lerpVectors(cp0.pos, cp1.pos, a.t);
-        setHandWorld(framePos);
+        if (a.style === "hand") {
+          const restWorld: [number, number, number] = [
+            robot.position.x + ROBOT_HAND_REST.x,
+            ROBOT_HAND_REST.y,
+            robot.position.z + ROBOT_HAND_REST.z,
+          ];
+          const sample = evaluateNaturalHandMove(
+            restWorld,
+            [a.fromPos.x, a.fromPos.y, a.fromPos.z],
+            [a.dropPos.x, a.dropPos.y, a.dropPos.z],
+            normT,
+          );
+          a.seg = sample.segment;
+          a.t = sample.segmentT;
 
-          if (cp1.carry && !a.attached && a.piece) {
+          prevRobotHandLocal.copy(robotHand.position);
+          framePos.set(sample.handPos[0], sample.handPos[1], sample.handPos[2]);
+          setHandWorld(framePos);
+          robotHandVel
+            .subVectors(robotHand.position, prevRobotHandLocal)
+            .divideScalar(Math.max(0.004, deltaSeconds));
+
+          if (sample.carrying && !a.attached && a.piece) {
             a.attached = true;
             playServoSound(0.62);
             particleOrigin.set(framePos.x, 0.95, framePos.z);
             particleField.emit(particleOrigin, 0x67e8f9, 8, 0.18, 0.55, 0.42, -0.18);
           }
-          if (!cp1.carry && a.attached && a.piece) {
+          if (!sample.carrying && a.attached && a.piece) {
             a.piece.position.copy(a.dropPos);
             a.attached = false;
             playServoSound(0.72);
             particleOrigin.copy(a.dropPos);
             particleOrigin.y = 0.28;
-            particleField.burst(particleOrigin, 0x22d3ee, 22);
+            particleField.burst(particleOrigin, 0x22d3ee, 28);
+            arenaVfx.spawnLandingRipple(a.dropPos, 0x22d3ee, 2.1);
+            if (a.capturedPiece) {
+              arenaVfx.spawnDebris(a.dropPos, 0xfbbf24, 18);
+            }
             playPlacementSound(false);
           }
-        if (cp1.carry && a.attached && a.piece) {
-          a.piece.position.set(framePos.x, cp1.pieceY, framePos.z);
-          if (a.secondaryPiece && a.secondaryFrom && a.secondaryTo) {
-            const castleProgress = THREE.MathUtils.clamp((a.seg - 3 + a.t) / 2.5, 0, 1);
-            a.secondaryPiece.position.lerpVectors(a.secondaryFrom, a.secondaryTo, easeInOutCubic(castleProgress));
+          if (sample.carrying && a.attached && a.piece) {
+            a.piece.position.set(sample.piecePos[0], sample.piecePos[1], sample.piecePos[2]);
+            if (a.secondaryPiece && a.secondaryFrom && a.secondaryTo) {
+              a.secondaryPiece.position.lerpVectors(
+                a.secondaryFrom,
+                a.secondaryTo,
+                minimumJerk(sample.castleProgress),
+              );
+            }
+          }
+
+          const robotWrist = computeNaturalWristOrientation({
+            shoulderLocal: [robotShoulder.position.x, robotShoulder.position.y, robotShoulder.position.z],
+            handLocal: [robotHand.position.x, robotHand.position.y, robotHand.position.z],
+            velocityLocal: [robotHandVel.x, robotHandVel.y, robotHandVel.z],
+            facingSign: 1,
+          });
+          robotGrip += (sample.grip - robotGrip) * (1 - Math.exp(-14 * deltaSeconds));
+          robotSetGrip(robotGrip);
+          const wristLerp = 1 - Math.exp(-11 * deltaSeconds);
+          robotHand.rotation.x = THREE.MathUtils.lerp(
+            robotHand.rotation.x,
+            sample.wristPitch + robotWrist.velPitch,
+            wristLerp,
+          );
+          robotHand.rotation.y = THREE.MathUtils.lerp(
+            robotHand.rotation.y,
+            robotWrist.yaw,
+            wristLerp,
+          );
+          robotHand.rotation.z = THREE.MathUtils.lerp(
+            robotHand.rotation.z,
+            sample.wristRoll + robotWrist.bankRoll,
+            wristLerp,
+          );
+          robotHandMat.emissiveIntensity = 0.15 + robotGrip * 0.55;
+        } else if (a.style === "telepathy") {
+          const focusLerp = 1 - Math.exp(-8 * deltaSeconds);
+          robotHand.position.lerp(telepathyHandPos, focusLerp);
+          robotHand.rotation.x = THREE.MathUtils.lerp(robotHand.rotation.x, 0.55, focusLerp);
+          robotHand.rotation.y = THREE.MathUtils.lerp(robotHand.rotation.y, Math.PI + 0.22, focusLerp);
+          robotHand.rotation.z = THREE.MathUtils.lerp(robotHand.rotation.z, -0.15, focusLerp);
+          robotGrip += (0.22 - robotGrip) * (1 - Math.exp(-10 * deltaSeconds));
+          robotSetGrip(robotGrip);
+          robotHandMat.emissiveIntensity = 0.95 + Math.sin(now * 0.018) * 0.35;
+
+          const ease = minimumJerk(normT);
+          const lift = Math.sin(normT * Math.PI) * 1.55;
+          if (a.piece) {
+            a.piece.position.lerpVectors(a.fromPos, a.dropPos, ease);
+            a.piece.position.y = 0.15 + lift;
+            a.piece.rotation.z = Math.sin(normT * Math.PI * 3) * 0.12 * Math.sin(normT * Math.PI);
+
+            telepathyRingA.visible = true;
+            telepathyRingB.visible = true;
+            telepathyColumn.visible = true;
+            telepathyRingA.position.set(a.piece.position.x, a.piece.position.y + 0.28, a.piece.position.z);
+            telepathyRingB.position.set(a.piece.position.x, a.piece.position.y + 0.58, a.piece.position.z);
+            telepathyRingA.rotation.z += deltaSeconds * 6.4;
+            telepathyRingB.rotation.z -= deltaSeconds * 8.2;
+            telepathyRingA.scale.setScalar(1.05 + Math.sin(now * 0.016) * 0.14);
+            telepathyRingB.scale.setScalar(0.95 + Math.cos(now * 0.018) * 0.16);
+            const colH = Math.max(0.2, a.piece.position.y + 0.35);
+            telepathyColumn.scale.set(1, colH, 1);
+            telepathyColumn.position.set(a.piece.position.x, colH * 0.5, a.piece.position.z);
+            telepathyColumnMat.opacity = 0.28 + Math.sin(now * 0.02) * 0.14;
+
+            vfxLight.color.setHex(0xa855f7);
+            vfxLight.position.set(a.piece.position.x, a.piece.position.y + 0.5, a.piece.position.z);
+            vfxLight.intensity = 4.5 + Math.sin(now * 0.018) * 1.2;
+            arenaVfx.updateTelepathyTether(true, robotHeadWorld, a.piece.position, now * 0.001);
+
+            particleOrigin.copy(a.piece.position);
+            particleOrigin.y += 0.25;
+            particleField.emit(
+              particleOrigin,
+              Math.random() < 0.45 ? 0xa855f7 : Math.random() < 0.7 ? 0x38bdf8 : 0xffffff,
+              4,
+              0.38,
+              0.65,
+              0.55,
+              0.12,
+            );
+          }
+
+          if (a.capturedPiece && !a.captureDetonated && normT >= 0.78) {
+            a.captureDetonated = true;
+            a.capturedPiece.visible = false;
+            particleOrigin.copy(a.dropPos);
+            particleOrigin.y = 0.45;
+            particleField.burst(particleOrigin, 0xa855f7, 42);
+            particleField.burst(particleOrigin, 0x38bdf8, 28);
+            arenaVfx.spawnDebris(a.dropPos, 0xa855f7, 18);
+            arenaVfx.spawnLandingRipple(a.dropPos, 0xa855f7, 2.8);
+            playPlacementSound(true);
+          }
+
+          if (completed && a.piece) {
+            a.piece.position.copy(a.dropPos);
+            a.piece.rotation.set(0, 0, 0);
+            particleOrigin.copy(a.dropPos);
+            particleOrigin.y = 0.28;
+            particleField.burst(particleOrigin, 0x38bdf8, 32);
+            particleField.burst(particleOrigin, 0xa855f7, 24);
+            arenaVfx.spawnLandingRipple(a.dropPos, 0x38bdf8, 2.3);
+            playPlacementSound(false);
+          }
+        } else if (a.style === "laser") {
+          const handLerp = 1 - Math.exp(-8 * deltaSeconds);
+          robotHand.position.lerp(ROBOT_HAND_REST, handLerp);
+          robotHand.rotation.x = THREE.MathUtils.lerp(robotHand.rotation.x, -0.05, handLerp);
+          robotHand.rotation.y = THREE.MathUtils.lerp(robotHand.rotation.y, Math.PI, handLerp);
+          robotHand.rotation.z = THREE.MathUtils.lerp(robotHand.rotation.z, 0.04, handLerp);
+          robotGrip += (0.85 - robotGrip) * (1 - Math.exp(-10 * deltaSeconds));
+          robotSetGrip(robotGrip);
+          robotHandMat.emissiveIntensity = 0.45;
+
+          if (normT < 0.48) {
+            laserTargetRing.visible = true;
+            laserTargetRing.position.set(a.dropPos.x, 0.22, a.dropPos.z);
+            const lockScale = THREE.MathUtils.lerp(1.65, 0.78, THREE.MathUtils.clamp(normT / 0.3, 0, 1));
+            laserTargetRing.scale.setScalar(lockScale + Math.sin(now * 0.035) * 0.08);
+            laserTargetRing.rotation.z += deltaSeconds * 9.0;
+            vfxLight.color.setHex(0xff2a55);
+            vfxLight.position.set(a.dropPos.x, 0.8, a.dropPos.z);
+            vfxLight.intensity = 2.8 + (normT / 0.48) * 3.5;
+          } else {
+            laserTargetRing.visible = false;
+          }
+
+          if (normT >= 0.3 && normT < 0.54) {
+            if (!a.laserFired) {
+              a.laserFired = true;
+              playLaserBlastSound();
+              cameraShakeIntensity = 0.24;
+            }
+            laserEyeWorldL.copy(laserEyeLocalL);
+            laserEyeWorldR.copy(laserEyeLocalR);
+            robotIdle.head.localToWorld(laserEyeWorldL);
+            robotIdle.head.localToWorld(laserEyeWorldR);
+            laserTargetWorld.set(a.dropPos.x, 0.45, a.dropPos.z);
+
+            for (const [beam, core, eyeOrigin] of [
+              [laserBeamL, laserCoreL, laserEyeWorldL],
+              [laserBeamR, laserCoreR, laserEyeWorldR],
+            ] as const) {
+              beam.visible = true;
+              core.visible = true;
+              laserDirScratch.subVectors(laserTargetWorld, eyeOrigin);
+              const beamLen = laserDirScratch.length();
+              beam.position.copy(eyeOrigin).add(laserTargetWorld).multiplyScalar(0.5);
+              core.position.copy(beam.position);
+              const pulseW = 1.0 + Math.sin(now * 0.08) * 0.42;
+              beam.scale.set(pulseW, Math.max(beamLen, 0.01), pulseW);
+              core.scale.set(pulseW * 0.85, Math.max(beamLen, 0.01), pulseW * 0.85);
+              if (beamLen > 0.001) {
+                beam.quaternion.setFromUnitVectors(robotUp, laserDirScratch.normalize());
+                core.quaternion.copy(beam.quaternion);
+              }
+            }
+
+            vfxLight.color.setHex(0xff3b30);
+            vfxLight.position.set(a.dropPos.x, 0.9, a.dropPos.z);
+            vfxLight.intensity = 8.5;
+
+            if (a.capturedPiece && !a.captureDetonated) {
+              a.capturedPiece.position.set(
+                a.dropPos.x + (Math.random() - 0.5) * 0.2,
+                0.15 + Math.random() * 0.14,
+                a.dropPos.z + (Math.random() - 0.5) * 0.2,
+              );
+              particleOrigin.copy(laserTargetWorld);
+              particleField.emit(particleOrigin, 0xff3b30, 6, 0.32, 1.3, 0.42, -0.35);
+              particleField.emit(particleOrigin, 0xffffff, 3, 0.18, 1.1, 0.28, -0.2);
+            }
+          } else {
+            laserBeamL.visible = false;
+            laserBeamR.visible = false;
+            laserCoreL.visible = false;
+            laserCoreR.visible = false;
+          }
+
+          if (normT >= 0.46 && !a.captureDetonated) {
+            a.captureDetonated = true;
+            cameraShakeIntensity = 0.34;
+            if (a.capturedPiece) {
+              a.capturedPiece.visible = false;
+            }
+            particleOrigin.set(a.dropPos.x, 0.5, a.dropPos.z);
+            particleField.burst(particleOrigin, 0xffffff, 26);
+            particleField.burst(particleOrigin, 0xff2a55, 36);
+            particleField.burst(particleOrigin, 0xff8c1a, 34);
+            particleField.burst(particleOrigin, 0xfde047, 28);
+            arenaVfx.spawnFireball(a.dropPos);
+            arenaVfx.spawnDebris(a.dropPos, 0xff4500, 26);
+            arenaVfx.spawnLandingRipple(a.dropPos, 0xff3b30, 3.2);
+          }
+
+          if (normT >= 0.46 && normT < 0.82) {
+            const waveT = (normT - 0.46) / 0.36;
+            explosionRing.visible = true;
+            explosionRing2.visible = true;
+            explosionRing.position.set(a.dropPos.x, 0.24 + waveT * 0.26, a.dropPos.z);
+            explosionRing.scale.setScalar(0.7 + waveT * 3.2);
+            explosionRingMat.opacity = (1 - waveT) * 0.96;
+            explosionRing2.position.set(a.dropPos.x, 0.32 + waveT * 0.45, a.dropPos.z);
+            explosionRing2.scale.setScalar(0.5 + waveT * 2.1);
+            explosionRing2Mat.opacity = (1 - waveT) * 0.9;
+            vfxLight.color.setHex(0xff8c1a);
+            vfxLight.position.set(a.dropPos.x, 0.9, a.dropPos.z);
+            vfxLight.intensity = (1 - waveT) * 9.0;
+          } else {
+            explosionRing.visible = false;
+            explosionRing2.visible = false;
+          }
+
+          if (normT >= 0.52 && a.piece) {
+            const moveT = THREE.MathUtils.clamp((normT - 0.52) / 0.48, 0, 1);
+            const ease = minimumJerk(moveT);
+            const lift = Math.sin(moveT * Math.PI) * 1.25;
+            a.piece.position.lerpVectors(a.fromPos, a.dropPos, ease);
+            a.piece.position.y = 0.15 + lift;
+            telepathyRingA.visible = true;
+            telepathyRingA.position.set(a.piece.position.x, a.piece.position.y + 0.26, a.piece.position.z);
+            telepathyRingA.rotation.z += deltaSeconds * 6.5;
+            telepathyRingB.visible = false;
+          }
+
+          if (completed && a.piece) {
+            a.piece.position.copy(a.dropPos);
+            a.piece.rotation.set(0, 0, 0);
+            playPlacementSound(false);
           }
         }
 
-        const robotGripTarget = a.attached ? 0.96 : 0.12;
-        robotGrip += (robotGripTarget - robotGrip) * (1 - Math.exp(-12 * deltaSeconds));
-        robotSetGrip(robotGrip);
-        robotHand.rotation.z = THREE.MathUtils.lerp(
-          robotHand.rotation.z,
-          a.attached ? 0.16 : -0.08,
-          1 - Math.exp(-8 * deltaSeconds),
-        );
-        robotHandMat.emissiveIntensity = 0.15 + robotGrip * 0.55;
+        if (completed) {
+          hideMoveVfx();
+          const finishedStyle = a.style;
+          const done = a.done;
+          robotAnim = null;
+          if (finishedStyle === "hand") playServoSound(0.42);
+          setStatusMessage(
+            finishedStyle === "laser"
+              ? "Target vaporized."
+              : finishedStyle === "telepathy"
+                ? "Telepathic move completed."
+                : "Robot move completed.",
+          );
+          done();
+          syncCheckBeacon();
+          if (
+            autoTauntsRef.current &&
+            !isE2ETest &&
+            liveAiModeRef.current === "off" &&
+            !replayActiveRef.current
+          ) {
+            const hist = chessRef.current.history({ verbose: true });
+            const lastMove = hist[hist.length - 1];
+            const reaction = choosePostMoveEmote({
+              isCheckmate: chessRef.current.isCheckmate(),
+              isCheck: chessRef.current.isCheck(),
+              captured: lastMove?.captured,
+              moveCount: hist.length,
+            });
+            const quip =
+              finishedStyle === "laser" && !chessRef.current.isCheckmate()
+                ? "Pew pew! Vaporized your piece."
+                : finishedStyle === "telepathy" && !chessRef.current.isCheckmate() && !chessRef.current.isCheck()
+                  ? "Didn't even need my hands for that one."
+                  : reaction.quip;
+            triggerRobotEmote(reaction.kind, quip);
+          }
+        }
       } else {
-        robotGrip += (0.08 - robotGrip) * (1 - Math.exp(-10 * deltaSeconds));
+        robotEmoteHandTarget.copy(ROBOT_HAND_REST);
+        if (emotePose && emotePose.handBlend > 0) {
+          robotEmoteHandTarget.x += emotePose.handOffset[0];
+          robotEmoteHandTarget.y += emotePose.handOffset[1];
+          robotEmoteHandTarget.z += emotePose.handOffset[2];
+        } else {
+          robotEmoteHandTarget.y += Math.sin(now * 0.0014) * 0.025;
+        }
+        const handLerp = 1 - Math.exp(-9 * deltaSeconds);
+        robotHand.position.lerp(robotEmoteHandTarget, handLerp);
+        const targetHandRotX = emotePose && emotePose.handBlend > 0 ? -emotePose.handRot[0] : -0.05;
+        const targetHandRotY = Math.PI + (emotePose && emotePose.handBlend > 0 ? emotePose.handRot[1] : 0);
+        const targetHandRotZ = emotePose && emotePose.handBlend > 0 ? -emotePose.handRot[2] : 0.04;
+        robotHand.rotation.x = THREE.MathUtils.lerp(robotHand.rotation.x, targetHandRotX, handLerp);
+        robotHand.rotation.y = THREE.MathUtils.lerp(robotHand.rotation.y, targetHandRotY, handLerp);
+        robotHand.rotation.z = THREE.MathUtils.lerp(robotHand.rotation.z, targetHandRotZ, handLerp);
+        const targetGrip = emotePose?.gripOverride ?? 0.18;
+        robotGrip += (targetGrip - robotGrip) * (1 - Math.exp(-10 * deltaSeconds));
         robotSetGrip(robotGrip);
         robotHandMat.emissiveIntensity = 0.15 + robotGrip * 0.55;
       }
@@ -2904,7 +3902,7 @@ framePos.lerpVectors(cp0.pos, cp1.pos, a.t);
           gestureAnim = null;
           done();
         } else {
-          const easedProgress = easeInOutCubic(gestureAnim.progress);
+          const easedProgress = minimumJerk(gestureAnim.progress);
           framePos.lerpVectors(gestureAnim.from, gestureAnim.to, easedProgress);
           framePos.y += Math.sin(easedProgress * Math.PI) * gestureAnim.arcHeight;
           gestureAnim.piece.position.copy(framePos);
@@ -2912,6 +3910,7 @@ framePos.lerpVectors(cp0.pos, cp1.pos, a.t);
       }
 
       particleField.update(deltaSeconds);
+      arenaVfx.update(deltaSeconds, now * 0.001);
       renderer.render(scene, camera);
     }
     animate();
@@ -2919,10 +3918,16 @@ framePos.lerpVectors(cp0.pos, cp1.pos, a.t);
     const pieceAssets = pieceAssetsRef.current;
     const cleanupVid = videoRef.current;
     return () => {
+      disposed = true;
       cancelAnimationFrame(animRef.current);
-      cancelAnimationFrame(detectRaf);
+      window.clearTimeout(cameraStartTimer);
+      cameraStartTimer = 0;
+      window.clearTimeout(detectTimer);
+      detectTimer = 0;
       gestureRecognizer?.close();
+      gestureRecognizer = null;
       resizeObserver.disconnect();
+      arenaVfx.dispose();
       disposeThreeResources([scene, ...pieceAssets.values()]);
       bgTex.dispose();
       legalDotGeometry.dispose();
@@ -2949,8 +3954,35 @@ framePos.lerpVectors(cp0.pos, cp1.pos, a.t);
   }, []);
 
   return (
-    <div className="flex h-screen w-screen bg-black light:bg-slate-200">
+    <div className="relative flex h-screen w-screen bg-black light:bg-[#e9e1d1]">
       <div ref={containerRef} className="flex-1 relative overflow-hidden">
+        {activeEmoteBanner ? (
+          <div
+            className={
+              activeEmoteBanner.kind === "celebrate"
+                ? "pointer-events-none absolute bottom-6 left-1/2 z-30 max-w-[min(90vw,34rem)] -translate-x-1/2 rounded-full border border-amber-400/70 bg-zinc-950/90 px-5 py-2 text-center text-sm font-medium text-amber-100 shadow-xl backdrop-blur-md light:border-amber-500 light:bg-amber-50/95 light:text-amber-950"
+                : "pointer-events-none absolute bottom-6 left-1/2 z-30 max-w-[min(90vw,32rem)] -translate-x-1/2 rounded-full border border-cyan-400/40 bg-zinc-950/85 px-4 py-1.5 text-center text-xs text-cyan-100 shadow-lg backdrop-blur-md light:border-teal-400/60 light:bg-white/92 light:text-stone-900"
+            }
+          >
+            <span
+              className={
+                activeEmoteBanner.kind === "celebrate"
+                  ? "mr-2 inline-block h-2.5 w-2.5 rounded-full bg-amber-400 align-middle animate-ping"
+                  : "mr-2 inline-block h-2 w-2 rounded-full bg-cyan-400 align-middle animate-pulse"
+              }
+            />
+            <span
+              className={
+                activeEmoteBanner.kind === "celebrate"
+                  ? "mr-1.5 font-bold text-amber-300 light:text-amber-700"
+                  : "mr-1.5 font-semibold text-cyan-300 light:text-teal-700"
+              }
+            >
+              Sentio AI ({ROBOT_EMOTE_LABELS[activeEmoteBanner.kind]}):
+            </span>
+            <span>{activeEmoteBanner.quip}</span>
+          </div>
+        ) : null}
         <div className="absolute top-4 left-4 z-20 flex gap-2 flex-wrap">
           <Button
             variant="outline"
@@ -2958,6 +3990,19 @@ framePos.lerpVectors(cp0.pos, cp1.pos, a.t);
           >
             ← Exit 3D
           </Button>
+          {onResign && !replayActive && liveAiMode === "off" && !gameResult ? (
+            <Button
+              variant="outline"
+              size="sm"
+              className="border-rose-500/50 text-rose-300 hover:bg-rose-500/20 light:border-rose-400 light:text-rose-700 light:hover:bg-rose-100"
+              onClick={() => {
+                audioUnlockRef.current();
+                onResign();
+              }}
+            >
+              Resign
+            </Button>
+          ) : null}
           <Badge variant="outline">
             {selectedSquare
               ? `Holding ${selectedSquare}`
@@ -2987,30 +4032,52 @@ framePos.lerpVectors(cp0.pos, cp1.pos, a.t);
                 setCalibMode("off");
                 setStatusMessage("Calibration cancelled");
               } else {
+                calibRef.current = {
+                  topY: null,
+                  bottomY: null,
+                  leftX: null,
+                  rightX: null,
+                };
                 calibModeRef.current = "top";
                 setCalibMode("top");
-                setStatusMessage("Hold your hand over the TOP row (black side) and click anywhere on the board");
+                setStatusMessage("1/4 — hold your hand over the TOP row (black side) and click anywhere");
               }
             }}
             className={
               calibMode !== "off"
-                ? "bg-violet-800/60 text-violet-200 border-violet-600 hover:bg-violet-700/60 light:bg-violet-100 light:text-violet-700 light:border-violet-300"
+                ? "bg-violet-800/60 text-violet-200 border-violet-600 hover:bg-violet-700/60 light:border-violet-300/70 light:bg-violet-100 light:text-violet-800"
                 : undefined
             }
           >
-            {calibMode === "off" ? "Calibrate hand" : calibMode === "top" ? "Click: top row →" : "Click: bottom row →"}
+            {calibMode === "off"
+              ? "Calibrate hand"
+              : calibMode === "top"
+                ? "Click: top row →"
+                : calibMode === "bottom"
+                  ? "Click: bottom row →"
+                  : calibMode === "left"
+                    ? "Click: left edge →"
+                    : "Click: right edge →"}
           </Button>
         </div>
         <div className="absolute top-20 left-4 z-20 w-96">
           {/* eslint-disable-next-line react-hooks/refs */}
           <GameInfo moves={chessRef.current.history({ verbose: true })} />
         </div>
-        <div className="absolute bottom-4 right-4 z-20 flex items-center gap-2 rounded-lg bg-black/50 px-3 py-2 border border-zinc-700/50 backdrop-blur-sm light:bg-white/80 light:border-slate-300">
+        <div className="absolute bottom-4 right-4 z-20 flex items-center gap-2 rounded-lg bg-black/50 px-3 py-2 border border-zinc-700/50 backdrop-blur-sm light:border-stone-300/80 light:bg-[#fffdf8]/85">
           <Badge variant={handActive ? "success" : "muted"}>
             {handActive ? `Hand · ${gestureLabel || "tracking"}` : "No hand"}
           </Badge>
+          {handCount > 1 && (
+            <Badge
+              variant="warning"
+              title={`${handCount} hands detected — only the primary hand drives the cursor.`}
+            >
+              Multiple hands ({handCount}) · primary
+            </Badge>
+          )}
         </div>
-        <Card className="absolute top-4 right-4 z-20 w-40 bg-black/50 light:bg-white/80">
+        <Card className="absolute top-4 right-4 z-20 w-40 bg-black/50 light:bg-[#fffdf8]/85">
           <CardContent className="p-1">
           <video
             ref={videoRef}
@@ -3018,20 +4085,38 @@ framePos.lerpVectors(cp0.pos, cp1.pos, a.t);
             playsInline
             className="h-28 w-full scale-x-[-1] rounded-md object-cover"
           />
-          <span className="block px-1 pt-1 text-[10px] uppercase tracking-wider text-zinc-400 font-mono light:text-slate-500">
-            Camera
+          <span className="block px-1 pt-1 text-[10px] uppercase tracking-wider text-zinc-400 font-mono light:text-stone-600">
+            {cameraUnavailable
+              ? "Camera blocked · mouse controls active"
+              : "Camera"}
           </span>
           </CardContent>
         </Card>
-        <div className="absolute top-52 right-4 z-20 w-52">
-          <Card className="border-cyan-500/30 bg-black/60 light:bg-white/90 light:border-cyan-300">
-            <CardContent className="p-3 text-xs text-zinc-200 light:text-slate-700">
+        <div className={`absolute top-52 right-4 z-20 ${aiControlsOpen ? "w-52" : "w-auto"}`}>
+          {aiControlsOpen ? (
+            <Card id="ai-arena-controls" className="border-cyan-500/30 bg-black/60 light:border-teal-300/70 light:bg-[#fffdf8]/92">
+            <CardContent className="p-3 text-xs text-zinc-200 light:text-stone-800">
           <div className="mb-2 flex items-center justify-between">
             <span className="font-semibold tracking-wide">Live AI arena</span>
-            <Badge variant={liveAiMode === "off" ? "muted" : "success"}>{liveAiMode === "off" ? "Manual" : "Live"}</Badge>
+            <div className="flex items-center gap-1">
+              <Badge variant={liveAiMode === "off" ? "muted" : "success"}>{liveAiMode === "off" ? "Manual" : "Live"}</Badge>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Hide AI arena controls"
+                title="Hide AI arena controls"
+                aria-expanded={aiControlsOpen}
+                aria-controls="ai-arena-controls"
+                onClick={() => setAiControlsOpen(false)}
+                className="h-6 w-6 text-zinc-400 hover:bg-white/10 hover:text-white light:text-stone-600 light:hover:bg-stone-200/60 light:hover:text-stone-900"
+              >
+                ×
+              </Button>
+            </div>
           </div>
           <label className="mb-2 block">
-            <span className="mb-1 block text-[10px] uppercase tracking-wider text-zinc-400 light:text-slate-500">Decision engine</span>
+            <span className="mb-1 block text-[10px] uppercase tracking-wider text-zinc-400 light:text-stone-600">Decision engine</span>
             <Select
               value={liveAiMode}
               onValueChange={(value) => onLiveAiModeChange?.(value as "off" | "minimax" | "mcts")}
@@ -3045,12 +4130,12 @@ framePos.lerpVectors(cp0.pos, cp1.pos, a.t);
             </Select>
           </label>
           <label className="mb-3 block">
-            <span className="mb-1 flex justify-between text-[10px] uppercase tracking-wider text-zinc-400 light:text-slate-500"><span>Search depth</span><span className="font-mono text-cyan-300">{liveAiDepth}</span></span>
-            <input id="live-ai-depth" type="range" min="1" max="6" value={liveAiDepth} onChange={(event) => onLiveAiDepthChange?.(Number(event.target.value))} className="w-full accent-cyan-400" />
+            <span className="mb-1 flex justify-between text-[10px] uppercase tracking-wider text-zinc-400 light:text-stone-600"><span>Search depth</span><span className="font-mono text-cyan-300 light:text-teal-800">{liveAiDepth}</span></span>
+            <input id="live-ai-depth" type="range" min="1" max="6" value={liveAiDepth} onChange={(event) => onLiveAiDepthChange?.(Number(event.target.value))} className="w-full accent-cyan-400 light:accent-teal-700" />
           </label>
-          <div className="mb-3 border-t border-zinc-700/60 pt-2 text-[10px] text-zinc-500 light:border-slate-200">{liveAiMode === "off" ? "Use pointer or hand gestures to play." : `Both sides will alternate ${liveAiMode} decisions.`}</div>
+          <div className="mb-3 border-t border-zinc-700/60 pt-2 text-[10px] text-zinc-500 light:border-stone-200/80 light:text-stone-600">{liveAiMode === "off" ? "Use pointer or hand gestures to play." : `Both sides will alternate ${liveAiMode} decisions.`}</div>
           {replayActive ? <div className="mb-3 rounded border border-violet-400/25 bg-violet-400/10 p-2">
-            <div className="mb-2 flex items-center justify-between"><span className="font-semibold text-violet-200 light:text-violet-800">Replay studio</span><span className="font-mono text-[10px] text-violet-300">{Math.max(0, replayMoveIndex + 1)}/{replayGames.find((game) => game.id === replayGameId)?.moves.length ?? 0}</span></div>
+            <div className="mb-2 flex items-center justify-between"><span className="font-semibold text-violet-200 light:text-violet-800">Replay studio</span><span className="font-mono text-[10px] text-violet-300 light:text-violet-800">{Math.max(0, replayMoveIndex + 1)}/{replayGames.find((game) => game.id === replayGameId)?.moves.length ?? 0}</span></div>
             {progress && (
               <div className="mb-2 flex items-center gap-2 rounded bg-violet-400/10 px-2 py-1 text-[10px] font-mono text-violet-300 light:text-violet-700">
                 <span>🏆 Lv {progress.level ?? 1}</span>
@@ -3069,14 +4154,14 @@ framePos.lerpVectors(cp0.pos, cp1.pos, a.t);
               <Button variant="ghost" size="icon" aria-label={replayPlaying ? "Pause replay" : "Play replay"} onClick={() => onReplayPlayingChange?.(!replayPlaying)}>{replayPlaying ? "Pause" : "Play"}</Button>
               <Button variant="ghost" size="icon" aria-label="Replay next move" disabled={replayBusy} onClick={() => onReplayStep?.(1)}>Next</Button>
             </div>
-            <div className="mt-2 text-[10px] text-zinc-500">{replayBusy ? "Robot animating move..." : "Review each move on the 3D board."}</div>
+            <div className="mt-2 text-[10px] text-zinc-500 light:text-stone-600">{replayBusy ? "Robot animating move..." : "Review each move on the 3D board."}</div>
           </div> : null}
           <div className="mb-2 flex items-center justify-between">
             <span className="font-semibold tracking-wide">Scene lighting</span>
             <Badge variant="info">Live</Badge>
           </div>
           <label className="mb-2 block">
-            <span className="mb-1 block text-[10px] uppercase tracking-wider text-zinc-400 light:text-slate-500">Preset</span>
+            <span className="mb-1 block text-[10px] uppercase tracking-wider text-zinc-400 light:text-stone-600">Preset</span>
             <Select
               value={lightingPreset}
               onValueChange={(value) => {
@@ -3095,7 +4180,7 @@ framePos.lerpVectors(cp0.pos, cp1.pos, a.t);
             </Select>
           </label>
           <label className="mb-2 block">
-            <span className="mb-1 flex justify-between text-[10px] uppercase tracking-wider text-zinc-400 light:text-slate-500">
+            <span className="mb-1 flex justify-between text-[10px] uppercase tracking-wider text-zinc-400 light:text-stone-600">
               <span>Intensity</span>
               <span>{lightingStrength.toFixed(1)}×</span>
             </span>
@@ -3107,7 +4192,7 @@ framePos.lerpVectors(cp0.pos, cp1.pos, a.t);
               step="0.05"
               value={lightingStrength}
               onChange={(event) => setLightingStrength(Number(event.target.value))}
-              className="w-full accent-cyan-400"
+              className="w-full accent-cyan-400 light:accent-teal-700"
             />
           </label>
           <label className="flex items-center justify-between text-[11px]">
@@ -3130,10 +4215,107 @@ framePos.lerpVectors(cp0.pos, cp1.pos, a.t);
               }}
             />
           </label>
+          <div className="mt-3 border-t border-zinc-700/60 pt-2.5 light:border-stone-200/80">
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="font-semibold tracking-wide">Bot taunts</span>
+              <Badge variant={autoTauntsEnabled ? "info" : "muted"}>
+                {autoTauntsEnabled ? "Auto" : "Manual"}
+              </Badge>
+            </div>
+            <div className="grid grid-cols-2 gap-1">
+              {(
+                ["nod", "shake", "beckon", "glare", "salute", "shrug"] as RobotEmoteKind[]
+              ).map((kind) => (
+                <Button
+                  key={kind}
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-6 px-1.5 text-[10px]"
+                  onClick={() => {
+                    audioUnlockRef.current();
+                    triggerRobotEmoteRef.current(kind);
+                  }}
+                >
+                  {ROBOT_EMOTE_LABELS[kind]}
+                </Button>
+              ))}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="col-span-2 h-6 border-amber-400/50 px-1.5 text-[10px] text-amber-200 hover:bg-amber-500/20 light:border-amber-500/60 light:text-amber-800 light:hover:bg-amber-100"
+                onClick={() => {
+                  audioUnlockRef.current();
+                  triggerRobotEmoteRef.current("celebrate");
+                }}
+              >
+                Victory Celebrate
+              </Button>
+            </div>
+            <label className="mt-2 block">
+              <span className="mb-1 block text-[10px] uppercase tracking-wider text-zinc-400 light:text-stone-600">
+                Move style
+              </span>
+              <Select
+                value={robotMoveStylePref}
+                onValueChange={(value) =>
+                  setRobotMoveStylePref(value as RobotMoveStylePreference)
+                }
+              >
+                <SelectTrigger id="bot-move-style" />
+                <SelectContent>
+                  <SelectItem value="auto">Auto mix (Hand + Powers)</SelectItem>
+                  <SelectItem value="telepathy">Telepathy only</SelectItem>
+                  <SelectItem value="laser">Laser captures + Telepathy</SelectItem>
+                  <SelectItem value="hand">Classic hand only</SelectItem>
+                </SelectContent>
+              </Select>
+            </label>
+            <label className="mt-2 flex items-center justify-between text-[11px]">
+              <span>Auto reactions</span>
+              <Checkbox
+                id="bot-auto-taunts"
+                checked={autoTauntsEnabled}
+                onChange={(event) => setAutoTauntsEnabled(event.target.checked)}
+              />
+            </label>
+          </div>
           </CardContent>
-        </Card>
+            </Card>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-label="Show AI arena controls"
+              title="Show AI arena controls"
+              aria-expanded={aiControlsOpen}
+              aria-controls="ai-arena-controls"
+              onClick={() => setAiControlsOpen(true)}
+              className="ml-auto flex h-9 items-center gap-1.5 rounded-lg border-cyan-500/30 bg-black/60 px-2.5 text-[10px] font-semibold text-cyan-200 shadow-xl backdrop-blur-md light:border-teal-300/70 light:bg-[#fffdf8]/92 light:text-teal-800"
+            >
+              <span aria-hidden="true">⚙</span>
+              AI controls
+              <span aria-hidden="true">‹</span>
+            </Button>
+          )}
         </div>
       </div>
+
+      {webglError && (
+        <div className="absolute inset-0 z-[60] flex flex-col items-center justify-center gap-4 bg-zinc-950/95 px-6 text-center text-zinc-200">
+          <p className="text-lg font-semibold">3D view could not start</p>
+          <p className="max-w-md text-sm text-zinc-400">
+            This browser could not create a WebGL context — usually hardware
+            acceleration is disabled or the GPU is blocklisted. Enable
+            hardware acceleration, or keep playing on the 2D board.
+          </p>
+          <Button variant="outline" onClick={onExit}>
+            ← Back to the 2D board
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

@@ -8,22 +8,20 @@ import {
   SelectItem,
   SelectTrigger,
 } from "@/components/ui/select";
-import { PIECE_DESIGNS, type PieceDesignKey } from "@/components/pieces";
 import type { EngineProfile } from "@/lib/gameTypes";
 import type { EmotionLabel } from "@/lib/engineProfiles";
+import { EMOTION_EMOJI } from "@/lib/emotionClassifier";
 import type { PuzzleProgress } from "@/lib/puzzleProgress";
 import { progressLevel, tierForLevel } from "@/lib/puzzleProgress";
 
 export interface TopBarProps {
-  workspaceTab: "board" | "train";
-  setWorkspaceTab: (tab: "board" | "train") => void;
+  workspaceTab: "board" | "aiLab" | "train";
+  setWorkspaceTab: (tab: "board" | "aiLab" | "train") => void;
   emotionMode: "auto" | "manual";
   setEmotionMode: (mode: "auto" | "manual") => void;
   emotion: EmotionLabel;
   setEmotion: (e: EmotionLabel) => void;
   engineProfile: EngineProfile;
-  pieceDesign: PieceDesignKey;
-  setPieceDesign: (d: PieceDesignKey) => void;
   soundMuted: boolean;
   setSoundMuted: (muted: boolean) => void;
   theme: "dark" | "light";
@@ -41,8 +39,6 @@ export default function TopBar({
   emotion,
   setEmotion,
   engineProfile,
-  pieceDesign,
-  setPieceDesign,
   soundMuted,
   setSoundMuted,
   theme,
@@ -51,172 +47,170 @@ export default function TopBar({
   trainProgress,
   progressLoaded,
 }: TopBarProps) {
+  const selectTriggerClass =
+    "h-8 rounded-md border-zinc-800 bg-zinc-900/80 px-2.5 text-xs text-zinc-200 shadow-none focus:ring-1 focus:ring-amber-500/40 light:border-stone-300/90 light:bg-[#fffdf8]/90 light:text-stone-800";
+
   return (
-    <header className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-zinc-800/80 bg-zinc-950/80 px-3 py-2 shadow-sm backdrop-blur-md lg:flex-nowrap lg:px-5 dark:bg-zinc-950/80 light:bg-white/90 light:border-slate-200">
-      <div className="flex items-center gap-2">
-        <span className="h-3 w-3 rounded-full bg-amber-400 shadow-[0_0_10px_rgba(245,158,11,0.6)] animate-pulse" />
-        <span className="font-mono text-base font-bold tracking-tight text-amber-500 dark:text-amber-400">
-          Sentio
-        </span>
-      </div>
-
-      <nav
-        className="workspace-nav z-50 flex shrink-0 items-center gap-1 rounded-lg border border-zinc-800/80 bg-zinc-900/70 p-1 light:border-slate-300 light:bg-slate-100"
-        aria-label="Workspace navigation"
-      >
-        <Button
-          variant={workspaceTab === "board" ? "accent" : "ghost"}
-          size="sm"
-          aria-current={workspaceTab === "board" ? "page" : undefined}
-                    onClick={() => setWorkspaceTab("board")}
-        >
-          Board
-        </Button>
-        <Button
-          variant={workspaceTab === "train" ? "accent" : "ghost"}
-          size="sm"
-          aria-current={workspaceTab === "train" ? "page" : undefined}
-          onClick={() => setWorkspaceTab("train")}
-          className="train-accent-ring"
-        >
-          🧩 Train
-        </Button>
-      </nav>
-
-      <div className="h-4 w-px bg-zinc-800/80 dark:bg-zinc-800 light:bg-slate-300" />
-
-      <div className="flex items-center gap-2 text-xs">
-        <span className="hidden font-medium text-zinc-500 md:inline dark:text-zinc-400 light:text-slate-600">
-          Emotion:
-        </span>
-        <Select
-          value={emotionMode}
-          onValueChange={(v) => setEmotionMode(v as "auto" | "manual")}
-        >
-          <SelectTrigger className="w-[140px] h-8 text-xs border-zinc-800 bg-zinc-900/90 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-200 light:bg-slate-100 light:border-slate-300 light:text-slate-800">
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="auto">Auto (Webcam)</SelectItem>
-            <SelectItem value="manual">Manual</SelectItem>
-          </SelectContent>
-        </Select>
-        <Select
-          value={emotion}
-          onValueChange={(v) => setEmotion(v as EmotionLabel)}
-        >
-          <SelectTrigger
-            className="w-[120px] h-8 text-xs border-zinc-800 bg-zinc-900/90 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-200 light:bg-slate-100 light:border-slate-300 light:text-slate-800 disabled:opacity-40"
-            disabled={emotionMode === "auto"}
-          >
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="calm">Calm</SelectItem>
-            <SelectItem value="focused">Focused</SelectItem>
-            <SelectItem value="neutral">Neutral</SelectItem>
-            <SelectItem value="frustrated">Frustrated</SelectItem>
-            <SelectItem value="stressed">Stressed</SelectItem>
-            <SelectItem value="confident">Confident</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
-
-      <div className="h-4 w-px bg-zinc-800/80 dark:bg-zinc-800 light:bg-slate-300" />
-
-      <div className="flex items-center gap-2 text-xs">
-        <span className="hidden font-medium text-zinc-500 md:inline dark:text-zinc-400 light:text-slate-600">
-          Bot Profile:
-        </span>
-        <Badge variant="accent" className="capitalize">
-          {engineProfile.emotion}
-        </Badge>
-        {progressLoaded && (
-          <Badge
-            variant="outline"
-            className="font-mono text-[10px]"
-            style={{ color: tierForLevel(progressLevel(trainProgress)).color }}
-            title={`Training level ${progressLevel(trainProgress)} · ${trainProgress.xp} XP`}
-          >
-            🏅 Lv {progressLevel(trainProgress)}
-          </Badge>
-        )}
-        <Badge variant="muted" className="font-mono font-semibold">
-          {engineProfile.elo} ELO
-        </Badge>
-        <span className="hidden text-zinc-500 lg:inline dark:text-zinc-400 light:text-slate-500">
-          d:{engineProfile.depth}
-        </span>
-        {isBotThinking && (
-          <span className="text-amber-500 dark:text-amber-400 animate-pulse font-medium">
-            Thinking...
+    <header className="border-b border-zinc-800/80 bg-zinc-950/80 px-3 py-2 shadow-sm backdrop-blur-md light:border-stone-200 light:bg-[#fffcf5]/88 light:shadow-[0_1px_0_rgba(255,255,255,0.6),0_10px_30px_-24px_rgba(72,56,32,0.35)]">
+      <div className="flex flex-wrap items-center gap-2 xl:flex-nowrap xl:gap-3">
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="h-2.5 w-2.5 rounded-full bg-amber-400 shadow-[0_0_10px_rgba(245,158,11,0.6)] animate-pulse light:bg-amber-600 light:shadow-[0_0_10px_rgba(180,83,9,0.35)]" />
+          <span className="font-mono text-sm font-bold tracking-tight text-amber-500 sm:text-base light:text-amber-800">
+            Sentio
           </span>
-        )}
-      </div>
+        </div>
 
-      <div className="h-4 w-px bg-zinc-800/80 dark:bg-zinc-800 light:bg-slate-300" />
-
-      <div className="flex items-center gap-2 text-xs">
-        <span className="hidden font-medium text-zinc-500 md:inline dark:text-zinc-400 light:text-slate-600">
-          Pieces:
-        </span>
-        <Select
-          value={pieceDesign}
-          onValueChange={(v) => setPieceDesign(v as PieceDesignKey)}
+        <nav
+          className="workspace-nav z-50 flex shrink-0 items-center gap-0.5 rounded-lg border border-zinc-800/80 bg-zinc-900/70 p-0.5 light:border-stone-300/80 light:bg-stone-100/90"
+          aria-label="Workspace navigation"
         >
-          <SelectTrigger
-            aria-label="Piece design"
-            className="w-auto h-8 text-xs border-zinc-800 bg-zinc-900/90 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-200 light:bg-slate-100 light:border-slate-300 light:text-slate-800"
+          <Button
+            variant={workspaceTab === "board" ? "accent" : "ghost"}
+            size="sm"
+            aria-current={workspaceTab === "board" ? "page" : undefined}
+            onClick={() => setWorkspaceTab("board")}
           >
-          </SelectTrigger>
-          <SelectContent>
-            {Object.entries(PIECE_DESIGNS).map(([key, d]) => (
-              <SelectItem key={key} value={key}>
-                {d.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-
-      <div className="flex-1" />
-
-      <div className="flex items-center gap-2">
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={() => {
-            const nextMuted = !soundMuted;
-            setSoundMuted(nextMuted);
-          }}
-          title={
-            soundMuted
-              ? "Sound muted — click to enable"
-              : "Sound on — click to mute"
-          }
-          aria-label={soundMuted ? "Enable sound" : "Mute sound"}
-          aria-pressed={!soundMuted}
-        >
-          <span
-            className={`text-base leading-none ${soundMuted ? "text-rose-400" : "text-emerald-400"}`}
+            Board
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-current={workspaceTab === "aiLab" ? "page" : undefined}
+            onClick={() => setWorkspaceTab("aiLab")}
+            className={
+              workspaceTab === "aiLab"
+                ? "bg-cyan-500/20 text-cyan-100 ring-1 ring-inset ring-cyan-400/30 hover:bg-cyan-500/25 light:bg-teal-600/10 light:text-teal-800 light:ring-teal-600/30 light:hover:bg-teal-600/15"
+                : ""
+            }
           >
-            {soundMuted ? "🔇" : "🔊"}
-          </span>
-        </Button>
+            AI Lab
+          </Button>
+          <Button
+            variant={workspaceTab === "train" ? "accent" : "ghost"}
+            size="sm"
+            aria-current={workspaceTab === "train" ? "page" : undefined}
+            onClick={() => setWorkspaceTab("train")}
+            className={`train-accent-ring ${
+              workspaceTab === "train"
+                ? "light:bg-train light:text-white light:hover:bg-train/90"
+                : ""
+            }`}
+          >
+            🧩 Train
+          </Button>
+        </nav>
 
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-          title={
-            theme === "dark"
-              ? "Switch to light mode"
-              : "Switch to dark mode"
-          }
-          aria-label="Toggle light / dark mode"
-        >
-          <span className="text-base leading-none">
-            {theme === "dark" ? "☀️" : "🌙"}
-          </span>
-        </Button>
+        {/* Settings clusters: full-width second row on phones, inline from xl up. */}
+        <div className="order-3 flex w-full flex-wrap items-center gap-2 xl:order-none xl:w-auto xl:flex-1">
+          <div className="flex items-center gap-1.5">
+            <Select
+              value={emotionMode}
+              onValueChange={(v) => setEmotionMode(v as "auto" | "manual")}
+            >
+              <SelectTrigger
+                aria-label="Emotion source"
+                className={`${selectTriggerClass} w-[132px] sm:w-[140px]`}
+              />
+              <SelectContent>
+                <SelectItem value="auto">Auto (Webcam)</SelectItem>
+                <SelectItem value="manual">Manual</SelectItem>
+              </SelectContent>
+            </Select>
+            {emotionMode === "manual" && (
+              <Select
+                value={emotion}
+                onValueChange={(v) => setEmotion(v as EmotionLabel)}
+              >
+                <SelectTrigger
+                  aria-label="Manual emotion"
+                  className={`${selectTriggerClass} w-[112px] sm:w-[120px]`}
+                />
+                <SelectContent>
+                  <SelectItem value="calm">Calm</SelectItem>
+                  <SelectItem value="focused">Focused</SelectItem>
+                  <SelectItem value="neutral">Neutral</SelectItem>
+                  <SelectItem value="frustrated">Frustrated</SelectItem>
+                  <SelectItem value="stressed">Stressed</SelectItem>
+                  <SelectItem value="confident">Confident</SelectItem>
+                </SelectContent>
+              </Select>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <Badge
+              variant={emotion}
+              className="capitalize"
+              title={`Live detected emotion: ${emotion}. Engine strength updates when Sentio moves.`}
+            >
+              {EMOTION_EMOJI[emotion]} {emotion}
+            </Badge>
+            {progressLoaded && (
+              <Badge
+                variant="outline"
+                className="hidden font-mono text-[10px] sm:inline-flex xl:hidden 2xl:inline-flex"
+                style={{ color: tierForLevel(progressLevel(trainProgress)).color }}
+                title={`Training level ${progressLevel(trainProgress)} · ${trainProgress.xp} XP`}
+              >
+                🏅 Lv {progressLevel(trainProgress)}
+              </Badge>
+            )}
+            <Badge variant="muted" className="font-mono font-semibold">
+              {engineProfile.elo} ELO
+            </Badge>
+            <span className="hidden text-zinc-500 2xl:inline light:text-stone-600">
+              d:{engineProfile.depth}
+            </span>
+            {isBotThinking && (
+              <span className="animate-pulse font-medium text-amber-500 light:text-amber-800">
+                Thinking...
+              </span>
+            )}
+          </div>
+
+        </div>
+
+        <div className="order-2 ml-auto flex shrink-0 items-center gap-1 xl:order-none xl:ml-0">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-9 w-9"
+            onClick={() => {
+              const nextMuted = !soundMuted;
+              setSoundMuted(nextMuted);
+            }}
+            title={
+              soundMuted
+                ? "Sound muted — click to enable"
+                : "Sound on — click to mute"
+            }
+            aria-label={soundMuted ? "Enable sound" : "Mute sound"}
+            aria-pressed={!soundMuted}
+          >
+            <span
+              className={`text-base leading-none ${soundMuted ? "text-rose-400 light:text-rose-600" : "text-emerald-400 light:text-emerald-700"}`}
+            >
+              {soundMuted ? "🔇" : "🔊"}
+            </span>
+          </Button>
+
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-9 w-9"
+            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+            title={
+              theme === "dark"
+                ? "Switch to light mode"
+                : "Switch to dark mode"
+            }
+            aria-label="Toggle light / dark mode"
+          >
+            <span className="text-base leading-none">
+              {theme === "dark" ? "☀️" : "🌙"}
+            </span>
+          </Button>
+        </div>
       </div>
     </header>
   );

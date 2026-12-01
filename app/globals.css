@@ -9,6 +9,8 @@
   --foreground: #f4f4f5;
   --sentio-accent: #f59e0b;
   --sentio-accent-glow: rgba(245, 158, 11, 0.15);
+  --sentio-complement: #22d3ee;
+  --sentio-complement-glow: rgba(34, 211, 238, 0.14);
   --sentio-board-light: #ebecd0;
   --sentio-board-dark: #779556;
   --sentio-board-frame-from: #1c2230;
@@ -61,45 +63,69 @@
   --sidebar-ring: #f59e0b;
 }
 
-.light {
-  --background: #f4f6fb;
-  --foreground: #0f172a;
-  --sentio-accent: #d97706;
-  --sentio-accent-glow: rgba(217, 119, 6, 0.15);
-  --sentio-board-frame-from: #e2e8f0;
-  --sentio-board-frame-to: #cbd5e1;
-  --panel: rgba(255, 255, 255, 0.88);
-  --panel-border: rgba(100, 116, 139, 0.25);
-  --panel-raised: rgba(255, 255, 255, 0.95);
-  --text-muted: #64748b;
-  --train-accent: #7c3aed;
-  --train-accent-glow: rgba(124, 58, 237, 0.12);
+/*
+ * Light theme — "Parchment & Sage".
+ *
+ * A natural, warm reading surface: sun-bleached paper instead of blue slate,
+ * deep olive ink, terracotta for the brand accent, and a cool teal complement
+ * that echoes the sage chess board. Neutrals are warm stone, never blue-grey.
+ */
+.light,
+html.light {
+  color-scheme: light;
+
+  --background: #f7f2e7;
+  --foreground: #23251e;
+  --sentio-accent: #b45309;
+  --sentio-accent-glow: rgba(180, 83, 9, 0.14);
+  --sentio-complement: #0f766e;
+  --sentio-complement-glow: rgba(15, 118, 110, 0.1);
+  --sentio-board-light: #efe6cf;
+  --sentio-board-dark: #7d9159;
+  --sentio-board-frame-from: #e2d3b6;
+  --sentio-board-frame-to: #c6b088;
+  --panel: rgba(255, 252, 244, 0.86);
+  --panel-border: rgba(133, 116, 86, 0.26);
+  --panel-raised: #fffdf7;
+  --text-muted: #6c6759;
+
+  /* Train section accent — violet is the cool complement to amber. */
+  --train-accent: #6d28d9;
+  --train-accent-glow: rgba(109, 40, 217, 0.11);
+
+  /* Emotion spectrum — deepened so the same hues read on warm paper. */
+  --emotion-calm: #0369a1;
+  --emotion-focused: #0f766e;
+  --emotion-neutral: #6b685c;
+  --emotion-frustrated: #c2410c;
+  --emotion-stressed: #b91c1c;
+  --emotion-confident: #15803d;
 
   /* shadcn/ui light tokens */
-  --primary: #d97706;
-  --primary-foreground: #fafafa;
-  --secondary: rgba(100, 116, 139, 0.12);
-  --secondary-foreground: #0f172a;
-  --destructive: #dc2626;
-  --destructive-foreground: #fafafa;
-  --muted: rgba(100, 116, 139, 0.1);
-  --muted-foreground: #64748b;
-  --accent: rgba(217, 119, 6, 0.1);
-  --accent-foreground: #d97706;
-  --popover: rgba(255, 255, 255, 0.98);
-  --popover-foreground: #0f172a;
-  --card: rgba(255, 255, 255, 0.85);
-  --card-foreground: #0f172a;
-  --border: rgba(100, 116, 139, 0.25);
-  --input: rgba(100, 116, 139, 0.2);
-  --ring: #d97706;
+  --primary: #b45309;
+  --primary-foreground: #fffaf0;
+  --secondary: rgba(133, 116, 86, 0.12);
+  --secondary-foreground: #23251e;
+  --destructive: #b91c1c;
+  --destructive-foreground: #fffaf0;
+  --muted: rgba(133, 116, 86, 0.09);
+  --muted-foreground: #6c6759;
+  --accent: rgba(180, 83, 9, 0.09);
+  --accent-foreground: #92400e;
+  --popover: #fffdf7;
+  --popover-foreground: #23251e;
+  --card: rgba(255, 252, 244, 0.82);
+  --card-foreground: #23251e;
+  --border: rgba(133, 116, 86, 0.24);
+  --input: rgba(133, 116, 86, 0.26);
+  --ring: #b45309;
 
-  --sidebar: rgba(248, 250, 252, 0.95);
-  --sidebar-foreground: #0f172a;
-  --sidebar-accent: rgba(217, 119, 6, 0.08);
-  --sidebar-accent-foreground: #d97706;
-  --sidebar-border: rgba(100, 116, 139, 0.2);
-  --sidebar-ring: #d97706;
+  --sidebar: #f4eddf;
+  --sidebar-foreground: #23251e;
+  --sidebar-accent: rgba(180, 83, 9, 0.08);
+  --sidebar-accent-foreground: #92400e;
+  --sidebar-border: rgba(133, 116, 86, 0.2);
+  --sidebar-ring: #b45309;
 }
 
 /* ── Tailwind v4 theme mapping ──────────────────────────────────────── */
@@ -112,6 +138,14 @@
   --color-text-muted: var(--text-muted);
   --color-accent: var(--sentio-accent);
   --color-train: var(--train-accent);
+
+  /* Semantic aliases used by the light "Parchment & Sage" surface system. */
+  --color-ink: var(--foreground);
+  --color-subtle: var(--text-muted);
+  --color-surface: var(--panel);
+  --color-surface-strong: var(--panel-raised);
+  --color-hairline: var(--panel-border);
+  --color-complement: var(--sentio-complement, #0f766e);
   --color-emotion-calm: var(--emotion-calm);
   --color-emotion-focused: var(--emotion-focused);
   --color-emotion-neutral: var(--emotion-neutral);
@@ -173,9 +207,15 @@ body {
 
 .light .sentio-bg {
   background:
-    radial-gradient(ellipse 80% 50% at 50% -20%, rgba(245, 158, 11, 0.12), transparent),
-    radial-gradient(ellipse 60% 50% at 100% 100%, rgba(59, 130, 246, 0.08), transparent),
-    var(--background);
+    radial-gradient(ellipse 72% 52% at 8% -12%, rgba(196, 132, 58, 0.16), transparent 68%),
+    radial-gradient(ellipse 54% 46% at 100% 0%, rgba(15, 118, 110, 0.08), transparent 66%),
+    radial-gradient(ellipse 70% 58% at 86% 108%, rgba(108, 138, 83, 0.15), transparent 72%),
+    linear-gradient(180deg, #faf6ed 0%, #f5efe2 58%, #f2ebdb 100%);
+}
+
+.light ::selection {
+  background: rgba(180, 83, 9, 0.18);
+  color: #23251e;
 }
 
 /* ── Sentio card ────────────────────────────────────────────────────── */
@@ -186,9 +226,16 @@ body {
 }
 
 .light .sentio-card {
-  background: rgba(255, 255, 255, 0.88);
-  border: 1px solid rgba(226, 232, 240, 0.8);
-  backdrop-filter: blur(14px);
+  background: linear-gradient(
+    180deg,
+    rgba(255, 253, 247, 0.94),
+    rgba(252, 247, 237, 0.88)
+  );
+  border: 1px solid rgba(133, 116, 86, 0.22);
+  box-shadow:
+    0 1px 2px rgba(72, 56, 32, 0.05),
+    0 14px 34px -24px rgba(72, 56, 32, 0.35);
+  backdrop-filter: blur(16px) saturate(1.05);
 }
 
 /* ── Board frame ────────────────────────────────────────────────────── */
@@ -204,9 +251,17 @@ body {
 }
 
 .light .sentio-board-frame {
+  background: linear-gradient(
+    150deg,
+    #e6d8bd 0%,
+    #d5c2a0 42%,
+    #c4ad84 100%
+  );
+  border-color: rgba(151, 124, 82, 0.5);
   box-shadow:
-    0 20px 40px -10px rgba(0, 0, 0, 0.15),
-    inset 0 1px 0 rgba(255, 255, 255, 0.8);
+    0 26px 54px -24px rgba(74, 57, 30, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.6),
+    inset 0 -1px 0 rgba(92, 69, 38, 0.16);
 }
 
 /* ── Chat scrollbar ─────────────────────────────────────────────────── */
@@ -216,7 +271,7 @@ body {
 }
 
 .light .chat-scroll {
-  scrollbar-color: rgba(203, 213, 225, 0.8) transparent;
+  scrollbar-color: rgba(140, 120, 86, 0.55) transparent;
 }
 
 .chat-scroll::-webkit-scrollbar {
@@ -229,7 +284,7 @@ body {
 }
 
 .light .chat-scroll::-webkit-scrollbar-thumb {
-  background: rgba(203, 213, 225, 0.8);
+  background: rgba(140, 120, 86, 0.45);
 }
 
 .chat-scroll::-webkit-scrollbar-thumb:hover {
@@ -237,7 +292,121 @@ body {
 }
 
 .light .chat-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.8);
+  background: rgba(120, 101, 70, 0.6);
+}
+
+/* ── Emotion readout ────────────────────────────────────────────────── */
+/* Pop the emoji each time the detected emotion changes. */
+@keyframes emotion-emoji-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.65) rotate(-8deg);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.12) rotate(2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+.emotion-emoji-pop {
+  animation: emotion-emoji-pop 420ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  transform-origin: center;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .emotion-emoji-pop {
+    animation: none;
+    will-change: auto;
+  }
+}
+
+/* ── Board quality medallions ───────────────────────────────────────── */
+@keyframes board-quality-fade {
+  from {
+    opacity: 0;
+    filter: blur(3px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+  }
+}
+
+.board-quality-mark {
+  animation: board-quality-fade 220ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .board-quality-mark {
+    animation: none;
+  }
+}
+
+/* ── Game-over dialog ───────────────────────────────────────────────── */
+@keyframes game-over-card-in {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes game-over-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.game-over-backdrop {
+  animation: game-over-fade-in 180ms ease-out;
+}
+
+.game-over-card {
+  animation: game-over-card-in 320ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .game-over-backdrop,
+  .game-over-card {
+    animation: none;
+  }
+}
+
+/* ── Move reward toast ──────────────────────────────────────────────── */
+@keyframes move-reward-in {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -14px) scale(0.94);
+  }
+  60% {
+    opacity: 1;
+    transform: translate(-50%, 3px) scale(1.015);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+.move-reward-toast {
+  animation: move-reward-in 380ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .move-reward-toast {
+    animation: none;
+  }
 }
 
 /* ── Controller panel ───────────────────────────────────────────────── */
@@ -249,6 +418,16 @@ body {
     padding 420ms cubic-bezier(0.22, 1, 0.36, 1),
     background-color 300ms ease,
     box-shadow 420ms ease;
+}
+
+.light .controller-panel {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 252, 245, 0.97),
+    rgba(246, 238, 225, 0.97)
+  );
+  border-color: rgba(133, 116, 86, 0.24);
+  backdrop-filter: blur(18px) saturate(1.05);
 }
 
 .controller-panel::before {
@@ -263,6 +442,16 @@ body {
   transition: opacity 220ms ease;
 }
 
+.light .controller-panel::before {
+  background: linear-gradient(
+    180deg,
+    transparent,
+    rgba(180, 83, 9, 0.85),
+    rgba(15, 118, 110, 0.7),
+    transparent
+  );
+}
+
 .controller-panel-expanded {
   box-shadow: -18px 0 42px rgba(0, 0, 0, 0.16);
 }
@@ -271,36 +460,42 @@ body {
   box-shadow: -10px 0 28px rgba(0, 0, 0, 0.22);
 }
 
-@media (max-width: 900px) {
-  .controller-panel-expanded {
-    width: min(440px, 46vw);
-  }
-}
-
-@media (max-width: 640px) {
-  .controller-panel-expanded {
-    width: min(440px, 78vw);
-  }
-}
-
 .light .controller-panel-expanded {
-  box-shadow: -18px 0 42px rgba(15, 23, 42, 0.1);
+  box-shadow: -18px 0 42px rgba(70, 54, 30, 0.12);
 }
 
 .light .controller-panel-collapsed {
-  box-shadow: -10px 0 28px rgba(15, 23, 42, 0.12);
+  box-shadow: -10px 0 28px rgba(70, 54, 30, 0.14);
 }
 
 /* ── Controller wide mode ───────────────────────────────────────────── */
 .controller-panel-wide {
-  width: min(620px, 48vw);
+  width: 100%;
   box-shadow: -24px 0 56px rgba(0, 0, 0, 0.24);
+}
+
+@media (min-width: 1024px) {
+  .controller-panel-wide {
+    width: min(520px, 48vw);
+  }
+}
+
+@media (min-width: 1280px) {
+  .controller-panel-wide {
+    width: min(620px, 48vw);
+  }
 }
 
 .controller-panel-wide .controller-wide-toggle {
   border-color: rgba(34, 211, 238, 0.45);
   background: rgba(34, 211, 238, 0.12);
   color: #a5f3fc;
+}
+
+.light .controller-panel-wide .controller-wide-toggle {
+  border-color: rgba(15, 118, 110, 0.35);
+  background: rgba(15, 118, 110, 0.1);
+  color: #115e59;
 }
 
 .controller-wide-mode .ai-graph-shell {
@@ -312,24 +507,12 @@ body {
 }
 
 .light .controller-panel-wide {
-  box-shadow: -24px 0 56px rgba(15, 23, 42, 0.14);
+  box-shadow: -24px 0 56px rgba(70, 54, 30, 0.16);
 }
 
-@media (max-width: 1100px) {
+@media (min-width: 1280px) and (max-width: 1500px) {
   .controller-panel-wide {
-    width: min(560px, 52vw);
-  }
-}
-
-@media (max-width: 900px) {
-  .controller-panel-wide {
-    width: min(620px, 58vw);
-  }
-}
-
-@media (max-width: 640px) {
-  .controller-panel-wide {
-    width: min(620px, 82vw);
+    width: min(560px, 46vw);
   }
 }
 
@@ -355,8 +538,8 @@ body {
 }
 
 .light .controller-floating {
-  border-color: rgba(14, 116, 144, 0.28);
-  box-shadow: -18px 20px 64px rgba(15, 23, 42, 0.2);
+  border-color: rgba(151, 124, 82, 0.42);
+  box-shadow: -18px 20px 64px rgba(70, 54, 30, 0.22);
 }
 
 /* ── AI lab workspace ───────────────────────────────────────────────── */

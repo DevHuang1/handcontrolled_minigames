@@ -42,6 +42,12 @@ export const FUSION_WEIGHTS = {
   setbackCp: 150,
   /** Boost applied to focused after a long think on a stable position. */
   focusThinkBoost: 0.35,
+  /**
+   * Do not let a long think promote focus when the face already shows strong
+   * negative affect. A tense player who is thinking hard is stressed, not
+   * calm-focused.
+   */
+  focusNegativeMax: 0.45,
   /** Extra calm credit when the player is unhurried and unharried. */
   calmUnhurriedBoost: 0.15,
   /** Confidence above this suppresses the settled-game calm boost. */
@@ -120,7 +126,13 @@ export function fuseEmotion(
   const lastMoveWasSound =
     s.lastMoveEvalLossCp === null ||
     s.lastMoveEvalLossCp < FUSION_WEIGHTS.setbackCp;
-  if (tookLongThink && lastMoveWasSound && scores.focused > 0.02) {
+  const negativeAffect = Math.max(scores.stressed, scores.frustrated);
+  if (
+    tookLongThink &&
+    lastMoveWasSound &&
+    scores.focused > 0.02 &&
+    negativeAffect < FUSION_WEIGHTS.focusNegativeMax
+  ) {
     boosted(scores, "focused", FUSION_WEIGHTS.focusThinkBoost);
     notes.push(
       `long think (${(s.thinkTimeMs! / 1000).toFixed(0)}s) on a sound position → focused +${FUSION_WEIGHTS.focusThinkBoost.toFixed(2)}`,

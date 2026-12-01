@@ -1,8 +1,9 @@
-import { animate } from "animejs";
+import { animate, cubicBezier } from "animejs";
 
-const ease = "cubicBezier(0.22, 1, 0.36, 1)";
-const easeBack = "cubicBezier(0.34, 1.56, 0.64, 1)";
-const easeShake = "cubicBezier(0.36, 0.07, 0.19, 0.97)";
+// Anime.js v4 removed CSS-style easing strings; pass easing functions instead.
+const ease = cubicBezier(0.22, 1, 0.36, 1);
+const easeBack = cubicBezier(0.34, 1.56, 0.64, 1);
+const easeShake = cubicBezier(0.36, 0.07, 0.19, 0.97);
 
 /**
  * Controller panel content slide-in from right.

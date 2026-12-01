@@ -18,12 +18,51 @@ type PrologAdvice = {
   priority: number;
   category: string;
   text: string;
+  evidence?: string;
+  suggestedMove?: { uci: string; san: string } | null;
+};
+
+type PrologFactor = {
+  key: string;
+  value: number;
+  label: string;
+  detail: string;
+};
+
+type PrologMove = {
+  uci: string;
+  san: string;
+  score: number;
+  category: string;
+  reason: string;
+};
+
+type PrologThreat = {
+  severity: string;
+  category: string;
+  text: string;
+  square?: string;
 };
 
 type PrologResponse = {
   available: boolean;
   detail?: string;
+  assessment?: {
+    phase: string;
+    score: number;
+    verdict: string;
+    plan?: string;
+    factors: PrologFactor[];
+  } | null;
   advice?: PrologAdvice[];
+  candidates?: PrologMove[];
+  threats?: PrologThreat[];
+  meta?: {
+    engine?: string;
+    factsAsserted?: number;
+    legalMoves?: number;
+    elapsedMs?: number;
+  };
 };
 
 export async function POST(request: Request) {
@@ -62,13 +101,11 @@ export async function POST(request: Request) {
     const data = (await backendResponse.json()) as PrologResponse;
     return NextResponse.json(data, { status: 200 });
   } catch (error) {
+    const reason = error instanceof Error ? ` (${error.message})` : "";
     return NextResponse.json(
       {
         available: false,
-        detail:
-          error instanceof Error
-            ? `Prolog backend unreachable: ${error.message}`
-            : "Prolog backend unreachable.",
+        detail: `Prolog backend unreachable at ${BACKEND_PROLOG_API_URL}${reason}.`,
       },
       { status: 200 },
     );

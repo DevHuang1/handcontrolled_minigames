@@ -101,6 +101,16 @@ export const OPENINGS: OpeningEntry[] = [
   },
 ];
 
+/** True when the SAN sequence is still inside a known opening-book line. */
+export function isOpeningMove(sanMoves: string[]): boolean {
+  if (sanMoves.length === 0) return false;
+  const played = sanMoves.join(" ");
+  return OPENINGS.some(
+    (entry) =>
+      entry.moves === played || entry.moves.startsWith(`${played} `),
+  );
+}
+
 /**
  * Find the name of the opening matching the longest prefix of the given SAN
  * move list. Returns null when no opening matches.

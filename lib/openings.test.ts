@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lookupOpening, OPENINGS } from "./openings";
+import { isOpeningMove, lookupOpening, OPENINGS } from "./openings";
 
 describe("lookupOpening", () => {
   it("returns null for an empty move list", () => {
@@ -49,6 +49,13 @@ describe("lookupOpening", () => {
   it("matches Queen's Gambit Declined", () => {
     const result = lookupOpening(["d4", "d5", "c4", "e6", "Nc3", "Nf6"]);
     expect(result?.name).toBe("Queen's Gambit Declined");
+  });
+
+  it("recognizes moves that are still inside a book line", () => {
+    expect(isOpeningMove(["e4"])).toBe(true);
+    expect(isOpeningMove(["e4", "e5", "Nf3", "Nc6"])).toBe(true);
+    expect(isOpeningMove(["e4", "a5"])).toBe(false);
+    expect(isOpeningMove([])).toBe(false);
   });
 
   it("has no duplicate move sequences in the book", () => {

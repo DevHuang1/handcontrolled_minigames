@@ -38,48 +38,84 @@
  * closely as you watch the board.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import Simulation3D, {
-  ReplayGame,
-} from "@/components/Simulation3D";
-import PromotionPicker from "@/components/PromotionPicker";
-import EvalBar from "@/components/EvalBar";
+import type { ReplayGame } from "@/components/Simulation3D";
 import GameOverOverlay from "@/components/GameOverOverlay";
+import GameReview, { type ReviewableGame } from "@/components/GameReview";
+import MoveRewardToast from "@/components/MoveRewardToast";
 import ControllerPanel from "@/components/ControllerPanel";
-import { PIECE_DESIGNS, PieceDesignKey } from "@/components/pieces";
+import { CHESSCOM_PIECES } from "@/components/pieces";
 import type { ChessboardOptions } from "react-chessboard";
 import { setSoundMuted } from "@/lib/audio";
 import { type SidebarTab } from "@/hooks/useSidebarPreferences";
+import { SIDEBAR_TABS } from "@/lib/sidebarTabs";
 import { useEmotionDetection } from "@/hooks/useEmotionDetection";
 import { useCoachAudio } from "@/hooks/useCoachAudio";
 import { useChessGame } from "@/hooks/useChessGame";
 import type { ProvenancedMove } from "@/lib/provenance";
 import { provenanceSummary } from "@/lib/provenance";
 import { colorForProvenance } from "@/lib/provenanceColors";
-import EmotionMonitor from "@/components/EmotionMonitor";
-import { EMOTION_EMOJI } from "@/lib/emotionClassifier";
 import {
   emptyProgress,
   levelFromXp,
   loadProgress,
-  recordGameWin,
+  recordGameResult,
+  recordGreatMove,
   saveProgress,
-  tierForLevel,
+  type GameResult,
   type PuzzleProgress,
 } from "@/lib/puzzleProgress";
-import TrainingWorkspace from "@/components/train/TrainingWorkspace";
-import { type EmotionLabel } from "@/lib/engineProfiles";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
+import type { MoveReward } from "@/lib/moveRewards";
 import type { ChatMessage } from "@/lib/gameTypes";
 import type { GameSignals } from "@/lib/emotionFusion";
 import { Chess, type Square } from "chess.js";
 import TopBar from "@/components/TopBar";
 import BoardWorkspace from "@/components/BoardWorkspace";
 
+// Three.js, MediaPipe GestureRecognizer, and the arena scene are heavy; keep
+// them out of the initial board bundle and load them only when the 3D/replay
+// overlay is opened.
+const Simulation3D = dynamic(() => import("@/components/Simulation3D"), {
+  ssr: false,
+  loading: () => (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-background text-sm text-text-muted">
+      Loading 3D arena…
+    </div>
+  ),
+});
+
+// Training (puzzle rush, lessons, progress) is a separate workspace; don't
+// ship it in the initial board bundle.
+const TrainingWorkspace = dynamic(
+  () => import("@/components/train/TrainingWorkspace"),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="grid flex-1 place-items-center p-6 text-sm text-text-muted">
+        Loading training arena…
+      </div>
+    ),
+  },
+);
+
+// AI Lab (trace visualizer + four-agent 3D graph) is analysis-only and heavy;
+// load it on demand when the workspace is opened.
+const AILabWorkspace = dynamic(() => import("@/components/AILabWorkspace"), {
+  ssr: false,
+  loading: () => (
+    <div className="grid flex-1 place-items-center p-6 text-sm text-text-muted">
+      Loading AI Lab…
+    </div>
+  ),
+});
+
 const COACH_API_URL = "/api/coach";
+const ACTIVE_SIDEBAR_TAB_KEY = "sentio-active-sidebar-tab-v1";
+const UI_PREFERENCES_KEY = "sentio-ui-preferences-v1";
+const CHAT_STORAGE_KEY = "sentio-coach-chat-v1";
+const COACH_DRAFT_KEY = "sentio-coach-draft-v1";
+const REPLAY_STATE_KEY = "sentio-replay-state-v1";
 const REPLAY_GAMES_KEY = "sentio-replay-games-v1";
 const SETBACK_WINDOW_MS = 90_000;
 const EVAL_LOSS_FRESH_MS = 30_000;
@@ -111,20 +147,184 @@ function serializeReplayMoves(
 
 export default function ChessPage() {
   const [emotionMode, setEmotionMode] = useState<"auto" | "manual">("auto");
-    const [workspaceTab, setWorkspaceTab] = useState<"board" | "train">("board");
+  const [workspaceTab, setWorkspaceTab] = useState<"board" | "aiLab" | "train">("board");
   const [activeTab, setActiveTab] = useState<SidebarTab>("coach");
+  const [activeTabReady, setActiveTabReady] = useState(false);
 
   // --- UI state ---
-  const [pieceDesign, setPieceDesign] = useState<PieceDesignKey>("chesscom");
   const [theme, setTheme] = useState<"dark" | "light">("dark");
+
+  // Reopen the last in-panel sidebar section after a refresh. Full-screen
+  // sections (Replay / 3D Arena) are intentionally not persisted so a reload
+  // never drops the player straight into a heavy overlay.
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      try {
+        const saved = window.localStorage.getItem(ACTIVE_SIDEBAR_TAB_KEY);
+        if (
+          saved &&
+          saved !== "3d" &&
+          saved !== "replay" &&
+          SIDEBAR_TABS.some((tab) => tab.id === saved)
+        ) {
+          setActiveTab(saved as SidebarTab);
+        }
+      } catch {
+        // Storage unavailable — keep the default Coach section.
+      }
+      // Only start writing after the stored value has been read, otherwise the
+      // initial "coach" render overwrites the saved section before restore.
+      setActiveTabReady(true);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+  useEffect(() => {
+    if (!activeTabReady) return;
+    if (activeTab === "3d" || activeTab === "replay") return;
+    try {
+      window.localStorage.setItem(ACTIVE_SIDEBAR_TAB_KEY, activeTab);
+    } catch {
+      // Preferences are optional.
+    }
+  }, [activeTab, activeTabReady]);
+
+  // Keep the theme class on <html> (not just <main>) so portalled menus,
+  // native controls, scrollbars, and the page backdrop all share the palette.
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle("light", theme === "light");
+    root.style.setProperty("color-scheme", theme === "light" ? "light" : "dark");
+    return () => {
+      root.classList.remove("light");
+      root.style.removeProperty("color-scheme");
+    };
+  }, [theme]);
   const [soundMutedState, setSoundMutedState] = useState<boolean>(false);
   const [showAnnotations, setShowAnnotations] = useState(false);
-  const [winXpGained, setWinXpGained] = useState<number | null>(null);
-  const winXpAwardedRef = useRef(false);
+  const [gameXpGained, setGameXpGained] = useState<number | null>(null);
+  const gameXpAwardedRef = useRef(false);
+  const restoredResultHandledRef = useRef(false);
+  const [gameOverDismissed, setGameOverDismissed] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [moveRewardToast, setMoveRewardToast] = useState<{
+    id: number;
+    reward: MoveReward;
+  } | null>(null);
+  const moveRewardTimerRef = useRef<number | null>(null);
+  const [cameraNotice, setCameraNotice] = useState<string | null>(null);
+  const [uiPrefsReady, setUiPrefsReady] = useState(false);
+
+  // Persist the visual/workspace preferences alongside the board session.
+  // Restore first, then start writing, so the initial defaults never clobber
+  // the saved values during a refresh.
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      try {
+        const raw = window.localStorage.getItem(UI_PREFERENCES_KEY);
+        if (raw) {
+          const saved = JSON.parse(raw) as Partial<{
+            workspaceTab: "board" | "aiLab" | "train";
+            theme: "dark" | "light";
+            soundMuted: boolean;
+            showAnnotations: boolean;
+            emotionMode: "auto" | "manual";
+            gameOverDismissed: boolean;
+            gameXpGained: number | null;
+          }>;
+          if (
+            saved.workspaceTab === "board" ||
+            saved.workspaceTab === "aiLab" ||
+            saved.workspaceTab === "train"
+          ) {
+            setWorkspaceTab(saved.workspaceTab);
+          }
+          if (saved.theme === "dark" || saved.theme === "light") {
+            setTheme(saved.theme);
+          }
+          if (typeof saved.soundMuted === "boolean") {
+            setSoundMutedState(saved.soundMuted);
+            setSoundMuted(saved.soundMuted);
+          }
+          if (typeof saved.showAnnotations === "boolean") {
+            setShowAnnotations(saved.showAnnotations);
+          }
+          if (
+            saved.emotionMode === "auto" ||
+            saved.emotionMode === "manual"
+          ) {
+            setEmotionMode(saved.emotionMode);
+          }
+          if (typeof saved.gameOverDismissed === "boolean") {
+            setGameOverDismissed(saved.gameOverDismissed);
+          }
+          if (
+            typeof saved.gameXpGained === "number" ||
+            saved.gameXpGained === null
+          ) {
+            setGameXpGained(saved.gameXpGained ?? null);
+          }
+        }
+      } catch {
+        // Storage unavailable — defaults remain in effect.
+      }
+      setUiPrefsReady(true);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+  useEffect(() => {
+    if (!uiPrefsReady) return;
+    try {
+      window.localStorage.setItem(
+        UI_PREFERENCES_KEY,
+        JSON.stringify({
+          workspaceTab,
+          theme,
+          soundMuted: soundMutedState,
+          showAnnotations,
+          emotionMode,
+          gameOverDismissed,
+          gameXpGained,
+        }),
+      );
+    } catch {
+      // Preferences are optional.
+    }
+  }, [
+    uiPrefsReady,
+    workspaceTab,
+    theme,
+    soundMutedState,
+    showAnnotations,
+    emotionMode,
+    gameOverDismissed,
+    gameXpGained,
+  ]);
 
   const [chatInput, setChatInput] = useState("");
+  const [chatDraftReady, setChatDraftReady] = useState(false);
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      try {
+        const saved = window.localStorage.getItem(COACH_DRAFT_KEY);
+        if (typeof saved === "string") setChatInput(saved);
+      } catch {
+        // Draft persistence is optional.
+      }
+      setChatDraftReady(true);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+  useEffect(() => {
+    if (!chatDraftReady) return;
+    try {
+      window.localStorage.setItem(COACH_DRAFT_KEY, chatInput);
+    } catch {
+      // Draft persistence is optional.
+    }
+  }, [chatInput, chatDraftReady]);
   const [isCoachThinking, setIsCoachThinking] = useState(false);
   const [coachMode, setCoachMode] = useState<"groq" | "llm">("groq");
+  const [coachReplyLang, setCoachReplyLang] = useState<"en" | "my">("en");
   const [coachLlmConnection, setCoachLlmConnection] =
     useState<"checking" | "connected" | "disconnected" | "disabled">("checking");
   const [coachLlmDetail, setCoachLlmDetail] = useState("Checking LLM health...");
@@ -146,9 +346,32 @@ export default function ChessPage() {
     saveProgress(trainProgress);
   }, [progressLoaded, trainProgress]);
 
+  // Celebrate rewarding moves immediately; the XP is banked in the same tick.
+  const handleMoveReward = useCallback((reward: MoveReward) => {
+    setTrainProgress((previous) =>
+      recordGreatMove(previous, reward.tier, reward.xp).progress,
+    );
+    setMoveRewardToast({ id: Date.now(), reward });
+    if (moveRewardTimerRef.current) {
+      window.clearTimeout(moveRewardTimerRef.current);
+    }
+    moveRewardTimerRef.current = window.setTimeout(
+      () => setMoveRewardToast(null),
+      3200,
+    );
+  }, []);
+  useEffect(() => {
+    return () => {
+      if (moveRewardTimerRef.current) {
+        window.clearTimeout(moveRewardTimerRef.current);
+      }
+    };
+  }, []);
+
   // Replay state
   const [replayGameId, setReplayGameId] = useState("current");
   const [replayMoveIndex, setReplayMoveIndex] = useState(-1);
+  const [replayStateReady, setReplayStateReady] = useState(false);
   const [replayPlaying, setReplayPlaying] = useState(false);
   const [replayBusy, setReplayBusy] = useState(false);
   const [replayAnimate, setReplayAnimate] = useState(true);
@@ -210,10 +433,12 @@ export default function ChessPage() {
     emotionTimeline,
     latestFrame,
     latestFrameRef,
+    faceCount,
   } = useEmotionDetection({
     activeTab,
+    workspaceActive: workspaceTab === "board",
     auto: emotionMode === "auto",
-    onStatus: () => {},
+    onStatus: setCameraNotice,
     getGameSignals,
   });
 
@@ -236,6 +461,7 @@ export default function ChessPage() {
     setChatMessages,
     getGameSignals,
     clearGameplayTelemetry,
+    handleMoveReward,
   );
 
   const {
@@ -244,6 +470,9 @@ export default function ChessPage() {
     legalMoveTargets,
     pendingPromotion,
     gameOutcome,
+    gameHydrated,
+    gameStartFen,
+    restoredGameOutcome,
     statusMessage,
     hintMove,
     isHintLoading,
@@ -252,7 +481,6 @@ export default function ChessPage() {
     lastBotMove,
     liveAiMode,
     liveAiDepth,
-    liveAiAnimating,
     botRemark,
     engineProfile,
     openingName,
@@ -260,16 +488,12 @@ export default function ChessPage() {
     moveHistory,
     moveHistoryRef,
     chessRef,
-    lastMoveTimestampRef,
     boardWrapRef,
     aiHandRef,
     liveAiTurnInFlightRef,
     setSelectedSquare,
     setLegalMoveTargets,
-    setHintMove,
-    setPendingPromotion,
     setGamePosition,
-    setGameOutcome,
     setStatusMessage,
     setLiveAiMode,
     setLiveAiDepth,
@@ -278,8 +502,9 @@ export default function ChessPage() {
     updateGameOutcome,
     triggerBotTurn,
     handleSquareClick,
-    executeCoachMove,
     playCoachMoveWithHand,
+    resignGame,
+    offerDraw,
     resetGame,
     startTrainingGame,
     savedReplayGames,
@@ -287,6 +512,8 @@ export default function ChessPage() {
     undoMovePair,
     choosePromotion,
     applyMove,
+    recordExternalPlayerMove,
+    syncHistoryFromChess,
   } = game;
 
   // Restore persisted replay games once on mount
@@ -311,8 +538,108 @@ export default function ChessPage() {
     }
   }, [savedReplayGames]);
 
+  // Restore the replay selection/step after a refresh. Playback itself stays
+  // paused so a reload never starts moving pieces unexpectedly.
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      try {
+        const raw = window.localStorage.getItem(REPLAY_STATE_KEY);
+        if (raw) {
+          const saved = JSON.parse(raw) as {
+            gameId?: string;
+            moveIndex?: number;
+          };
+          if (typeof saved.gameId === "string") {
+            setReplayGameId(saved.gameId);
+          }
+          if (typeof saved.moveIndex === "number") {
+            setReplayMoveIndex(saved.moveIndex);
+          }
+        }
+      } catch {
+        // Ignore corrupt replay state.
+      }
+      setReplayStateReady(true);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+  useEffect(() => {
+    if (!replayStateReady) return;
+    try {
+      window.localStorage.setItem(
+        REPLAY_STATE_KEY,
+        JSON.stringify({ gameId: replayGameId, moveIndex: replayMoveIndex }),
+      );
+    } catch {
+      // Replay-state persistence is optional.
+    }
+  }, [replayGameId, replayMoveIndex, replayStateReady]);
+  useEffect(() => {
+    if (!replayStateReady) return;
+    const frame = window.requestAnimationFrame(() => {
+      const allGames = [currentReplayGame, ...savedReplayGames];
+      const active = allGames.find((candidate) => candidate.id === replayGameId);
+      if (!active) {
+        if (replayGameId !== "current") {
+          setReplayGameId("current");
+          setReplayMoveIndex(-1);
+        }
+      } else if (
+        active.moves.length > 0 &&
+        replayMoveIndex > active.moves.length - 1
+      ) {
+        setReplayMoveIndex(active.moves.length - 1);
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [
+    currentReplayGame,
+    savedReplayGames,
+    replayGameId,
+    replayMoveIndex,
+    replayStateReady,
+  ]);
+
   // Auto-read latest coach reply aloud
   const lastSpokenRef = useRef<string>("");
+  const [chatReady, setChatReady] = useState(false);
+
+  // Restore the coach conversation after refresh. The latest assistant reply is
+  // marked as already spoken so a reload does not unexpectedly play audio.
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      try {
+        const raw = window.localStorage.getItem(CHAT_STORAGE_KEY);
+        if (raw) {
+          const saved = JSON.parse(raw) as ChatMessage[];
+          if (Array.isArray(saved) && saved.length > 0) {
+            const recent = saved.slice(-50);
+            setChatMessages(recent);
+            const lastAssistant = [...recent]
+              .reverse()
+              .find((message) => message.role === "assistant");
+            if (lastAssistant) lastSpokenRef.current = lastAssistant.id;
+          }
+        }
+      } catch {
+        // Keep the welcome message if stored chat is corrupt.
+      }
+      setChatReady(true);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+  useEffect(() => {
+    if (!chatReady) return;
+    try {
+      window.localStorage.setItem(
+        CHAT_STORAGE_KEY,
+        JSON.stringify(chatMessages.slice(-50)),
+      );
+    } catch {
+      // Chat persistence is optional.
+    }
+  }, [chatMessages, chatReady]);
+
   useEffect(() => {
     if (!coachAutoRead || coachAudioMuted) return;
     const latest = chatMessages[chatMessages.length - 1];
@@ -491,10 +818,11 @@ export default function ChessPage() {
       setCurrentReplayGame({
         id: "current",
         label: "Current game",
+        startFen: gameStartFen,
         moves: serializeReplayMoves(moveHistoryRef.current),
       });
     }
-  }, [gamePosition, replayGameId, activeTab, moveHistoryRef]);
+  }, [gamePosition, replayGameId, activeTab, moveHistoryRef, gameStartFen]);
 
   function handleBoardTouchEndCapture(event: React.TouchEvent<HTMLDivElement>) {
     if (!event.cancelable) {
@@ -536,7 +864,9 @@ export default function ChessPage() {
                 inputLanguage: "my",
                 source: "voice-coach",
               }
-            : {}),
+            : coachReplyLang === "my"
+              ? { responseLanguage: "my" }
+              : {}),
         }),
       });
 
@@ -682,8 +1012,8 @@ export default function ChessPage() {
     },
     squareStyles: customSquareStyles,
     arrows: provenanceArrows,
-    pieces: PIECE_DESIGNS[pieceDesign].pieces,
-    allowDragging: true,
+    pieces: CHESSCOM_PIECES,
+    allowDragging: gameOutcome === "active",
     animationDurationInMs: 200,
     showNotation: true,
     darkSquareStyle: { backgroundColor: "var(--sentio-board-dark)" },
@@ -712,36 +1042,83 @@ export default function ChessPage() {
     },
   };
 
-  const gameResultText =
+  const playerWon =
+    gameOutcome === "checkmate" && gamePosition.split(" ")[1] === "b";
+  const gameResultKind: GameResult | null =
     gameOutcome === "checkmate"
-      ? gamePosition.split(" ")[1] === "b"
-        ? "You Win!"
-        : "You Lose"
-      : gameOutcome === "stalemate"
-        ? "Stalemate - Draw"
-        : gameOutcome === "draw"
-          ? "Draw"
+      ? playerWon
+        ? "win"
+        : "loss"
+      : gameOutcome === "stalemate" || gameOutcome === "draw"
+        ? "draw"
+        : gameOutcome === "resigned"
+          ? "resign"
           : null;
+  const gameResultText =
+    gameResultKind === "win"
+      ? "You Win!"
+      : gameResultKind === "loss"
+        ? "You Lose"
+        : gameResultKind === "draw"
+          ? gameOutcome === "stalemate"
+            ? "Stalemate - Draw"
+            : "Draw"
+          : gameResultKind === "resign"
+            ? "You Resigned"
+            : null;
 
-  // Award XP when the player wins a game.
+  // A finished game restored from storage already paid out its result XP.
+  // Mark it handled once, before the award effect below can see it.
   useEffect(() => {
-    if (gameResultText === "You Win!" && !winXpAwardedRef.current) {
-      winXpAwardedRef.current = true;
-      const outcome = recordGameWin(trainProgress);
-      setTrainProgress(outcome.progress);
-      saveProgress(outcome.progress);
-      setWinXpGained(outcome.xpGained);
+    if (!gameHydrated || restoredResultHandledRef.current) return;
+    restoredResultHandledRef.current = true;
+    if (restoredGameOutcome && restoredGameOutcome !== "active") {
+      gameXpAwardedRef.current = true;
     }
-  }, [gameResultText, trainProgress]);
+  }, [gameHydrated, restoredGameOutcome]);
 
-  // Reset win XP display when game is reset.
+  // Bank the result once per finished game.
   useEffect(() => {
-    if (gameOutcome === "active") {
-      winXpAwardedRef.current = false;
-      const id = requestAnimationFrame(() => setWinXpGained(null));
-      return () => cancelAnimationFrame(id);
-    }
-  }, [gameOutcome]);
+    if (!gameResultKind || gameXpAwardedRef.current) return;
+    gameXpAwardedRef.current = true;
+    const outcome = recordGameResult(trainProgress, gameResultKind);
+    setTrainProgress(outcome.progress);
+    saveProgress(outcome.progress);
+    setGameXpGained(outcome.xpGained);
+  }, [gameResultKind, trainProgress]);
+
+  // Reset result state when a fresh game begins. Wait for session hydration so
+  // the initial "active" default cannot clear a restored dismissed result.
+  useEffect(() => {
+    if (!gameHydrated || gameOutcome !== "active") return;
+    gameXpAwardedRef.current = false;
+    const id = requestAnimationFrame(() => {
+      setGameXpGained(null);
+      setGameOverDismissed(false);
+      setMoveRewardToast(null);
+    });
+    return () => cancelAnimationFrame(id);
+  }, [gameOutcome, gameHydrated]);
+
+  function openGameReview() {
+    setGameOverDismissed(true);
+    setReviewOpen(true);
+  }
+
+  const reviewGames: ReviewableGame[] = [
+    {
+      id: "current",
+      label: "Current game",
+      startFen: gameStartFen,
+      moves: moveHistory,
+    },
+    ...savedReplayGames,
+  ];
+
+  function playLogicianMove(uci: string) {
+    if (uci.length < 4) return;
+    applyMove(uci.slice(0, 2) as Square, uci.slice(2, 4) as Square, Date.now());
+  }
 
   function exportPgn() {
     const pgn = chessRef.current.pgn();
@@ -761,9 +1138,9 @@ export default function ChessPage() {
 
   return (
     <main
-      className={`flex h-screen w-screen flex-col overflow-hidden sentio-bg transition-colors duration-300 lg:flex-row ${theme === "light" ? "light text-zinc-900" : "text-zinc-100"}`}
+      className={`flex h-[100dvh] min-h-0 w-full flex-col overflow-y-auto sentio-bg transition-colors duration-300 lg:flex-row lg:overflow-hidden ${theme === "light" ? "light text-foreground" : "text-zinc-100"}`}
     >
-      <section className="flex flex-1 flex-col min-w-0">
+      <section className="flex min-w-0 flex-col lg:min-h-0 lg:flex-1">
         <TopBar
           workspaceTab={workspaceTab}
           setWorkspaceTab={setWorkspaceTab}
@@ -772,8 +1149,6 @@ export default function ChessPage() {
           emotion={emotion}
           setEmotion={setEmotion}
           engineProfile={engineProfile}
-          pieceDesign={pieceDesign}
-          setPieceDesign={setPieceDesign}
           soundMuted={soundMutedState}
           setSoundMuted={(muted: boolean) => {
             setSoundMutedState(muted);
@@ -788,16 +1163,29 @@ export default function ChessPage() {
 
         {workspaceTab === "train" ? (
           <section
-            className="flex min-h-0 flex-1 flex-col overflow-hidden"
+            className="flex min-h-0 flex-col overflow-hidden lg:flex-1"
             aria-label="Training Arena"
           >
             <TrainingWorkspace
               progress={trainProgress}
               emotion={emotion}
               onProgressUpdate={setTrainProgress}
-              onPlayFromPosition={startTrainingGame}
+              onPlayFromPosition={(fen) => {
+                startTrainingGame(fen);
+                // Resign / draw live in the Game section, so open it as the
+                // training game starts.
+                setActiveTab("game");
+              }}
             />
           </section>
+        ) : workspaceTab === "aiLab" ? (
+          <AILabWorkspace
+            gamePosition={gamePosition}
+            isBotThinking={isBotThinking}
+            lastBotMove={lastBotMove}
+            emotion={emotion}
+            theme={theme}
+          />
         ) : (
           <BoardWorkspace
             evaluation={evaluation}
@@ -815,6 +1203,8 @@ export default function ChessPage() {
             handleBoardTouchEndCapture={handleBoardTouchEndCapture}
             latestFrame={latestFrame}
             latestFrameRef={latestFrameRef}
+            faceCount={faceCount}
+            cameraNotice={cameraNotice}
             showAnnotations={showAnnotations}
             setShowAnnotations={setShowAnnotations}
             lastMoveColor={lastMoveColor}
@@ -850,6 +1240,8 @@ export default function ChessPage() {
           isCoachThinking={isCoachThinking}
           coachMode={coachMode}
           setCoachMode={setCoachMode}
+          coachReplyLang={coachReplyLang}
+          setCoachReplyLang={setCoachReplyLang}
           coachLlmConnection={coachLlmConnection}
           coachLlmDetail={coachLlmDetail}
           groqAvailable={groqAvailable}
@@ -863,6 +1255,7 @@ export default function ChessPage() {
           setCoachAudioMuted={setCoachAudioMuted}
           setCoachAutoRead={setCoachAutoRead}
           onSpeechMoveExecuted={() => {
+            syncHistoryFromChess();
             const nextFen = chessRef.current.fen();
             setGamePosition(nextFen);
             setSelectedSquare(null);
@@ -875,17 +1268,39 @@ export default function ChessPage() {
               void triggerBotTurn(nextFen);
             }
           }}
+          onPlayBookMove={playLogicianMove}
+          onResign={resignGame}
+          onOfferDraw={offerDraw}
+          onReviewGame={openGameReview}
         />
       ) : null}
 
-      {gameResultText && (
+      {gameResultText && !gameOverDismissed && (
         <GameOverOverlay
           resultText={gameResultText}
-          xpGained={winXpGained}
+          xpGained={gameXpGained}
           onPlayAgain={resetGame}
-          onDismiss={() => {
-            setGameOutcome("active");
+          onDismiss={() => setGameOverDismissed(true)}
+          onReview={moveHistory.length > 0 ? openGameReview : undefined}
+          onTrain={() => {
+            setGameOverDismissed(true);
+            setWorkspaceTab("train");
           }}
+        />
+      )}
+
+      {reviewOpen && (
+        <GameReview
+          games={reviewGames}
+          initialGameId="current"
+          onClose={() => setReviewOpen(false)}
+        />
+      )}
+
+      {moveRewardToast && (
+        <MoveRewardToast
+          key={moveRewardToast.id}
+          reward={moveRewardToast.reward}
         />
       )}
 
@@ -895,12 +1310,12 @@ export default function ChessPage() {
             <Simulation3D
               chessRef={chessRef}
               gamePosition={gamePosition}
+              gameResult={gameResultKind}
+              onResign={resignGame}
               theme={theme}
               onMoveExecuted={() => {
-                const nextFen = chessRef.current.fen();
-                setGamePosition(nextFen);
-                setSelectedSquare(null);
-                setLegalMoveTargets([]);
+                const nextFen = recordExternalPlayerMove();
+                if (!nextFen) return;
                 updateGameOutcome(chessRef.current);
                 if (
                   chessRef.current.turn() === "b" &&

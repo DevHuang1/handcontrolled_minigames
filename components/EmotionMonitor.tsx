@@ -9,21 +9,22 @@ import { Badge } from "@/components/ui/badge";
 export type { EmotionTimelineEntry };
 
 const EMOTION_COLORS: Record<EmotionLabel, string> = {
-  calm: "bg-sky-400",
-  focused: "bg-cyan-400",
-  neutral: "bg-zinc-400",
-  frustrated: "bg-orange-400",
-  stressed: "bg-red-400",
-  confident: "bg-emerald-400",
+  calm: "bg-sky-400 light:bg-sky-600",
+  focused: "bg-cyan-400 light:bg-teal-600",
+  neutral: "bg-zinc-400 light:bg-stone-500",
+  frustrated: "bg-orange-400 light:bg-orange-600",
+  stressed: "bg-red-400 light:bg-red-600",
+  confident: "bg-emerald-400 light:bg-emerald-600",
 };
 
-const EMOTION_BADGE_VARIANT: Record<EmotionLabel, "calm" | "focused" | "neutral" | "frustrated" | "stressed" | "confident"> = {
-  calm: "calm",
-  focused: "focused",
-  neutral: "neutral",
-  frustrated: "frustrated",
-  stressed: "stressed",
-  confident: "confident",
+/** Static class names so Tailwind can see every label colour at build time. */
+const EMOTION_TEXT_COLORS: Record<EmotionLabel, string> = {
+  calm: "text-sky-300 light:text-sky-700",
+  focused: "text-cyan-300 light:text-teal-700",
+  neutral: "text-zinc-300 light:text-stone-700",
+  frustrated: "text-orange-300 light:text-orange-700",
+  stressed: "text-red-300 light:text-red-700",
+  confident: "text-emerald-300 light:text-emerald-700",
 };
 
 /** How many timeline segments to keep visible (oldest dropped first). */
@@ -46,10 +47,10 @@ export default function EmotionMonitor({
   const recent = timeline.slice(-TIMELINE_LIMIT);
 
   return (
-    <Card className="mt-3 w-full border-zinc-800 bg-zinc-950/70 light:border-slate-300 light:bg-slate-100/80">
+    <Card className="w-full border-zinc-800/80 bg-zinc-950/60 light:border-stone-300/80 light:bg-[#fffdf8]/75">
       <CardContent className="p-3">
         <div className="mb-2 flex items-center justify-between">
-          <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-500 light:text-slate-500">
+          <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-500 light:text-teal-800/80">
             Emotion telemetry
           </span>
           <Badge variant={manual ? "warning" : "muted"} className="text-[10px]">
@@ -68,14 +69,14 @@ export default function EmotionMonitor({
                 <span
                   className={`w-16 shrink-0 text-right font-mono text-[10px] capitalize ${
                     isActive
-                      ? `text-${label === "calm" ? "sky-300" : label === "focused" ? "cyan-300" : label === "neutral" ? "zinc-300" : label === "frustrated" ? "orange-300" : label === "stressed" ? "red-300" : "emerald-300"} light:text-${label === "calm" ? "sky-700" : label === "focused" ? "cyan-700" : label === "neutral" ? "slate-600" : label === "frustrated" ? "orange-700" : label === "stressed" ? "red-700" : "emerald-700"}`
-                      : "text-zinc-500 light:text-slate-500"
+                      ? EMOTION_TEXT_COLORS[label]
+                      : "text-zinc-500 light:text-stone-600"
                   }`}
                 >
                   {label}
                 </span>
                 <div
-                  className="h-1.5 flex-1 overflow-hidden rounded-full bg-zinc-900 light:bg-slate-200"
+                  className="h-1.5 flex-1 overflow-hidden rounded-full bg-zinc-900 light:bg-stone-200/80"
                   role="img"
                   aria-label={`${label}: ${value.toFixed(2)}`}
                   title={value.toFixed(3)}
@@ -94,7 +95,7 @@ export default function EmotionMonitor({
 
         {/* Timeline strip: the emotional arc of the game so far. */}
         {recent.length > 0 && (
-          <div className="mt-2 border-t border-zinc-800/70 pt-2 light:border-slate-300">
+          <div className="mt-2 border-t border-zinc-800/70 pt-2 light:border-stone-300/80">
             <div className="flex h-2 items-stretch gap-px overflow-hidden rounded-sm">
               {recent.map((entry, index) => (
                 <div
@@ -104,7 +105,7 @@ export default function EmotionMonitor({
                 />
               ))}
             </div>
-            <div className="mt-1 text-right font-mono text-[9px] text-zinc-500 light:text-slate-500">
+            <div className="mt-1 text-right font-mono text-[9px] text-zinc-500 light:text-stone-600">
               {recent.length} sample{recent.length === 1 ? "" : "s"}
             </div>
           </div>

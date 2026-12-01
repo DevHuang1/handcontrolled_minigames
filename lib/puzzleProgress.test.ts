@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  achievementsFor,
   applySolveResult,
   completeLesson,
   emptyProgress,
@@ -8,7 +9,10 @@ import {
   maxRatingForLevel,
   migrateProgress,
   progressLevel,
+  puzzleSolveCount,
   recordAnalyzedGame,
+  recordGameResult,
+  recordGreatMove,
   recordLessonAttempt,
   recordRunScore,
   tierForLevel,
@@ -200,6 +204,65 @@ describe("puzzle progress - solve accounting", () => {
     const b = recordRunScore(a.progress, "rush", 5);
     expect(b.newBest).toBe(false);
     expect(b.progress.bestScores.rush).toBe(7);
+  });
+
+  it("records game results and tracks the win/draw/loss record", () => {
+    let progress = emptyProgress();
+    const win = recordGameResult(progress, "win");
+    expect(win.xpGained).toBeGreaterThan(0);
+    progress = win.progress;
+    const draw = recordGameResult(progress, "draw");
+    progress = draw.progress;
+    const resign = recordGameResult(progress, "resign");
+    progress = resign.progress;
+
+    expect(progress.gamesPlayed).toBe(3);
+    expect(progress.gamesWon).toBe(1);
+    expect(progress.gamesDrawn).toBe(1);
+    expect(progress.gamesLost).toBe(1);
+    expect(progress.gamesResigned).toBe(1);
+    expect(resign.xpGained).toBe(0);
+  });
+
+  it("rewards great and brilliant moves and tracks the counters", () => {
+    const great = recordGreatMove(emptyProgress(), "great");
+    expect(great.xpGained).toBe(8);
+    expect(great.progress.greatMoves).toBe(1);
+    expect(great.progress.brilliantMoves).toBe(0);
+
+    const brilliant = recordGreatMove(great.progress, "brilliant");
+    expect(brilliant.xpGained).toBe(15);
+    expect(brilliant.progress.greatMoves).toBe(2);
+    expect(brilliant.progress.brilliantMoves).toBe(1);
+  });
+});
+
+describe("puzzle progress - achievements", () => {
+  it("unlocks badges from accumulated stats", () => {
+    const progress: PuzzleProgress = {
+      ...emptyProgress(),
+      bestStreak: 5,
+      greatMoves: 10,
+      brilliantMoves: 3,
+      gamesWon: 1,
+      gamesDrawn: 1,
+      themeStats: {
+        fork: { solved: 25, failed: 0 },
+      },
+    };
+    const badges = achievementsFor(progress);
+    const unlocked = new Set(
+      badges.filter((badge) => badge.unlocked).map((badge) => badge.id),
+    );
+
+    expect(puzzleSolveCount(progress)).toBe(25);
+    expect(unlocked.has("hot_streak")).toBe(true);
+    expect(unlocked.has("tactician")).toBe(true);
+    expect(unlocked.has("great_moves")).toBe(true);
+    expect(unlocked.has("brilliant_mind")).toBe(true);
+    expect(unlocked.has("winner")).toBe(true);
+    expect(unlocked.has("peacemaker")).toBe(true);
+    expect(unlocked.has("marathoner")).toBe(false);
   });
 });
 

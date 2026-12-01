@@ -40,12 +40,12 @@ function readBoolPref(key: string, fallback: boolean): boolean {
 }
 
 export function useCoachAudio() {
-  const [muted, setMutedState] = useState(() =>
-    readBoolPref(MUTED_PREF_KEY, false),
-  );
-  const [autoRead, setAutoReadState] = useState(() =>
-    readBoolPref(AUTOREAD_PREF_KEY, false),
-  );
+  // Start from the server-rendered defaults and restore persisted preferences
+  // after mount. Reading localStorage inside useState would make the first
+  // client render differ from the server HTML (aria-pressed / checked), which
+  // React reports as a hydration mismatch.
+  const [muted, setMutedState] = useState(false);
+  const [autoRead, setAutoReadState] = useState(false);
   const [status, setStatus] = useState<AudioStatus>({
     phase: "idle",
     id: null,
@@ -53,6 +53,14 @@ export function useCoachAudio() {
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const cacheRef = useRef<Map<string, string>>(new Map());
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      setMutedState(readBoolPref(MUTED_PREF_KEY, false));
+      setAutoReadState(readBoolPref(AUTOREAD_PREF_KEY, false));
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
 
   const setMuted = useCallback((mutedValue: boolean) => {
     setMutedState(mutedValue);

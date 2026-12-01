@@ -104,7 +104,7 @@ const SelectTrigger = React.forwardRef<
       role="combobox"
       aria-expanded={open}
       className={cn(
-        "flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50",
+        "flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 light:border-stone-300/90 light:bg-[#fffdf8]/95 light:text-ink",
         className,
       )}
       onClick={() => setOpen((o) => !o)}
@@ -231,7 +231,7 @@ function SelectContent({ children, className }: { children: React.ReactNode; cla
       role="listbox"
       style={contentStyle}
       className={cn(
-        "z-[9999] max-h-60 overflow-auto rounded-md border bg-popover text-popover-foreground shadow-md",
+        "z-[9999] max-h-60 overflow-auto rounded-md border bg-popover text-popover-foreground shadow-md light:shadow-[0_18px_40px_-24px_rgba(72,56,32,0.5)]",
         className,
       )}
     >

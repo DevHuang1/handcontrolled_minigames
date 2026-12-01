@@ -6,6 +6,8 @@
  * that Voice Move already relies on.
  */
 
+import { prepareSpeechAudio } from "./audioPreprocess";
+
 /**
  * Mic constraints tuned for Burmese speech: mono 48 kHz with browser noise
  * suppression and auto gain. Burmese is tonal and has creaky-voice finals,
@@ -27,6 +29,90 @@ const RECORDER_MIME_CANDIDATES = [
   "audio/webm",
   "audio/mp4", // Safari
 ];
+
+/**
+ * Infer a clean file extension for an audio MIME type so backend decoders
+ * receive accurate container hints (e.g. Safari's audio/mp4 vs Chrome webm
+ * vs conditioned 16 kHz WAV).
+ */
+export function recorderExtension(mimeType?: string): string {
+  const lower = (mimeType ?? "").toLowerCase();
+  if (lower.includes("mp4") || lower.includes("m4a")) return "mp4";
+  if (lower.includes("ogg")) return "ogg";
+  if (lower.includes("wav")) return "wav";
+  return "webm";
+}
+
+/**
+ * Attach a lightweight Web Audio RMS level monitor (0..1) to an active
+ * MediaStream. Fails closed to a no-op cleanup in SSR/headless environments.
+ */
+export function attachAudioLevelMonitor(
+  stream: MediaStream,
+  onLevel: (level: number) => void,
+): () => void {
+  if (typeof window === "undefined") return () => {};
+  const AudioCtx =
+    window.AudioContext ??
+    (window as unknown as { webkitAudioContext?: typeof AudioContext })
+      .webkitAudioContext;
+  if (!AudioCtx) return () => {};
+
+  let stopped = false;
+  let rafId = 0;
+  let ctx: AudioContext | null = null;
+  let source: MediaStreamAudioSourceNode | null = null;
+
+  try {
+    ctx = new AudioCtx();
+    if (typeof ctx.createMediaStreamSource !== "function") {
+      void ctx.close();
+      return () => {};
+    }
+    source = ctx.createMediaStreamSource(stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 256;
+    analyser.smoothingTimeConstant = 0.6;
+    source.connect(analyser);
+
+    const samples = new Uint8Array(analyser.fftSize);
+    let lastEmit = 0;
+
+    const tick = (now: number) => {
+      if (stopped) return;
+      if (now - lastEmit >= 65) {
+        lastEmit = now;
+        analyser.getByteTimeDomainData(samples);
+        let sumSq = 0;
+        for (let i = 0; i < samples.length; i += 1) {
+          const centered = (samples[i] - 128) / 128;
+          sumSq += centered * centered;
+        }
+        const rms = Math.sqrt(sumSq / samples.length);
+        // Scale conversational mic RMS (~0.02..0.25) into a responsive 0..1 meter.
+        onLevel(Math.min(1, rms * 4.5));
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+  } catch {
+    return () => {};
+  }
+
+  return () => {
+    stopped = true;
+    if (rafId) window.cancelAnimationFrame(rafId);
+    try {
+      source?.disconnect();
+    } catch {
+      // Ignore disconnect errors.
+    }
+    if (ctx && ctx.state !== "closed") {
+      void ctx.close().catch(() => {});
+    }
+    onLevel(0);
+  };
+}
 
 /**
  * Pick the first recording mimeType the browser actually supports. Pure in
@@ -86,7 +172,9 @@ export type VoiceRecordingHandle = {
  * Callers MUST always invoke stop() or cancel() so microphone tracks are
  * released and the mic does not stay active.
  */
-export async function startVoiceRecording(): Promise<VoiceRecordingHandle | null> {
+export async function startVoiceRecording(opts?: {
+  onAudioLevel?: (level: number) => void;
+}): Promise<VoiceRecordingHandle | null> {
   if (
     typeof navigator === "undefined" ||
     !navigator.mediaDevices?.getUserMedia ||
@@ -107,6 +195,9 @@ export async function startVoiceRecording(): Promise<VoiceRecordingHandle | null
     stream.getTracks().forEach((track) => track.stop());
     return null;
   }
+  const stopLevelMonitor = opts?.onAudioLevel
+    ? attachAudioLevelMonitor(stream, opts.onAudioLevel)
+    : () => {};
   const chunks: Blob[] = [];
   recorder.ondataavailable = (event) => {
     if (event.data.size > 0) chunks.push(event.data);
@@ -119,6 +210,7 @@ export async function startVoiceRecording(): Promise<VoiceRecordingHandle | null
     stop: () => {
       if (stopped) return Promise.resolve(null);
       stopped = true;
+      stopLevelMonitor();
       return new Promise<Blob | null>((resolve) => {
         recorder.onstop = () => {
           // Always stop every track so the mic light turns off and the
@@ -127,11 +219,16 @@ export async function startVoiceRecording(): Promise<VoiceRecordingHandle | null
           const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
           resolve(blob.size > 0 ? blob : null);
         };
-        if (recorder.state !== "inactive") recorder.stop();
-        else resolve(null);
+        if (recorder.state !== "inactive") {
+          recorder.stop();
+        } else {
+          stream.getTracks().forEach((track) => track.stop());
+          resolve(null);
+        }
       });
     },
     cancel: () => {
+      stopLevelMonitor();
       stream.getTracks().forEach((track) => track.stop());
       if (recorder.state !== "inactive") {
         try {
@@ -145,31 +242,52 @@ export async function startVoiceRecording(): Promise<VoiceRecordingHandle | null
 }
 
 export type TranscribeResult =
-  | { ok: true; text: string }
+  | { ok: true; text: string; provider?: string }
   | { ok: false; detail: string };
 
 /**
- * Posts an audio blob to /api/transcribe with language=my and, optionally, a
- * provider hint (groq/elevenlabs/assemblyai). Reuses the exact endpoint the
- * Voice Move flow uses, so no second recorder/transcriber is introduced.
+ * Posts an audio blob to /api/transcribe with language=my and optional
+ * provider, purpose, FEN, and personal speaking-style hint. Conditions the
+ * recording into a clean 16 kHz mono high-pass-filtered, silence-trimmed WAV
+ * before upload unless `conditionAudio: false` is passed.
  */
 export async function transcribeVoiceAudio(
   blob: Blob,
-  opts?: { provider?: string },
+  opts?: {
+    provider?: string;
+    purpose?: "coach" | "move";
+    fen?: string;
+    voiceHint?: string;
+    conditionAudio?: boolean;
+  },
 ): Promise<TranscribeResult> {
+  const uploadBlob =
+    opts?.conditionAudio === false ? blob : await prepareSpeechAudio(blob);
+
   const formData = new FormData();
-  formData.append("file", blob, "recording.webm");
+  formData.append(
+    "file",
+    uploadBlob,
+    `recording.${recorderExtension(uploadBlob.type)}`,
+  );
   formData.append("language", "my");
   if (opts?.provider) formData.append("provider", opts.provider);
+  if (opts?.purpose) formData.append("purpose", opts.purpose);
+  if (opts?.fen) formData.append("fen", opts.fen);
+  if (opts?.voiceHint) formData.append("voiceHint", opts.voiceHint);
 
   try {
     const response = await fetch("/api/transcribe", {
       method: "POST",
       body: formData,
     });
-    const data = (await response.json()) as { text?: string; detail?: string };
+    const data = (await response.json()) as {
+      text?: string;
+      provider?: string;
+      detail?: string;
+    };
     if (response.ok && data.text) {
-      return { ok: true, text: data.text };
+      return { ok: true, text: data.text, provider: data.provider };
     }
     return { ok: false, detail: data.detail ?? `Transcription failed (${response.status}).` };
   } catch (error) {

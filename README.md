@@ -11,7 +11,7 @@
 - **🎮 Play chess** against Stockfish — click-to-move interface with full legal move validation
 - **😊 Emotion-aware engine** — webcam reads your expressions (calm, focused, frustrated, etc.) and adjusts ELO (1320–3190), depth, and skill level on the fly
 - **🤖 LLM coach** — ask for advice on any position; get natural-language analysis with clickable "Play [move]" buttons
-- **🦉 The Logician (Prolog)** — rule-based chess advice from a SWI-Prolog knowledge base (`prolog/ai_system.pl`): hanging pieces, opening principles, castling, center control, endgame tips
+- **🦉 The Logician (Prolog)** — symbolic chess reasoning from a SWI-Prolog knowledge base (`prolog/ai_system.pl`): an explainable position assessment (material, center, development, king safety, mobility, pawn structure), threat detection, scored clickable candidate moves, and prioritized advice for pins, forks, hanging pieces, openings, and endgames
 - **🎙️ Voice moves** — speak moves (Burmese / English) to play them, backed by local Whisper, Gemini, ElevenLabs, or AssemblyAI transcription
 - **💬 Voice Coach** — ask the AI coach a question in Burmese by voice; it answers in natural Burmese and can read the reply aloud via server-side TTS
 - **🕹️ 3D simulation** — toggle a Three.js board view that mirrors the game
@@ -118,7 +118,7 @@
 - Python ≥ 3.10
 - Stockfish engine binary (included at `backend/stockfish` for macOS)
 - faster-whisper + a CTranslate2 Burmese model at `backend/models/whisper-small-burmese-v2-ct2` (for local voice moves)
-- _(Optional)_ **SWI-Prolog** (`brew install swi-prolog`) + `pip install pyswip python-chess` in the backend venv — powers the Logician panel. Without it, everything else works and the Logician tab shows a setup hint.
+- _(Optional)_ **SWI-Prolog** (`brew install swi-prolog`) + `pip install pyswip python-chess` in the backend venv — powers the Logician panel. `backend/swipl_runtime.py` handles the macOS app-bundle library paths automatically, so no `DYLD_LIBRARY_PATH` setup is required. Without SWI-Prolog, everything else works and the Logician tab shows a setup hint.
 
 ### 1. Install dependencies
 
@@ -158,7 +158,7 @@ Create `.env.local` in the project root and add the variables you need (see tabl
 | `BACKEND_PROLOG_API_URL` | `http://127.0.0.1:8000/api/prolog-advice` | Backend Prolog advice endpoint (Logician)         |
 | `BACKEND_TRANSCRIBE_URL` | `http://localhost:8000/api/transcribe`    | Local Whisper transcription endpoint              |
 | `GEMINI_API_KEY`         | —                                         | Google Gemini key (speech + transcribe fallback)  |
-| `GEMINI_MODEL`           | `gemini-2.0-flash`                        | Gemini model for transcription                    |
+| `GEMINI_MODEL`           | `gemini-3.8-flash`                        | Gemini model for transcription                    |
 | `ELEVENLABS_API_KEY`     | —                                         | ElevenLabs key (scribe_v2 transcription + multilingual TTS) |
 | `ELEVENLABS_MODEL`       | `scribe_v2`                               | ElevenLabs transcription model                    |
 | `ASSEMBLYAI_API_KEY`     | —                                         | AssemblyAI key (universal transcription)          |
@@ -173,8 +173,17 @@ Create `.env.local` in the project root and add the variables you need (see tabl
 
 ```bash
 cd backend
-python -m uvicorn main:app --host 0.0.0.0 --port 8000
+./start-backend.sh
 ```
+
+The script uses the active virtualenv (or `python3.13` when available) and
+sets up the SWI-Prolog library paths automatically. Running `python -m uvicorn
+main:app --host 0.0.0.0 --port 8000` directly also works: the backend prepares
+the SWI-Prolog/pyswip runtime on first use.
+
+The Logician panel now reports whether the backend is unreachable or whether
+SWI-Prolog/pyswip is missing. In both cases, make sure this backend process is
+running and `curl http://127.0.0.1:8000/health` succeeds.
 
 ### 5. Start the frontend
 
@@ -184,7 +193,15 @@ npm run dev
 
 Open **[http://localhost:3000](http://localhost:3000)** in your browser.
 
-> **Note:** If you see `ERR_CONNECTION_REFUSED`, make sure the Python backend is running on port `8000`.
+Check backend readiness (including local Whisper model status):
+
+```bash
+curl http://127.0.0.1:8000/health
+```
+
+> **Note:** If you see `ERR_CONNECTION_REFUSED` or the Logician reports the
+> backend is unreachable, make sure the Python backend is running on port
+> `8000`.
 
 ---
 
@@ -314,6 +331,7 @@ chess-agent/
 │   └── page.tsx                 # SPA — all game UI and logic
 ├── backend/
 │   ├── main.py                  # FastAPI app — Stockfish bridge + transcription
+│   ├── prolog_reasoning.py      # FEN → grounded Prolog facts + move tags
 │   ├── requirements.txt         # Python dependencies
 │   ├── stockfish                # Precompiled macOS binary
 │   ├── models/                  # CTranslate2 Whisper model (local STT)

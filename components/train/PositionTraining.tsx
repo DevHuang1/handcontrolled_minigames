@@ -25,7 +25,7 @@ const Chessboard = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="aspect-square animate-pulse rounded-xl bg-zinc-900/70 light:bg-slate-200" />
+      <div className="aspect-square animate-pulse rounded-xl bg-zinc-900/70 light:bg-stone-200" />
     ),
   },
 );
@@ -129,10 +129,10 @@ export default function PositionTraining({
     return (
       <CenteredState>
         <Card className="max-w-md border-red-500/30 p-5 text-center">
-          <h2 className="font-mono text-base font-bold text-red-300">
+          <h2 className="font-mono text-base font-bold text-red-300 light:text-red-700">
             Training positions could not be loaded
           </h2>
-          <p className="mt-2 text-xs text-zinc-400">{loadError}</p>
+          <p className="mt-2 text-xs text-zinc-400 light:text-stone-700">{loadError}</p>
           <Button
             variant="outline"
             className="mt-4"
@@ -157,7 +157,7 @@ export default function PositionTraining({
           <Button variant="outline" size="sm" onClick={() => setSelectedId(null)}>
             ← Position library
           </Button>
-          <div className="flex items-center gap-1 rounded-lg border border-zinc-800/80 bg-zinc-900/70 p-1 light:border-slate-300 light:bg-slate-100">
+          <div className="flex items-center gap-1 rounded-lg border border-zinc-800/80 bg-zinc-900/70 p-1 light:border-stone-300/80 light:bg-stone-100">
             <Button
               variant={mode === "study" ? "accent" : "ghost"}
               size="sm"
@@ -229,7 +229,7 @@ export default function PositionTraining({
                 ? "◇ Quiz Arena"
                 : "□ Position Library"}
           </h2>
-          <p className="text-[11px] text-zinc-500">
+          <p className="text-[11px] text-zinc-500 light:text-stone-600">
             {filteredLessons.length} position{filteredLessons.length === 1 ? "" : "s"}
           </p>
         </div>
@@ -239,7 +239,7 @@ export default function PositionTraining({
       </div>
 
       {!reviewOnly && (
-        <div className="flex flex-wrap justify-center gap-1 rounded-xl border border-zinc-800/70 bg-zinc-950/30 p-2 light:border-slate-300 light:bg-slate-100/60">
+        <div className="flex flex-wrap justify-center gap-1 rounded-xl border border-zinc-800/70 bg-zinc-950/30 p-2 light:border-stone-300/80 light:bg-stone-100/70">
           <FilterButton active={category === "all"} onClick={() => setCategory("all")}>
             All
           </FilterButton>
@@ -295,7 +295,7 @@ export default function PositionTraining({
             <p className="mt-2 text-sm font-semibold">
               {reviewOnly ? "Your review queue is clear" : "No positions match"}
             </p>
-            <p className="mt-1 text-xs text-zinc-500">
+            <p className="mt-1 text-xs text-zinc-500 light:text-stone-600">
               {reviewOnly
                 ? "Hinted and missed quizzes will appear here."
                 : "Try a different category, level, or search."}
@@ -339,10 +339,10 @@ export default function PositionTraining({
                     <Badge variant="muted">New</Badge>
                   )}
                 </div>
-                <p className="mt-3 line-clamp-2 text-xs leading-relaxed text-zinc-400 light:text-slate-600">
+                <p className="mt-3 line-clamp-2 text-xs leading-relaxed text-zinc-400 light:text-stone-700">
                   {item.intro}
                 </p>
-                <div className="mt-3 flex items-center justify-between text-[10px] uppercase tracking-wider text-zinc-500">
+                <div className="mt-3 flex items-center justify-between text-[10px] uppercase tracking-wider text-zinc-500 light:text-stone-600">
                   <span>
                     {item.steps.length} {item.steps.length === 1 ? "step" : "steps"}
                   </span>
@@ -404,7 +404,7 @@ function StudyView({
       <div className="flex w-full shrink-0 flex-col gap-3 lg:w-80">
         <LessonHeader lesson={lesson} label="Study the idea" />
         <Card className="p-4">
-          <p className="max-h-28 overflow-y-auto text-xs leading-relaxed text-zinc-400 light:text-slate-600">
+          <p className="max-h-28 overflow-y-auto text-xs leading-relaxed text-zinc-400 light:text-stone-700">
             {stepIndex === 0 ? lesson.intro : lesson.steps[stepIndex - 1].narration}
           </p>
           <div className="mt-3 flex flex-wrap gap-1">
@@ -598,11 +598,11 @@ function PracticeView({
       <div className="flex w-full shrink-0 flex-col gap-3 lg:w-80">
         <LessonHeader lesson={lesson} label="Play the training line" />
         <Card className="p-4">
-          <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-zinc-500">
+          <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-zinc-500 light:text-stone-600">
             <span>Move {Math.min(stepIndex + 1, lesson.steps.length)} of {lesson.steps.length}</span>
             <span>{mistakes} mistake{mistakes === 1 ? "" : "s"}</span>
           </div>
-          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-zinc-800 light:bg-slate-200">
+          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-zinc-800 light:bg-stone-200">
             <div
               className="h-full bg-violet-400 transition-[width]"
               style={{ width: `${(stepIndex / lesson.steps.length) * 100}%` }}
@@ -611,7 +611,7 @@ function PracticeView({
           <p
             role="status"
             aria-live="polite"
-            className={`mt-3 text-xs leading-relaxed ${finished ? "text-emerald-300" : "text-zinc-300 light:text-slate-700"}`}
+            className={`mt-3 text-xs leading-relaxed ${finished ? "text-emerald-300 light:text-emerald-700" : "text-zinc-300 light:text-stone-800"}`}
           >
             {feedback}
           </p>
@@ -649,7 +649,7 @@ function PracticeView({
                 Reveal line
               </Button>
             </div>
-            <p className="text-center text-[10px] text-zinc-500">
+            <p className="text-center text-[10px] text-zinc-500 light:text-stone-600">
               Drag the piece on the board. Opponent replies play automatically.
             </p>
           </>
@@ -687,7 +687,7 @@ function LessonHeader({ lesson, label }: { lesson: Lesson; label: string }) {
       <CardContent className="p-0">
         <div className="flex items-start justify-between gap-2">
           <div>
-            <p className="text-[10px] uppercase tracking-wider text-zinc-500">{label}</p>
+            <p className="text-[10px] uppercase tracking-wider text-zinc-500 light:text-stone-600">{label}</p>
             <h3 className="mt-1 font-mono text-sm font-bold">{lesson.title}</h3>
           </div>
           <Badge variant="muted">Level {difficultyForLesson(lesson)}</Badge>
@@ -724,7 +724,7 @@ function categoryLabel(category: Lesson["category"]): string {
 
 function CenteredState({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex min-h-52 flex-1 items-center justify-center p-6 text-sm text-zinc-400">
+    <div className="flex min-h-52 flex-1 items-center justify-center p-6 text-sm text-zinc-400 light:text-stone-700">
       {children}
     </div>
   );

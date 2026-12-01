@@ -4,17 +4,34 @@ import { useEffect, useRef, useState } from "react";
 import {
   classifyEmotion,
   pickEmotion,
+  pickStableEmotion,
   type EmotionScores,
 } from "@/lib/emotionClassifier";
 import { fuseEmotion, type GameSignals } from "@/lib/emotionFusion";
-import { classifyBlendshapes } from "@/lib/blendshapeEmotion";
 import {
-  blendshapeEvidence,
-  type FaceBox,
+  createBlendshapeEmotionTracker,
+  type BlendshapeEmotionReading,
+} from "@/lib/blendshapeEmotion";
+import {
+  blendshapeEvidenceFromFeatures,
   type FaceFrame,
   type FacePoint,
 } from "@/lib/faceExplain";
+import { assessFacePose } from "@/lib/facePose";
+import {
+  boxFromLandmarks,
+  createPrimaryFaceSelector,
+  type FaceCandidate,
+} from "@/lib/primaryFace";
+import {
+  MEDIAPIPE_WASM_PATH,
+  installMediaPipeConsoleFilter,
+} from "@/lib/mediapipe";
 import type { EmotionLabel } from "@/lib/engineProfiles";
+
+// MediaPipe logs internal INFO lines to stderr, which emscripten forwards to
+// console.error. Keep those out of the Next.js dev overlay.
+installMediaPipeConsoleFilter();
 
 type FaceApiModule = typeof import("@vladmandic/face-api");
 type VisionModule = typeof import("@mediapipe/tasks-vision");
@@ -26,19 +43,61 @@ type FaceLandmarkerInstance = Awaited<
  * Which facial-analysis backend drives emotion detection. Set
  * NEXT_PUBLIC_EMOTION_BACKEND=blendshapes to use the MediaPipe
  * FaceLandmarker valence/arousal pipeline (more accurate separation of
- * calm/neutral/focused/stressed); the default remains the lightweight
- * face-api.js expression classifier. Both fall back to "neutral" when the
+ * calm/neutral/focused/stressed); face-api.js remains the fallback when the
+ * blendshape model cannot load. Both fall back to "neutral" when the
  * camera or models are unavailable.
  */
 const EMOTION_BACKEND: "face-api" | "blendshapes" =
-  process.env.NEXT_PUBLIC_EMOTION_BACKEND === "blendshapes"
-    ? "blendshapes"
-    : "face-api";
+  process.env.NEXT_PUBLIC_EMOTION_BACKEND === "face-api"
+    ? "face-api"
+    : "blendshapes";
 
-const EMOTION_BUFFER_SIZE = 3;
-const DETECTION_INTERVAL_MS = 2200;
+// MediaPipe blendshapes are cheap enough to sample several times a second.
+// 250 ms keeps expressions responsive without re-rendering the whole page on
+// every animation frame. Temporal smoothing lives in the blendshape tracker,
+// not in a label majority buffer, so brief expressions are not lost.
+const DETECTION_INTERVAL_MS = 250;
 /** How many timeline samples to retain for the monitor UI. */
 const EMOTION_TIMELINE_LIMIT = 120;
+/**
+ * Relative lead required before the displayed label changes. The blendshape
+ * tracker already smooths valence/arousal, so a small margin is enough to
+ * prevent flicker without hiding a stress reading that leads frustration by
+ * only 6–8%.
+ */
+const LABEL_SWITCH_MARGIN = 0.05;
+
+/**
+ * 960x540 keeps enough pixels across the face for the landmarker crop without
+ * paying for a full 720p decode every frame. 24 fps is plenty for 4 Hz
+ * inference and keeps the camera pipeline cheap.
+ */
+const VIDEO_CONSTRAINTS: MediaTrackConstraints = {
+  width: { ideal: 960 },
+  height: { ideal: 540 },
+  frameRate: { ideal: 24, max: 30 },
+  facingMode: "user",
+};
+
+/** Slightly stricter than MediaPipe's 0.5 defaults to reject ghost faces. */
+const FACE_LANDMARKER_CONFIDENCE = 0.6;
+/**
+ * Two faces are enough to keep the player selected when someone walks past.
+ * Each extra face costs another landmark inference, so this stays at two.
+ */
+const FACE_LANDMARKER_MAX_FACES = 2;
+/** A full Face Mesh has 478 points; fewer means a partial/failed detection. */
+const MIN_FACE_LANDMARKS = 400;
+/**
+ * Hold the last trustworthy emotion through one or two missed detections
+ * (blink, brief head turn, autofocus) before dropping to Neutral. The overlay
+ * still clears immediately; only the label/scores persist.
+ */
+const FACE_LOSS_GRACE_MS = 700;
+
+/** Log a persistent inference failure once per session, not every tick. */
+let faceApiFailureLogged = false;
+let blendshapeFailureLogged = false;
 
 export type EmotionSource = "face-api" | "blendshapes" | "fallback";
 
@@ -47,7 +106,13 @@ export type DetectionOutcome = {
   scores: EmotionScores;
 };
 
-type DetectionResult = DetectionOutcome & { frame: FaceFrame | null };
+type DetectionResult = DetectionOutcome & {
+  frame: FaceFrame | null;
+  /** The primary face changed, so the caller should drop previous smoothing. */
+  primaryChanged?: boolean;
+  /** How many usable faces were in the frame (for the "multiple faces" UI). */
+  faceCount?: number;
+};
 
 function fallbackResult(): DetectionResult {
   return {
@@ -77,6 +142,7 @@ function fallbackOutcome(): DetectionOutcome {
 async function detectWithFaceApi(
   faceapi: FaceApiModule,
   videoElement: HTMLVideoElement | null,
+  selector: ReturnType<typeof createPrimaryFaceSelector>,
 ): Promise<DetectionResult> {
   if (
     !videoElement ||
@@ -87,18 +153,46 @@ async function detectWithFaceApi(
   }
 
   try {
-    // Landmarks + box feed the face-marker overlay; the expression channels
-    // drive the classifier exactly as before.
-    const detection = await faceapi
-      .detectSingleFace(
+    // Detect every face so two people in frame do not make the backend
+    // alternate between them; the selector picks a stable primary.
+    const detections = await faceapi
+      .detectAllFaces(
         videoElement,
         new faceapi.TinyFaceDetectorOptions({ inputSize: 320 }),
       )
       .withFaceLandmarks()
       .withFaceExpressions();
 
-    if (!detection?.expressions) {
+    if (detections.length === 0) {
+      selector.select([]);
       return fallbackResult();
+    }
+
+    const vw = videoElement.videoWidth;
+    const vh = videoElement.videoHeight;
+    const faces: FaceCandidate[] = detections.map((detection) => {
+      const rawBox = detection.detection.box;
+      return {
+        landmarks: detection.landmarks.positions.map((p) => ({
+          x: p.x / vw,
+          y: p.y / vh,
+        })),
+        box: {
+          x: rawBox.x / vw,
+          y: rawBox.y / vh,
+          width: rawBox.width / vw,
+          height: rawBox.height / vh,
+        },
+      };
+    });
+
+    const pick = selector.select(faces);
+    if (pick.index < 0) {
+      return { ...fallbackResult(), primaryChanged: pick.changed };
+    }
+    const detection = detections[pick.index];
+    if (!detection?.expressions) {
+      return { ...fallbackResult(), primaryChanged: pick.changed };
     }
 
     // Pass every channel's probability to the classifier instead of argmax:
@@ -119,26 +213,15 @@ async function detectWithFaceApi(
     }
     const outcome = classifyEmotion(expressions);
 
-    // Normalize landmarks and box into 0..1 video coordinates.
-    const vw = videoElement.videoWidth;
-    const vh = videoElement.videoHeight;
-    const landmarks: FacePoint[] = detection.landmarks.positions.map((p) => ({
-      x: p.x / vw,
-      y: p.y / vh,
-    }));
-    const rawBox = detection.detection.box;
-    const box: FaceBox = {
-      x: rawBox.x / vw,
-      y: rawBox.y / vh,
-      width: rawBox.width / vw,
-      height: rawBox.height / vh,
-    };
+    const { landmarks, box } = faces[pick.index];
     const channels = Object.entries(expressions)
       .map(([name, score]) => ({ name, score }))
       .sort((a, b) => b.score - a.score);
 
     return {
       ...outcome,
+      primaryChanged: pick.changed,
+      faceCount: pick.faceCount,
       frame: {
         at: Date.now(),
         source: "face-api",
@@ -151,18 +234,28 @@ async function detectWithFaceApi(
         fusionNotes: [],
       },
     };
-  } catch {
+  } catch (error) {
+    if (process.env.NODE_ENV !== "production" && !faceApiFailureLogged) {
+      faceApiFailureLogged = true;
+      console.warn(
+        "Face-api inference failed; emotion falls back to neutral.",
+        error,
+      );
+    }
     return fallbackResult();
   }
 }
 
-/** MediaPipe path: blendshapes → valence/arousal → circumplex scores. */
+/** MediaPipe path: blendshapes → calibrated valence/arousal → scores. */
 function detectWithBlendshapes(
   landmarker: FaceLandmarkerInstance,
   videoElement: HTMLVideoElement | null,
+  tracker: ReturnType<typeof createBlendshapeEmotionTracker>,
+  selector: ReturnType<typeof createPrimaryFaceSelector>,
 ): DetectionResult {
   if (
     !videoElement ||
+    videoElement.readyState < 2 ||
     videoElement.videoWidth === 0 ||
     videoElement.videoHeight === 0
   ) {
@@ -171,29 +264,63 @@ function detectWithBlendshapes(
 
   try {
     const result = landmarker.detectForVideo(videoElement, performance.now());
-    const categories = result.faceBlendshapes?.[0]?.categories;
+
+    // FaceLandmarker emits landmarks and blendshapes in the same order. Build
+    // candidates from full meshes only, then let the selector keep the same
+    // person even if a second face is more prominent in this frame.
+    const faces: FaceCandidate[] = [];
+    const sourceIndexes: number[] = [];
+    result.faceLandmarks?.forEach((rawLandmarks, sourceIndex) => {
+      if (rawLandmarks.length < MIN_FACE_LANDMARKS) return;
+      const landmarks: FacePoint[] = rawLandmarks.map((p) => ({
+        x: p.x,
+        y: p.y,
+      }));
+      faces.push({ landmarks, box: boxFromLandmarks(landmarks) });
+      sourceIndexes.push(sourceIndex);
+    });
+
+    const pick = selector.select(faces);
+    if (pick.index < 0) {
+      return { ...fallbackResult(), primaryChanged: pick.changed };
+    }
+
+    const { landmarks, box } = faces[pick.index];
+    const categories =
+      result.faceBlendshapes?.[sourceIndexes[pick.index]]?.categories;
     if (!categories?.length) {
-      return fallbackResult();
+      return { ...fallbackResult(), primaryChanged: pick.changed };
     }
     const plain = categories.map((c) => ({
       categoryName: c.categoryName,
       score: c.score,
     }));
-    const { emotion, scores } = classifyBlendshapes(plain);
 
-    // FaceLandmarker always emits normalized landmarks alongside blendshapes,
-    // so the overlay costs nothing extra to feed.
-    const rawLandmarks = result.faceLandmarks?.[0];
-    const landmarks: FacePoint[] = rawLandmarks
-      ? rawLandmarks.map((p) => ({ x: p.x, y: p.y }))
-      : [];
-    const evidence = blendshapeEvidence(plain);
-    const box: FaceBox | null =
-      landmarks.length > 0 ? boxFromLandmarks(landmarks) : null;
+    // Ignore frames that cannot produce a trustworthy blendshape reading:
+    // a face too small for fine mouth/eyelid detail, or one with enough yaw
+    // or roll that the left/right channels are observing different geometry.
+    // The pose estimate is scale-independent (eye line + nose offset), unlike
+    // the old bounding-box heuristic.
+    if (box.width < 0.14 || box.height < 0.14) {
+      return { ...fallbackResult(), primaryChanged: pick.changed };
+    }
+    const pose = assessFacePose(landmarks);
+    if (!pose?.usable) {
+      return { ...fallbackResult(), primaryChanged: pick.changed };
+    }
+
+    // A new person should not inherit the previous resting face.
+    if (pick.changed) tracker.reset();
+    // Blend the trained 52-coefficient model with scale-normalized landmark
+    // geometry (eye openness, brow lift/furrow, mouth-corner drop).
+    const reading: BlendshapeEmotionReading = tracker.update(plain, landmarks);
+    const evidence = blendshapeEvidenceFromFeatures(reading.features);
 
     return {
-      emotion,
-      scores,
+      emotion: reading.emotion,
+      scores: reading.scores,
+      primaryChanged: pick.changed,
+      faceCount: pick.faceCount,
       frame: {
         at: Date.now(),
         source: "blendshapes",
@@ -201,60 +328,27 @@ function detectWithBlendshapes(
         videoHeight: videoElement.videoHeight,
         box,
         landmarks,
+        pose: { yaw: pose.yaw, roll: pose.roll },
         evidence: {
           kind: "blendshapes",
           contributions: evidence.contributions,
           valence: evidence.valence,
           arousal: evidence.arousal,
         },
-        emotion,
+        emotion: reading.emotion,
         fusionNotes: [],
       },
     };
-  } catch {
+  } catch (error) {
+    if (process.env.NODE_ENV !== "production" && !blendshapeFailureLogged) {
+      blendshapeFailureLogged = true;
+      console.warn(
+        "Blendshape inference failed; emotion falls back to neutral.",
+        error,
+      );
+    }
     return fallbackResult();
   }
-}
-
-/** Tight bounding box around a set of normalized landmarks. */
-function boxFromLandmarks(landmarks: FacePoint[]): FaceBox {
-  let minX = 1;
-  let minY = 1;
-  let maxX = 0;
-  let maxY = 0;
-  for (const p of landmarks) {
-    if (p.x < minX) minX = p.x;
-    if (p.y < minY) minY = p.y;
-    if (p.x > maxX) maxX = p.x;
-    if (p.y > maxY) maxY = p.y;
-  }
-  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
-}
-
-/**
- * Smooths a buffer of emotion readings into a single label. Ties are broken
- * toward the previously smoothed emotion so the displayed state doesn't
- * flicker between equally-frequent candidates.
- */
-function mostFrequentInBuffer(
-  buffer: EmotionLabel[],
-  preferred: EmotionLabel,
-): EmotionLabel {
-  if (buffer.length === 0) return preferred;
-  const counts: Record<string, number> = {};
-  for (const e of buffer) {
-    counts[e] = (counts[e] ?? 0) + 1;
-  }
-  let best =
-    counts[preferred] !== undefined ? preferred : buffer[buffer.length - 1];
-  let bestCount = counts[best] ?? 0;
-  for (const [label, count] of Object.entries(counts)) {
-    if (count > bestCount) {
-      best = label as EmotionLabel;
-      bestCount = count;
-    }
-  }
-  return best;
 }
 
 /**
@@ -271,16 +365,20 @@ function mostFrequentInBuffer(
  * When `getGameSignals` is supplied, each reading is additionally fused with
  * gameplay telemetry (lib/emotionFusion.ts) before smoothing.
  *
- * The camera and detector pause while the 3D tab is active (or during e2e
- * tests, via the ?e2e query flag).
+ * The camera and detector pause while the Board workspace is hidden, the 3D
+ * tab is active, or during e2e tests (via the ?e2e query flag).
  */
 export function useEmotionDetection(options: {
   activeTab: string;
+  workspaceActive: boolean;
   auto: boolean;
   onStatus?: (message: string) => void;
   getGameSignals?: () => Partial<GameSignals> | null;
 }) {
-  const { activeTab, auto, onStatus, getGameSignals } = options;
+  const { activeTab, workspaceActive, auto, onStatus, getGameSignals } = options;
+  // Only 3D/replay actually hide the board camera. Depending on the raw tab
+  // name restarted the camera every time the user switched coach tabs.
+  const cameraPaused = activeTab === "3d" || activeTab === "replay";
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const faceapiRef = useRef<FaceApiModule | null>(null);
@@ -288,8 +386,12 @@ export function useEmotionDetection(options: {
   // Latest raw detection snapshot for the face-marker overlay. Kept in a ref
   // so the canvas can poll it at rAF cadence without re-rendering the tree.
   const latestFrameRef = useRef<FaceFrame | null>(null);
+  // Last usable face reading, for the short dropout grace window.
+  const lastFaceReadingRef = useRef<{
+    at: number;
+    result: DetectionResult;
+  } | null>(null);
   const emotionHistoryRef = useRef<EmotionLabel[]>([]);
-  const emotionBufferRef = useRef<EmotionLabel[]>([]);
   const lastSmoothedRef = useRef<EmotionLabel>("neutral");
   // Stable access to the latest telemetry provider without re-triggering
   // the inference effect below.
@@ -297,6 +399,17 @@ export function useEmotionDetection(options: {
   useEffect(() => {
     gameSignalsRef.current = getGameSignals;
   }, [getGameSignals]);
+
+  // One tracker per session: it owns the adaptive resting baseline, temporal
+  // valence/arousal smoothing and label hysteresis.
+  const [blendshapeTracker] = useState(() =>
+    createBlendshapeEmotionTracker(),
+  );
+  // Picks the player when more than one face is visible and keeps that choice
+  // sticky across frames so a bystander cannot hijack the emotion reading.
+  const [primaryFaceSelector] = useState(() =>
+    createPrimaryFaceSelector(),
+  );
 
   const [modelsLoaded, setModelsLoaded] = useState(false);
   const [emotion, setEmotion] = useState<EmotionLabel>("neutral");
@@ -307,33 +420,25 @@ export function useEmotionDetection(options: {
     EmotionTimelineEntry[]
   >([]);
   // State mirror of latestFrameRef for React consumers (the "why" card);
-  // updates once per detection cycle (~2.2s), not per animation frame.
+  // updates once per detection cycle, not per animation frame.
   const [latestFrame, setLatestFrame] = useState<FaceFrame | null>(null);
+  // How many usable faces are in frame, for the "multiple faces" indicator.
+  const [faceCount, setFaceCount] = useState(0);
+  const lastFaceCountRef = useRef(0);
 
-  // Camera + model lifecycle.
+  // The page owns viewport scrolling for the lifetime of this hook.
   useEffect(() => {
     document.body.style.overflow = "hidden";
-    if (isE2ETestRun() || activeTab === "3d") {
-      return () => {
-        document.body.style.overflow = "";
-      };
-    }
+    return () => {
+      document.body.style.overflow = "";
+    };
+  }, []);
 
-    let mediaStream: MediaStream | null = null;
+  // Load the selected detector once. Workspace navigation should pause the
+  // camera, not repeatedly dispose and reload the model.
+  useEffect(() => {
+    if (isE2ETestRun()) return;
     let cancelled = false;
-
-    navigator.mediaDevices
-      .getUserMedia({ video: true })
-      .then((stream) => {
-        mediaStream = stream;
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-        }
-      })
-      .catch((err) => {
-        console.error("Webcam video source offline:", err);
-        onStatus?.("Webcam unavailable. Emotion fallback set to neutral.");
-      });
 
     const loadFaceApi = (): void => {
       import("@vladmandic/face-api")
@@ -364,7 +469,7 @@ export function useEmotionDetection(options: {
       import("@mediapipe/tasks-vision")
         .then(async (vision) => {
           const fileset = await vision.FilesetResolver.forVisionTasks(
-            "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.0.1/wasm",
+            MEDIAPIPE_WASM_PATH,
           );
           const landmarker = await vision.FaceLandmarker.createFromOptions(
             fileset,
@@ -374,9 +479,12 @@ export function useEmotionDetection(options: {
                 delegate: "GPU",
               },
               runningMode: "VIDEO",
-              numFaces: 1,
+              numFaces: FACE_LANDMARKER_MAX_FACES,
               outputFaceBlendshapes: true,
               outputFacialTransformationMatrixes: false,
+              minFaceDetectionConfidence: FACE_LANDMARKER_CONFIDENCE,
+              minFacePresenceConfidence: FACE_LANDMARKER_CONFIDENCE,
+              minTrackingConfidence: FACE_LANDMARKER_CONFIDENCE,
             },
           );
           if (cancelled) {
@@ -399,17 +507,72 @@ export function useEmotionDetection(options: {
 
     return () => {
       cancelled = true;
-      document.body.style.overflow = "";
-      if (mediaStream) {
-        mediaStream.getTracks().forEach((track) => track.stop());
-      }
       landmarkerRef.current?.close();
       landmarkerRef.current = null;
       faceapiRef.current = null;
     };
     // onStatus is a stable setState function; omitting it is intentional.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab]);
+  }, []);
+
+  // The Board workspace owns the webcam element. Stop the stream while that
+  // element is unmounted, then acquire and attach a fresh stream when Board
+  // becomes active again.
+  useEffect(() => {
+    if (isE2ETestRun() || !workspaceActive || cameraPaused || !auto) {
+      return;
+    }
+
+    let mediaStream: MediaStream | null = null;
+    let attachedVideo: HTMLVideoElement | null = null;
+    let cancelled = false;
+
+    navigator.mediaDevices
+      .getUserMedia({ video: VIDEO_CONSTRAINTS })
+      .then((stream) => {
+        if (cancelled) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        mediaStream = stream;
+        attachedVideo = videoRef.current;
+        if (attachedVideo) {
+          attachedVideo.srcObject = stream;
+        }
+        // New stream can mean new lighting, camera or person — recalibrate
+        // the resting face instead of carrying an hour-old baseline forward.
+        blendshapeTracker.reset();
+        primaryFaceSelector.reset();
+        lastSmoothedRef.current = "neutral";
+        emotionHistoryRef.current = [];
+        lastFaceReadingRef.current = null;
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        // Permission denial and "no camera" are expected states, not app
+        // faults. Avoid logging them as errors (which also trips the dev
+        // overlay); only unexpected media failures need diagnostics.
+        const name = err instanceof Error ? err.name : "";
+        const expected =
+          name === "NotAllowedError" ||
+          name === "NotFoundError" ||
+          name === "NotReadableError";
+        if (!expected) {
+          console.warn("Webcam video source offline:", err);
+        }
+        onStatus?.("Webcam unavailable. Emotion fallback set to neutral.");
+      });
+
+    return () => {
+      cancelled = true;
+      mediaStream?.getTracks().forEach((track) => track.stop());
+      if (attachedVideo?.srcObject === mediaStream) {
+        attachedVideo.srcObject = null;
+      }
+    };
+    // onStatus is a stable setState function; omitting it is intentional.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cameraPaused, workspaceActive, auto, blendshapeTracker, primaryFaceSelector]);
 
   // Periodic inference with fusion + temporal smoothing.
   useEffect(() => {
@@ -419,7 +582,8 @@ export function useEmotionDetection(options: {
         : faceapiRef.current !== null;
     if (
       isE2ETestRun() ||
-      activeTab === "3d" ||
+      !workspaceActive ||
+      cameraPaused ||
       !auto ||
       !backendReady ||
       !modelsLoaded
@@ -428,15 +592,57 @@ export function useEmotionDetection(options: {
     }
 
     const intervalId = window.setInterval(async () => {
+      // Hidden tabs get no useful expression data; skip inference entirely so
+      // the webcam/model do not burn CPU in the background.
+      if (document.visibilityState === "hidden") return;
+
       let result: DetectionResult;
       if (EMOTION_BACKEND === "blendshapes") {
         const landmarker = landmarkerRef.current;
         if (!landmarker) return;
-        result = detectWithBlendshapes(landmarker, videoRef.current);
+        result = detectWithBlendshapes(
+          landmarker,
+          videoRef.current,
+          blendshapeTracker,
+          primaryFaceSelector,
+        );
       } else {
         const faceapi = faceapiRef.current;
         if (!faceapi) return;
-        result = await detectWithFaceApi(faceapi, videoRef.current);
+        result = await detectWithFaceApi(
+          faceapi,
+          videoRef.current,
+          primaryFaceSelector,
+        );
+      }
+
+      const detectedFaces = result.faceCount ?? 0;
+      if (detectedFaces !== lastFaceCountRef.current) {
+        lastFaceCountRef.current = detectedFaces;
+        setFaceCount(detectedFaces);
+      }
+
+      // A different person means the previous scores and resting baseline do
+      // not apply; start the new face from neutral.
+      if (result.primaryChanged) {
+        lastFaceReadingRef.current = null;
+        lastSmoothedRef.current = "neutral";
+        emotionHistoryRef.current = [];
+      }
+
+      // A single missed detection (blink, micro head-turn) should not flash
+      // Neutral. Reuse the last trustworthy scores for a short grace window,
+      // while still reporting no current frame to the overlay.
+      const now = Date.now();
+      if (result.frame) {
+        lastFaceReadingRef.current = { at: now, result };
+      } else if (
+        lastFaceReadingRef.current &&
+        now - lastFaceReadingRef.current.at <= FACE_LOSS_GRACE_MS
+      ) {
+        result = { ...lastFaceReadingRef.current.result, frame: null };
+      } else {
+        lastFaceReadingRef.current = null;
       }
 
       // Fuse with gameplay telemetry when a provider is wired up.
@@ -449,12 +655,21 @@ export function useEmotionDetection(options: {
             notes: [] as string[],
           };
 
+      // Keep the displayed label unless a challenger leads by a clear margin.
+      const smoothed = pickStableEmotion(
+        fused.scores,
+        lastSmoothedRef.current,
+        LABEL_SWITCH_MARGIN,
+      );
+      lastSmoothedRef.current = smoothed;
+
       // The frame (with fusion notes attached) feeds both the marker overlay
-      // (via ref, read at rAF cadence) and the "why" card (via state).
+      // (via ref, read at rAF cadence) and the "why" card (via state). Use the
+      // stabilised label so the explanation always matches the header.
       if (result.frame) {
         const frame: FaceFrame = {
           ...result.frame,
-          emotion: fused.emotion,
+          emotion: smoothed,
           fusionNotes: fused.notes,
         };
         latestFrameRef.current = frame;
@@ -464,13 +679,6 @@ export function useEmotionDetection(options: {
         setLatestFrame(null);
       }
 
-      const buffer = emotionBufferRef.current;
-      buffer.push(fused.emotion);
-      if (buffer.length > EMOTION_BUFFER_SIZE) {
-        buffer.shift();
-      }
-      const smoothed = mostFrequentInBuffer(buffer, lastSmoothedRef.current);
-      lastSmoothedRef.current = smoothed;
       setEmotion(smoothed);
       setEmotionScores(fused.scores);
       setEmotionTimeline((prev) => [
@@ -483,13 +691,13 @@ export function useEmotionDetection(options: {
       }
     }, DETECTION_INTERVAL_MS);
 
-    const buffer = emotionBufferRef.current;
     return () => {
       window.clearInterval(intervalId);
-      buffer.length = 0;
       emotionHistoryRef.current = [];
+      lastFaceCountRef.current = 0;
+      setFaceCount(0);
     };
-  }, [activeTab, auto, modelsLoaded]);
+  }, [cameraPaused, workspaceActive, auto, modelsLoaded, blendshapeTracker, primaryFaceSelector]);
 
   return {
     videoRef,
@@ -501,6 +709,7 @@ export function useEmotionDetection(options: {
     emotionTimeline,
     latestFrame,
     latestFrameRef,
+    faceCount,
     emotionBackend: EMOTION_BACKEND,
   };
 }

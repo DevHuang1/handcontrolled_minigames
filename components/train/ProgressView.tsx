@@ -21,7 +21,11 @@ import {
   type GameSummary,
   type UnanalyzedGame,
 } from "@/lib/gameAnalysis";
-import type { PuzzleProgress } from "@/lib/puzzleProgress";
+import {
+  achievementsFor,
+  type PuzzleProgress,
+} from "@/lib/puzzleProgress";
+import AchievementRow from "./AchievementRow";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -95,6 +99,14 @@ export default function ProgressView({
             100,
         )
       : 0;
+  const achievements = achievementsFor(progress);
+  const unlockedAchievements = achievements.filter(
+    (achievement) => achievement.unlocked,
+  ).length;
+  const gameRecord =
+    progress.gamesPlayed > 0
+      ? `${progress.gamesWon}–${progress.gamesDrawn}–${progress.gamesLost}`
+      : "—";
   const themeRows = Object.entries(progress.themeStats)
     .map(([theme, stats]) => ({
       theme,
@@ -109,7 +121,7 @@ export default function ProgressView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <Button variant="outline" onClick={onExit}>
           ← Back
         </Button>
@@ -121,30 +133,56 @@ export default function ProgressView({
         </Badge>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-6">
         <MetricCard label="Quiz accuracy" value={`${quizAccuracy}%`} detail={`${progress.quizTotals.solved}/${progress.quizTotals.attempted} solved`} />
         <MetricCard label="First-try recall" value={`${firstTryRate}%`} detail={`${progress.quizTotals.hintsUsed} hints used`} />
         <MetricCard label="Positions mastered" value={String(progress.lessonsCompleted.length)} detail={`${Object.keys(progress.lessonMastery).length} attempted`} />
         <MetricCard label="Review queue" value={String(progress.reviewLessonIds.length)} detail="Missed or hinted" />
+        <MetricCard label="Great moves" value={String(progress.greatMoves)} detail={`${progress.brilliantMoves} brilliant`} />
+        <MetricCard label="Game record" value={gameRecord} detail={`${progress.gamesResigned} resigned`} />
       </div>
+
+      <Card>
+        <CardContent className="p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-mono text-sm font-bold">🏅 Badge cabinet</h3>
+              <p className="mt-0.5 text-[10px] text-zinc-500 light:text-stone-600">
+                Unlocked from puzzles, quizzes, brave moves, and game results.
+              </p>
+            </div>
+            <Badge variant="muted" className="font-mono text-[10px]">
+              {unlockedAchievements}/{achievements.length} unlocked
+            </Badge>
+          </div>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            {achievements.map((achievement) => (
+              <AchievementRow
+                key={achievement.id}
+                achievement={achievement}
+              />
+            ))}
+          </div>
+        </CardContent>
+      </Card>
 
       {themeRows.length > 0 && (
         <Card>
           <CardContent className="p-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-mono text-sm font-bold">Tactical theme accuracy</h3>
-              <span className="text-[10px] uppercase tracking-wider text-zinc-500">Puzzle attempts</span>
+              <span className="text-[10px] uppercase tracking-wider text-zinc-500 light:text-stone-600">Puzzle attempts</span>
             </div>
             <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {themeRows.map((row) => (
                 <div key={row.theme}>
                   <div className="flex items-center justify-between text-xs">
                     <span className="capitalize">{humanizeTheme(row.theme)}</span>
-                    <span className="font-mono text-zinc-400">{row.accuracy}%</span>
+                    <span className="font-mono text-zinc-400 light:text-stone-700">{row.accuracy}%</span>
                   </div>
-                  <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-zinc-800 light:bg-slate-200">
+                  <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-zinc-800 light:bg-stone-200/80">
                     <div
-                      className="h-full bg-cyan-400"
+                      className="h-full bg-cyan-400 light:bg-teal-600"
                       style={{ width: `${row.accuracy}%` }}
                     />
                   </div>
@@ -164,13 +202,13 @@ export default function ProgressView({
               {queue.map((game) => (
                 <div
                   key={game.id}
-                  className="flex items-center justify-between rounded-lg bg-zinc-900/60 px-3 py-2 light:bg-slate-200/60"
+                  className="flex items-center justify-between rounded-lg bg-zinc-900/60 px-3 py-2 light:bg-stone-200/60"
                 >
                   <div className="text-xs">
                     <span className="font-semibold capitalize">
                       {game.outcome}
                     </span>
-                    <span className="ml-2 text-zinc-500 light:text-slate-500">
+                    <span className="ml-2 text-zinc-500 light:text-stone-600">
                       {game.movesSan.length} plies ·{" "}
                       {new Date(game.finishedAt).toLocaleDateString()}
                     </span>
@@ -191,7 +229,7 @@ export default function ProgressView({
       )}
 
       {verdict && (
-        <Card className="border-l-4 border-l-violet-400">
+        <Card className="border-violet-400/30 light:border-violet-300/70">
           <CardContent className="p-4 text-sm">
             <span className="font-bold train-accent-text">Verdict:</span>{" "}
             {verdict.accuracyDelta >= 0 ? "+" : ""}
@@ -228,12 +266,13 @@ export default function ProgressView({
         <CardContent className="p-4">
           <h3 className="font-mono text-sm font-bold">Recent games</h3>
           {history.length === 0 ? (
-            <p className="mt-2 text-xs text-zinc-500 light:text-slate-500">
+            <p className="mt-2 text-xs text-zinc-500 light:text-stone-600">
               Finish a game, then analyze it here to start tracking improvement.
             </p>
           ) : (
-            <table className="mt-3 w-full text-left text-xs">
-              <thead className="text-[10px] uppercase tracking-wider text-zinc-500">
+            <div className="-mx-1 mt-3 overflow-x-auto px-1 chat-scroll">
+            <table className="w-full min-w-[560px] text-left text-xs">
+              <thead className="text-[10px] uppercase tracking-wider text-zinc-500 light:text-stone-600">
                 <tr>
                   <th className="pb-2">Date</th>
                   <th className="pb-2">Result</th>
@@ -249,17 +288,17 @@ export default function ProgressView({
                 {history.slice(0, 12).map((g) => (
                   <tr
                     key={g.id}
-                    className="border-t border-zinc-800/60 light:border-slate-300"
+                    className="border-t border-zinc-800/60 light:border-stone-300"
                   >
                     <td className="py-1.5">
                       {new Date(g.finishedAt).toLocaleDateString()}
                     </td>
                     <td className="py-1.5 capitalize">{g.outcome}</td>
-                    <td className="py-1.5 font-bold text-cyan-300">
+                    <td className="py-1.5 font-bold text-cyan-300 light:text-teal-800">
                       {g.accuracy}%
                     </td>
-                    <td className="py-1.5 text-red-300">{g.counts.blunder}</td>
-                    <td className="py-1.5 text-zinc-400">
+                    <td className="py-1.5 text-red-300 light:text-red-700">{g.counts.blunder}</td>
+                    <td className="py-1.5 text-zinc-400 light:text-stone-700">
                       {g.averageCentipawnLoss}
                     </td>
                     <td className="py-1.5 text-right">
@@ -278,9 +317,10 @@ export default function ProgressView({
                 ))}
               </tbody>
             </table>
+            </div>
           )}
           {history.length >= GAME_HISTORY_LIMIT && (
-            <p className="mt-2 text-[10px] text-zinc-500 light:text-slate-500">
+            <p className="mt-2 text-[10px] text-zinc-500 light:text-stone-600">
               Showing the most recent {GAME_HISTORY_LIMIT} games — older results
               are archived out to keep storage lean.
             </p>
@@ -303,9 +343,9 @@ function MetricCard({
   return (
     <Card>
       <CardContent className="p-4">
-        <div className="text-[10px] uppercase tracking-wider text-zinc-500">{label}</div>
+        <div className="text-[10px] uppercase tracking-wider text-zinc-500 light:text-stone-600">{label}</div>
         <div className="mt-1 font-mono text-2xl font-bold train-accent-text">{value}</div>
-        <div className="mt-1 text-[10px] text-zinc-500">{detail}</div>
+        <div className="mt-1 text-[10px] text-zinc-500 light:text-stone-600">{detail}</div>
       </CardContent>
     </Card>
   );
@@ -339,7 +379,7 @@ function TrendCard({
   const improving = invert
     ? values[values.length - 1] <= values[0]
     : values[values.length - 1] >= values[0];
-  const stroke = improving ? "#34d399" : "#f87171";
+  const stroke = improving ? "var(--emotion-confident)" : "var(--emotion-stressed)";
 
   return (
     <Card>

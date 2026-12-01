@@ -61,7 +61,7 @@ export default function OverflowMenu({
       {open ? (
         <div
           role="menu"
-          className="absolute right-0 top-full z-50 mt-1 w-44 overflow-hidden rounded-xl border border-zinc-700/80 bg-zinc-900 py-1 shadow-2xl light:border-slate-300 light:bg-white"
+          className="absolute right-0 top-full z-50 mt-1 w-44 overflow-hidden rounded-xl border border-zinc-700/80 bg-zinc-900 py-1 shadow-2xl light:border-stone-300/80 light:bg-[#fffdf8] light:shadow-[0_18px_40px_-24px_rgba(72,56,32,0.45)]"
         >
           {items.map((item) => (
             <Button
@@ -75,7 +75,7 @@ export default function OverflowMenu({
                 item.onSelect();
               }}
               title={item.title}
-              className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-40 light:text-slate-700 light:hover:bg-slate-100 light:hover:text-amber-700"
+              className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-40 light:text-stone-800 light:hover:bg-stone-100 light:hover:text-amber-700"
             >
               {item.icon ? <span aria-hidden="true">{item.icon}</span> : null}
               {item.label}

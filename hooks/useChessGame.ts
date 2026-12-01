@@ -13,6 +13,7 @@ import { FUSION_WEIGHTS, type GameSignals } from "@/lib/emotionFusion";
 import { EMOTION_PROFILES, type EmotionLabel } from "@/lib/engineProfiles";
 import { lookupOpening } from "@/lib/openings";
 import { queueUnanalyzedGame } from "@/lib/gameAnalysis";
+import { judgeMoveReward, type MoveReward } from "@/lib/moveRewards";
 import { COACH_AUTO_ENCOURAGEMENT, generateRemark } from "@/lib/remarks";
 import type {
   ChatMessage,
@@ -23,9 +24,60 @@ import type {
 } from "@/lib/gameTypes";
 import type { ReplayGame, ReplayMove } from "@/components/Simulation3D";
 import type { MoveAlgorithm, MoveProvenance, ProvenancedMove } from "@/lib/provenance";
-import { playerMoveProvenance } from "@/lib/provenance";
+import { playerMoveProvenance, unknownMoveProvenance } from "@/lib/provenance";
 
 const BOT_MOVE_API_URL = "/api/bot-move";
+const GAME_STATE_STORAGE_KEY = "sentio-game-state-v1";
+
+type SavedGameState = {
+  version: 1;
+  startFen: string;
+  fen: string;
+  moves: ProvenancedMove[];
+  outcome: GameOutcome;
+  statusMessage: string;
+  botRemark: string;
+  lastBotMove: { uci: string; san: string; fen: string } | null;
+  savedAt: number;
+};
+
+/** Load and validate a persisted board session. Corrupt data is ignored. */
+function loadSavedGameState(): SavedGameState | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(GAME_STATE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedGameState>;
+    if (
+      parsed.version !== 1 ||
+      typeof parsed.fen !== "string" ||
+      !Array.isArray(parsed.moves)
+    ) {
+      return null;
+    }
+    new Chess(parsed.fen); // throws on invalid FEN
+    return {
+      version: 1,
+      startFen:
+        typeof parsed.startFen === "string"
+          ? parsed.startFen
+          : "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+      fen: parsed.fen,
+      moves: parsed.moves as ProvenancedMove[],
+      outcome: (parsed.outcome as GameOutcome) ?? "active",
+      statusMessage:
+        typeof parsed.statusMessage === "string"
+          ? parsed.statusMessage
+          : "Game restored.",
+      botRemark:
+        typeof parsed.botRemark === "string" ? parsed.botRemark : "",
+      lastBotMove: parsed.lastBotMove ?? null,
+      savedAt: typeof parsed.savedAt === "number" ? parsed.savedAt : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
 
 function serializeReplayMoves(moves: ProvenancedMove[]): ReplayMove[] {
   return moves.map((move) => ({
@@ -72,20 +124,27 @@ function computeMoveNumbers(history: ProvenancedMove[]): ProvenancedMove[] {
   });
 }
 
+/** Same board position, side to move, castling rights, and en-passant target. */
+function sameBoardPosition(a: string, b: string): boolean {
+  return a.split(" ").slice(0, 4).join(" ") === b.split(" ").slice(0, 4).join(" ");
+}
+
 export function useChessGame(
   emotion: EmotionLabel,
   emotionMode: "auto" | "manual",
-  workspaceTab: "board" | "train",
+  workspaceTab: "board" | "aiLab" | "train",
   activeTab: string,
-  setWorkspaceTab: (tab: "board" | "train") => void,
+  setWorkspaceTab: (tab: "board" | "aiLab" | "train") => void,
   setChatMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>,
   getGameSignals: () => Partial<GameSignals>,
   clearExternalTelemetry: () => void,
+  onMoveReward?: (reward: MoveReward) => void,
 ) {
   const chessRef = useRef(new Chess());
   const lastMoveTimestampRef = useRef<number>(0);
   const lastCoachAutoMessageRef = useRef(0);
   const gameIdRef = useRef(0);
+  const gameStartFenRef = useRef(new Chess().fen());
   const botRequestControllerRef = useRef<AbortController | null>(null);
 
   const [gamePosition, setGamePosition] = useState(
@@ -121,6 +180,20 @@ export function useChessGame(
   const [liveAiAnimating, setLiveAiAnimating] = useState(false);
   const liveAiTurnInFlightRef = useRef(false);
   const [botRemark, setBotRemark] = useState("");
+  const [gameHydrated, setGameHydrated] = useState(false);
+  const [restoredGameOutcome, setRestoredGameOutcome] =
+    useState<GameOutcome | null>(null);
+  const restoredBotTurnRef = useRef(false);
+  const replayLiveSnapshotRef = useRef<{
+    startFen: string;
+    fen: string;
+    moves: ProvenancedMove[];
+    outcome: GameOutcome;
+    statusMessage: string;
+    botRemark: string;
+    lastBotMove: { uci: string; san: string; fen: string } | null;
+  } | null>(null);
+  const replayWasActiveRef = useRef(false);
 
   const boardWrapRef = useRef<HTMLDivElement | null>(null);
   const aiHandRef = useRef<HTMLDivElement | null>(null);
@@ -137,6 +210,168 @@ export function useChessGame(
     emotion,
     ...EMOTION_PROFILES[emotion],
   };
+
+  // Restore the last board session after mount. Replaying the move list (not
+  // just loading the FEN) keeps undo, PGN export, and opening detection intact.
+  /* eslint-disable react-hooks/exhaustive-deps */
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      const saved = loadSavedGameState();
+      if (saved) {
+        let restored: Chess | null = null;
+        let replayed = true;
+        try {
+          restored = new Chess(saved.startFen);
+          for (const move of saved.moves) {
+            restored.move({
+              from: move.from as Square,
+              to: move.to as Square,
+              promotion: move.promotion as
+                | "q"
+                | "r"
+                | "b"
+                | "n"
+                | undefined,
+            });
+          }
+          if (!sameBoardPosition(restored.fen(), saved.fen)) replayed = false;
+        } catch {
+          replayed = false;
+        }
+        if (!replayed) {
+          try {
+            restored = new Chess(saved.fen);
+          } catch {
+            restored = null;
+          }
+        }
+        if (restored) {
+          chessRef.current = restored;
+          // If the saved move list does not reproduce the saved FEN, the old
+          // baseline is unusable. Rebase future history on the restored board
+          // instead of re-saving a permanently mismatched start position.
+          gameStartFenRef.current = replayed ? saved.startFen : restored.fen();
+          setGamePosition(restored.fen());
+          setMoveHistory(replayed ? computeMoveNumbers(saved.moves) : []);
+          if (
+            replayed &&
+            saved.moves.length === 0 &&
+            saved.fen !== saved.startFen
+          ) {
+            // Older 3D/voice sessions advanced the board without recording
+            // moves. Rebuild the sidebar from the chess history after mount.
+            window.setTimeout(() => syncHistoryFromChess(), 0);
+          }
+          setGameOutcome(saved.outcome);
+          setStatusMessage(saved.statusMessage);
+          setBotRemark(saved.botRemark);
+          setLastBotMove(saved.lastBotMove);
+          setSelectedSquare(null);
+          setLegalMoveTargets([]);
+          setPendingPromotion(null);
+          setHintMove(null);
+          setEvaluation(null);
+          setRestoredGameOutcome(saved.outcome);
+          const resumeFen = restored.fen();
+          if (
+            saved.outcome === "active" &&
+            restored.turn() === "b" &&
+            !restoredBotTurnRef.current
+          ) {
+            restoredBotTurnRef.current = true;
+            window.setTimeout(() => void triggerBotTurn(resumeFen), 0);
+          }
+        }
+      }
+      setGameHydrated(true);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+  /* eslint-enable react-hooks/exhaustive-deps */
+
+  // Persist the live board session after hydration. Debounced because status
+  // text and engine remarks can change several times within one move.
+  useEffect(() => {
+    if (!gameHydrated || activeTab === "replay") return;
+    const timer = window.setTimeout(() => {
+      try {
+        const snapshot: SavedGameState = {
+          version: 1,
+          startFen: gameStartFenRef.current,
+          fen: gamePosition,
+          moves: moveHistory,
+          outcome: gameOutcome,
+          statusMessage,
+          botRemark,
+          lastBotMove,
+          savedAt: Date.now(),
+        };
+        window.localStorage.setItem(
+          GAME_STATE_STORAGE_KEY,
+          JSON.stringify(snapshot),
+        );
+      } catch {
+        // Storage unavailable — the session still works in memory.
+      }
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [
+    gameHydrated,
+    activeTab,
+    gamePosition,
+    moveHistory,
+    gameOutcome,
+    statusMessage,
+    botRemark,
+    lastBotMove,
+  ]);
+
+  // Replay temporarily swaps the shared Chess instance for a historical board.
+  // Keep the live session safe so leaving replay (or refreshing out of it) never
+  // replaces the real game with a replay position.
+  useEffect(() => {
+    if (activeTab === "replay" && !replayWasActiveRef.current) {
+      replayLiveSnapshotRef.current = {
+        startFen: gameStartFenRef.current,
+        fen: gamePosition,
+        moves: moveHistory,
+        outcome: gameOutcome,
+        statusMessage,
+        botRemark,
+        lastBotMove,
+      };
+    } else if (activeTab !== "replay" && replayWasActiveRef.current) {
+      const snapshot = replayLiveSnapshotRef.current;
+      replayLiveSnapshotRef.current = null;
+      if (snapshot) {
+        try {
+          chessRef.current = new Chess(snapshot.fen);
+          gameStartFenRef.current = snapshot.startFen;
+          setGamePosition(snapshot.fen);
+          setMoveHistory(computeMoveNumbers(snapshot.moves));
+          setGameOutcome(snapshot.outcome);
+          setStatusMessage(snapshot.statusMessage);
+          setBotRemark(snapshot.botRemark);
+          setLastBotMove(snapshot.lastBotMove);
+          setSelectedSquare(null);
+          setLegalMoveTargets([]);
+          setPendingPromotion(null);
+          setHintMove(null);
+        } catch {
+          // Corrupt snapshot — leave the current board untouched.
+        }
+      }
+    }
+    replayWasActiveRef.current = activeTab === "replay";
+  }, [
+    activeTab,
+    gamePosition,
+    moveHistory,
+    gameOutcome,
+    statusMessage,
+    botRemark,
+    lastBotMove,
+  ]);
 
   /** Append a played move to reactive history, tagging it with provenance. */
   function appendHistoryMove(
@@ -167,9 +402,60 @@ export function useChessGame(
     );
   }
 
+  /**
+   * The 3D Arena commits player moves directly to the shared Chess instance.
+   * Mirror that transaction into React state so persistence, replay, and the
+   * move list never drift from the board.
+   */
+  function recordExternalPlayerMove(now: number = Date.now()): string | null {
+    if (activeTab === "replay") return null;
+    const chess = chessRef.current;
+    const history = chess.history({ verbose: true });
+    const last = history[history.length - 1];
+    if (!last) return null;
+    const nextFen = chess.fen();
+    const uci = `${last.from}${last.to}${last.promotion ?? ""}`;
+    setGamePosition(nextFen);
+    setMoveHistory((previous) => {
+      const prior = previous[previous.length - 1];
+      if (prior && prior.uci === uci && prior.fen === nextFen) return previous;
+      return computeMoveNumbers([
+        ...previous,
+        toProvenancedMove(last, nextFen, playerMoveProvenance(now)),
+      ]);
+    });
+    setSelectedSquare(null);
+    setLegalMoveTargets([]);
+    setPendingPromotion(null);
+    setHintMove(null);
+    return nextFen;
+  }
+
   /** Replace the whole history (training start, reset, replay). */
   function replaceHistory(moves: ProvenancedMove[]) {
     setMoveHistory(computeMoveNumbers(moves));
+  }
+
+  /** Park a finished game's move list for optional analysis in Progress. */
+  function queueFinishedGame(chess: Chess, outcome: string) {
+    if (chess.history().length === 0) return;
+    queueUnanalyzedGame({
+      id: `game-${gameIdRef.current}-${Date.now()}`,
+      finishedAt: Date.now(),
+      outcome,
+      playerColor: "w",
+      movesSan: chess.history(),
+    });
+  }
+
+  /** Stop any in-flight engine work when a game is resigned or drawn. */
+  function stopBotForGameEnd() {
+    gameIdRef.current += 1;
+    botRequestControllerRef.current?.abort(new Error("Game ended"));
+    botRequestControllerRef.current = null;
+    liveAiTurnInFlightRef.current = false;
+    setLiveAiAnimating(false);
+    setIsBotThinking(false);
   }
 
   function updateGameOutcome(chess: Chess) {
@@ -177,19 +463,16 @@ export function useChessGame(
       setGameOutcome("active");
       return false;
     }
-    queueUnanalyzedGame({
-      id: `game-${gameIdRef.current}-${Date.now()}`,
-      finishedAt: Date.now(),
-      outcome: chess.isCheckmate()
+    queueFinishedGame(
+      chess,
+      chess.isCheckmate()
         ? chess.turn() === "w"
           ? "black wins"
           : "white wins"
         : chess.isStalemate()
           ? "stalemate"
           : "draw",
-      playerColor: "w",
-      movesSan: chess.history(),
-    });
+    );
     if (chess.isCheckmate()) {
       setGameOutcome("checkmate");
       setStatusMessage("Checkmate. Game over.");
@@ -208,6 +491,48 @@ export function useChessGame(
     setGameOutcome("gameover");
     setStatusMessage("Game over.");
     return true;
+  }
+
+  /** Concede the current game. Keeps the move list for review/replay. */
+  function resignGame() {
+    if (gameOutcome !== "active") return;
+    const chess = chessRef.current;
+    stopBotForGameEnd();
+    queueFinishedGame(chess, "black wins");
+    setGameOutcome("resigned");
+    setStatusMessage("You resigned. Sentio wins this one.");
+    setBotRemark(
+      "Respect for calling it early. Review the game and come back stronger.",
+    );
+  }
+
+  /**
+   * Offer a draw. Sentio accepts when it is not clearly winning (or when the
+   * player has earned a level position); a dominant engine plays on.
+   */
+  function offerDraw() {
+    if (gameOutcome !== "active" || isBotThinking) return;
+    const chess = chessRef.current;
+    if (chess.isGameOver() || chess.turn() !== "w") return;
+
+    if (chess.history().length < 8) {
+      setStatusMessage("Sentio: let's play a few more moves first.");
+      setBotRemark("A draw this early? Give me a game first.");
+      return;
+    }
+
+    const botEval = evaluateMaterial(chess, "b");
+    if (botEval > 120) {
+      setStatusMessage("Sentio declined the draw. It likes its position.");
+      setBotRemark("I decline. The position is too promising.");
+      return;
+    }
+
+    stopBotForGameEnd();
+    queueFinishedGame(chess, "draw");
+    setGameOutcome("draw");
+    setStatusMessage("Draw agreed. A fair split.");
+    setBotRemark("A fair result. Well played.");
   }
 
   function runLiveAiMove() {
@@ -423,6 +748,10 @@ export function useChessGame(
       completedDepth = diag?.completedDepth;
       nodesVisited = diag?.nodesVisited;
       cacheHit = diag?.cacheHit ?? false;
+      if (diag?.fallbackUsed) {
+        fallbackUsed = true;
+        fallbackReason = fallbackReason || "Using the local JS engine fallback.";
+      }
       if (diag?.searchTimeMs != null) searchTimeMs = diag.searchTimeMs;
 
       uciMove = data.botMove ?? null;
@@ -443,6 +772,9 @@ export function useChessGame(
         : error instanceof Error
           ? error.message
           : "Engine communication failure.";
+      engineId = "sentio-js";
+      engineName = "Sentio (local fallback)";
+      algorithm = "minimax";
       const m = localBotMove(chessRef.current);
       if (m) uciMove = m.from + m.to;
       if (!wasAbort) {
@@ -509,6 +841,9 @@ export function useChessGame(
       } catch {
         fallbackUsed = true;
         fallbackReason = "Engine returned an illegal move.";
+        engineId = "sentio-js";
+        engineName = "Sentio (local fallback)";
+        algorithm = "minimax";
         const m = localBotMove(chess);
         if (m) {
           const fallbackMove = chess.move({ from: m.from, to: m.to });
@@ -596,6 +931,7 @@ export function useChessGame(
     promotion: "q" | "r" | "b" | "n",
     now: number,
   ) {
+    if (gameOutcome !== "active") return false;
     const chess = chessRef.current;
     try {
       if (chess.turn() !== "w") return false;
@@ -634,6 +970,9 @@ export function useChessGame(
       setStatusMessage(`You played ${from}-${to}.`);
       appendHistoryMove(move, nextFen, playerMoveProvenance(now));
 
+      const reward = judgeMoveReward(move, chess);
+      if (reward) onMoveReward?.(reward);
+
       if (updateGameOutcome(chess)) {
         return true;
       }
@@ -646,6 +985,7 @@ export function useChessGame(
   }
 
   function applyMove(from: string, to: string, now: number) {
+    if (gameOutcome !== "active") return false;
     const chess = chessRef.current;
     if (chess.turn() !== "w") return false;
 
@@ -667,6 +1007,7 @@ export function useChessGame(
   }
 
   function undoMovePair() {
+    if (gameOutcome !== "active") return;
     const chess = chessRef.current;
     const historyLength = chess.history().length;
     if (historyLength === 0) return;
@@ -762,7 +1103,7 @@ export function useChessGame(
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [gameOutcome]);
   /* eslint-enable react-hooks/exhaustive-deps */
 
   function handleSquareClick(square: string, now: number) {
@@ -943,6 +1284,7 @@ export function useChessGame(
           {
             id,
             label: `Game ${replayCounterRef.current - 1} · ${completedMoves.length} plies`,
+            startFen: gameStartFenRef.current,
             moves: completedMoves,
           },
           ...previous,
@@ -958,8 +1300,10 @@ export function useChessGame(
     setHintMove(null);
     const newChess = new Chess();
     chessRef.current = newChess;
+    gameStartFenRef.current = newChess.fen();
     setGamePosition(newChess.fen());
     setGameOutcome("active");
+    setRestoredGameOutcome(null);
     setLastBotMove(null);
     setSelectedSquare(null);
     setLegalMoveTargets([]);
@@ -982,6 +1326,52 @@ export function useChessGame(
     moveHistoryRef.current = moveHistory;
   }, [moveHistory]);
 
+  /**
+   * Rebuild the reactive move list after a component mutates `chessRef`
+   * directly (3D Arena, voice moves, live AI). Those paths bypass
+   * `appendHistoryMove`, so the board advances while the sidebar stays empty.
+   * Existing rows keep their original provenance; newly discovered moves are
+   * tagged as player moves (white) or unknown engine moves (black).
+   */
+  function syncHistoryFromChess(): void {
+    const verbose = chessRef.current.history({ verbose: true });
+    const replay = new Chess(gameStartFenRef.current);
+    const rebuilt: ProvenancedMove[] = [];
+
+    for (const move of verbose) {
+      try {
+        replay.move({
+          from: move.from,
+          to: move.to,
+          promotion: move.promotion,
+        });
+      } catch {
+        break;
+      }
+
+      const existing = moveHistoryRef.current[rebuilt.length];
+      const unchanged =
+        existing &&
+        existing.from === move.from &&
+        existing.to === move.to &&
+        existing.san === move.san;
+
+      rebuilt.push(
+        unchanged
+          ? existing
+          : toProvenancedMove(
+              move,
+              replay.fen(),
+              move.color === "w"
+                ? playerMoveProvenance()
+                : unknownMoveProvenance(),
+            ),
+      );
+    }
+
+    setMoveHistory(computeMoveNumbers(rebuilt));
+  }
+
   function startTrainingGame(fen: string): void {
     if (!fen) return;
     let chess: Chess;
@@ -996,6 +1386,7 @@ export function useChessGame(
     );
     botRequestControllerRef.current = null;
     chessRef.current = chess;
+    gameStartFenRef.current = chess.fen();
     clearExternalTelemetry();
     botMoveAtRef.current = 0;
     replaceHistory([]);
@@ -1007,6 +1398,7 @@ export function useChessGame(
     setBackendEngineProfile(null);
     setWorkspaceTab("board");
     setGamePosition(chess.fen());
+    setRestoredGameOutcome(null);
     updateGameOutcome(chess);
     setStatusMessage("Training position loaded. You're up!");
   }
@@ -1079,6 +1471,9 @@ export function useChessGame(
     legalMoveTargets,
     pendingPromotion,
     gameOutcome,
+    gameHydrated,
+    gameStartFen: gameStartFenRef.current,
+    restoredGameOutcome,
     statusMessage,
     hintMove,
     isHintLoading,
@@ -1095,6 +1490,8 @@ export function useChessGame(
     moveHistory,
     moveHistoryRef,
     replaceHistory,
+    syncHistoryFromChess,
+    recordExternalPlayerMove,
     chessRef,
     lastMoveTimestampRef,
     boardWrapRef,
@@ -1122,6 +1519,8 @@ export function useChessGame(
     handleSquareClick,
     executeCoachMove,
     playCoachMoveWithHand,
+    resignGame,
+    offerDraw,
     resetGame,
     startTrainingGame,
     savedReplayGames,

@@ -3,7 +3,8 @@ FROM python:3.13-slim
 WORKDIR /backend
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    wget && \
+    wget \
+    swi-prolog-nox && \
     rm -rf /var/lib/apt/lists/*
 
 COPY backend/requirements.txt .
@@ -16,6 +17,9 @@ RUN wget -q https://github.com/official-stockfish/Stockfish/releases/download/sf
     chmod +x /backend/stockfish
 
 COPY backend/main.py /backend/main.py
+COPY backend/prolog_reasoning.py /backend/prolog_reasoning.py
+COPY backend/swipl_runtime.py /backend/swipl_runtime.py
+COPY prolog /prolog
 
 EXPOSE 8000
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -57,6 +57,17 @@ describe("emotion fusion - disambiguating the weak facial signals", () => {
     expect(["calm", "neutral"]).toContain(emotion);
   });
 
+  it("does not promote focus over strong negative affect", () => {
+    const base = facial({ fearful: 0.5, surprised: 0.2, neutral: 0.3 });
+    const { scores, notes } = fuseEmotion(base, {
+      ...quiet,
+      thinkTimeMs: FUSION_WEIGHTS.longThinkMs + 100,
+      lastMoveEvalLossCp: 20,
+    });
+    expect(notes.some((note) => note.includes("focused"))).toBe(false);
+    expect(scores.focused).toBeCloseTo(base.focused, 5);
+  });
+
   it("a long think that followed a blunder does not count as focus", () => {
     const base = facial({ neutral: 0.5, surprised: 0.2, sad: 0.25 });
     const { emotion } = fuseEmotion(base, {

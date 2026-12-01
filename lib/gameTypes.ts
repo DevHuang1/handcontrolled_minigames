@@ -14,7 +14,13 @@ export type EngineProfile = {
   moveQuality?: string;
 };
 
-export type GameOutcome = "active" | "checkmate" | "stalemate" | "draw" | "gameover";
+export type GameOutcome =
+  | "active"
+  | "checkmate"
+  | "stalemate"
+  | "draw"
+  | "resigned"
+  | "gameover";
 export type CoachLlmConnection =
   | "checking"
   | "connected"

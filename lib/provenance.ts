@@ -118,6 +118,9 @@ export function provenanceSummary(provenance: MoveProvenance): string {
     parts.push(engine);
   } else if (provenance.algorithm) {
     parts.push(provenance.algorithm);
+  } else if (provenance.engineId) {
+    // The engine id is the stable fingerprint when no display name exists.
+    parts.push(provenance.engineId);
   }
   if (provenance.profile) parts.push(provenance.profile);
   if (provenance.elo != null) parts.push(`${provenance.elo} ELO`);

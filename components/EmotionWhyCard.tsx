@@ -34,20 +34,20 @@ function Circumplex({ valence, arousal }: { valence: number; arousal: number }) 
       aria-label={`Reading at valence ${valence.toFixed(2)}, arousal ${arousal.toFixed(2)}`}
     >
       {/* quadrant grid */}
-      <line x1={W / 2} y1={4} x2={W / 2} y2={H - 4} stroke="currentColor" strokeWidth="0.3" className="text-zinc-700 light:text-slate-400" />
-      <line x1={6} y1={H / 2} x2={W - 6} y2={H / 2} stroke="currentColor" strokeWidth="0.3" className="text-zinc-700 light:text-slate-400" />
-      <text x={W - 8} y={H - 1} fontSize="4" textAnchor="end" className="fill-zinc-500 light:fill-slate-500">valence +</text>
-      <text x={W - 8} y={7} fontSize="4" textAnchor="end" className="fill-zinc-500 light:fill-slate-500">arousal +</text>
+      <line x1={W / 2} y1={4} x2={W / 2} y2={H - 4} stroke="currentColor" strokeWidth="0.3" className="text-zinc-700 light:text-stone-500" />
+      <line x1={6} y1={H / 2} x2={W - 6} y2={H / 2} stroke="currentColor" strokeWidth="0.3" className="text-zinc-700 light:text-stone-500" />
+      <text x={W - 8} y={H - 1} fontSize="4" textAnchor="end" className="fill-zinc-500 light:fill-stone-600">valence +</text>
+      <text x={W - 8} y={7} fontSize="4" textAnchor="end" className="fill-zinc-500 light:fill-stone-600">arousal +</text>
 
       {/* emotion prototypes */}
       {Object.entries(VALENCE_AROUSAL_PROTOTYPES).map(([label, proto]) => (
         <g key={label}>
-          <circle cx={px(proto.valence)} cy={py(proto.arousal)} r={1.6} className="fill-zinc-600 light:fill-slate-500" />
+          <circle cx={px(proto.valence)} cy={py(proto.arousal)} r={1.6} className="fill-zinc-600 light:fill-stone-600" />
           <text
             x={px(proto.valence) + 2.4}
             y={py(proto.arousal) + 1.5}
             fontSize="3.6"
-            className="fill-zinc-500 light:fill-slate-500"
+            className="fill-zinc-500 light:fill-stone-600"
           >
             {label}
           </text>
@@ -55,8 +55,8 @@ function Circumplex({ valence, arousal }: { valence: number; arousal: number }) 
       ))}
 
       {/* live reading */}
-      <circle cx={px(valence)} cy={py(arousal)} r={2.6} className="fill-amber-400 animate-pulse" />
-      <circle cx={px(valence)} cy={py(arousal)} r={4.4} fill="none" className="stroke-amber-400/60" strokeWidth="0.6" />
+      <circle cx={px(valence)} cy={py(arousal)} r={2.6} className="fill-amber-400 animate-pulse light:fill-amber-600" />
+      <circle cx={px(valence)} cy={py(arousal)} r={4.4} fill="none" className="stroke-amber-400/60 light:stroke-amber-600/60" strokeWidth="0.6" />
     </svg>
   );
 }
@@ -75,10 +75,10 @@ export default function EmotionWhyCard({
       : null;
 
   return (
-    <Card className="mt-3 w-full border-amber-500/25 bg-zinc-950/70 light:border-amber-300 light:bg-slate-100/80">
+    <Card className="w-full border-amber-500/25 bg-zinc-950/60 light:border-amber-300/80 light:bg-[#fffbef]/80">
       <CardContent className="p-3">
         <div className="mb-2 flex items-center justify-between">
-          <span className="font-mono text-[10px] uppercase tracking-wider text-amber-400 light:text-amber-700">
+          <span className="font-mono text-[10px] uppercase tracking-wider text-amber-400 light:text-amber-800">
             Why {emotion}?
           </span>
           <Badge variant="muted" className="text-[10px]">
@@ -87,7 +87,7 @@ export default function EmotionWhyCard({
         </div>
 
         {!frame || !explanation ? (
-          <p className="text-[11px] text-zinc-500 light:text-slate-500">
+          <p className="text-[11px] text-zinc-500 light:text-stone-600">
             Looking for a face in the camera feed…
           </p>
         ) : (
@@ -95,7 +95,7 @@ export default function EmotionWhyCard({
             {reading && <Circumplex {...reading} />}
 
             {explanation.reading && (
-              <p className="mb-2 font-mono text-[10px] text-zinc-400 light:text-slate-600">
+              <p className="mb-2 font-mono text-[10px] text-zinc-400 light:text-stone-700">
                 {explanation.reading}
               </p>
             )}
@@ -106,9 +106,9 @@ export default function EmotionWhyCard({
                 {explanation.signals.map((signal) => (
                   <div
                     key={signal}
-                    className="flex items-center gap-1.5 font-mono text-[10px] text-zinc-300 light:text-slate-700"
+                    className="flex items-center gap-1.5 font-mono text-[10px] text-zinc-300 light:text-stone-800"
                   >
-                    <span className="h-1 w-1 shrink-0 rounded-full bg-amber-400" />
+                    <span className="h-1 w-1 shrink-0 rounded-full bg-amber-400 light:bg-amber-600" />
                     {signal}
                   </div>
                 ))}
@@ -117,8 +117,8 @@ export default function EmotionWhyCard({
 
             {/* Gameplay fusion boosts on top of the face signal. */}
             {frame.fusionNotes.length > 0 && (
-              <div className="mt-2 border-t border-zinc-800/70 pt-2 light:border-slate-300">
-                <p className="mb-1 font-mono text-[9px] uppercase tracking-wider text-zinc-500 light:text-slate-500">
+              <div className="mt-2 border-t border-zinc-800/70 pt-2 light:border-stone-300">
+                <p className="mb-1 font-mono text-[9px] uppercase tracking-wider text-zinc-500 light:text-stone-600">
                   Game telemetry adjustments
                 </p>
                 {frame.fusionNotes.map((note) => (
@@ -126,16 +126,17 @@ export default function EmotionWhyCard({
                     key={note}
                     className="flex items-center gap-1.5 font-mono text-[10px] text-amber-300/90 light:text-amber-800"
                   >
-                    <span className="h-1 w-1 shrink-0 rounded-full bg-amber-400" />
+                    <span className="h-1 w-1 shrink-0 rounded-full bg-amber-400 light:bg-amber-600" />
                     {note}
                   </div>
                 ))}
               </div>
             )}
 
-            <p className="mt-2 border-t border-zinc-800/70 pt-2 font-mono text-[9px] leading-relaxed text-zinc-500 light:border-slate-300 light:text-slate-500">
+            <p className="mt-2 border-t border-zinc-800/70 pt-2 font-mono text-[9px] leading-relaxed text-zinc-500 light:border-stone-300 light:text-stone-600">
               Soft score bars in the telemetry panel below show the full
-              evidence; the top score wins after a 3-sample smoothing window.
+              evidence. Readings are calibrated against your resting face and
+              smoothed over time before the top score wins.
             </p>
           </>
         )}

@@ -138,6 +138,25 @@ export function pickEmotion(scores: EmotionScores): EmotionLabel {
   return best;
 }
 
+/**
+ * Hysteresis for live webcam readings: keep the current label unless another
+ * emotion leads by `margin` (relative). Without this, two nearly equal scores
+ * flip the displayed emotion every frame even though the face barely moved.
+ */
+export function pickStableEmotion(
+  scores: EmotionScores,
+  previous: EmotionLabel | null,
+  margin = 0.1,
+): EmotionLabel {
+  const best = pickEmotion(scores);
+  if (!previous || best === previous) return best;
+
+  const bestScore = scores[best] ?? 0;
+  const previousScore = scores[previous] ?? 0;
+  if (bestScore <= 0) return previous;
+  return bestScore > previousScore * (1 + margin) ? best : previous;
+}
+
 /** Convenience wrapper: classify raw expression probabilities directly. */
 export function classifyEmotion(input: Partial<Record<string, number>> | null | undefined): {
   emotion: EmotionLabel;

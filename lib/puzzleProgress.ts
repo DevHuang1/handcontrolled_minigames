@@ -2,7 +2,8 @@
  * Unified profile XP / leveling economy for the Training Arena.
  *
  * XP sources: puzzle solves (scaled by rating band × streak × no-hint
- * bonus), lesson completions, and analyzed games. Levels follow chess.com-
+ * bonus), lesson completions, analyzed games, completed games (win/draw/loss),
+ * and great/brilliant moves played on the board. Levels follow chess.com-
  * style tiers; each level raises the max puzzle rating served. Persisted to
  * localStorage under "sentio-puzzle-progress-v1".
  */
@@ -29,6 +30,15 @@ export type PuzzleProgress = {
   reviewLessonIds: string[];
   quizTotals: QuizTotals;
   gamesAnalyzed: number;
+  /** Rewarded in-game moves (great + brilliant). */
+  greatMoves: number;
+  /** Subset of greatMoves that earned the top tier. */
+  brilliantMoves: number;
+  gamesPlayed: number;
+  gamesWon: number;
+  gamesDrawn: number;
+  gamesLost: number;
+  gamesResigned: number;
 };
 
 export type LessonMastery = {
@@ -142,6 +152,138 @@ export function maxRatingForLevel(level: number): number {
   return Math.min(2200, 800 + level * 90);
 }
 
+/** Total puzzles solved across every tactical theme. */
+export function puzzleSolveCount(
+  progress: Pick<PuzzleProgress, "themeStats">,
+): number {
+  return Object.values(progress.themeStats).reduce(
+    (total, stats) => total + stats.solved,
+    0,
+  );
+}
+
+export type Achievement = {
+  id: string;
+  title: string;
+  description: string;
+  icon: string;
+  progress: number;
+  target: number;
+  unlocked: boolean;
+};
+
+type AchievementDef = Omit<Achievement, "progress" | "unlocked"> & {
+  measure: (progress: PuzzleProgress) => number;
+};
+
+/**
+ * Derived trophy cabinet. Achievements are computed from stored stats rather
+ * than persisted separately, so they migrate for free and can never drift out
+ * of sync with the actual progress numbers.
+ */
+const ACHIEVEMENT_DEFS: readonly AchievementDef[] = [
+  {
+    id: "first_steps",
+    title: "First Steps",
+    description: "Solve a puzzle or complete a quiz.",
+    icon: "🌱",
+    target: 1,
+    measure: (progress) =>
+      puzzleSolveCount(progress) + progress.quizTotals.solved,
+  },
+  {
+    id: "hot_streak",
+    title: "Hot Streak",
+    description: "Reach a 5-solve streak.",
+    icon: "🔥",
+    target: 5,
+    measure: (progress) => progress.bestStreak,
+  },
+  {
+    id: "tactician",
+    title: "Tactician",
+    description: "Solve 25 puzzles.",
+    icon: "🧩",
+    target: 25,
+    measure: (progress) => puzzleSolveCount(progress),
+  },
+  {
+    id: "great_moves",
+    title: "Great Moves",
+    description: "Play 10 rewarded great moves.",
+    icon: "⚡",
+    target: 10,
+    measure: (progress) => progress.greatMoves,
+  },
+  {
+    id: "brilliant_mind",
+    title: "Brilliant Mind",
+    description: "Play 3 brilliant moves.",
+    icon: "💎",
+    target: 3,
+    measure: (progress) => progress.brilliantMoves,
+  },
+  {
+    id: "winner",
+    title: "Winner",
+    description: "Win a game against Sentio.",
+    icon: "🏆",
+    target: 1,
+    measure: (progress) => progress.gamesWon,
+  },
+  {
+    id: "peacemaker",
+    title: "Peacemaker",
+    description: "Draw a game against Sentio.",
+    icon: "🤝",
+    target: 1,
+    measure: (progress) => progress.gamesDrawn,
+  },
+  {
+    id: "scholar",
+    title: "Scholar",
+    description: "Master 5 training positions.",
+    icon: "📚",
+    target: 5,
+    measure: (progress) => progress.lessonsCompleted.length,
+  },
+  {
+    id: "quiz_ace",
+    title: "Quiz Ace",
+    description: "Solve 10 quizzes on the first try.",
+    icon: "🎯",
+    target: 10,
+    measure: (progress) => progress.quizTotals.firstTrySolved,
+  },
+  {
+    id: "marathoner",
+    title: "Marathoner",
+    description: "Score 10+ in Puzzle Rush.",
+    icon: "⏱️",
+    target: 10,
+    measure: (progress) => progress.bestScores.rush,
+  },
+];
+
+/** Achievement definitions with the player's current progress filled in. */
+export function achievementsFor(progress: PuzzleProgress): Achievement[] {
+  return ACHIEVEMENT_DEFS.map((definition) => {
+    const current = Math.max(
+      0,
+      Math.min(definition.target, definition.measure(progress)),
+    );
+    return {
+      id: definition.id,
+      title: definition.title,
+      description: definition.description,
+      icon: definition.icon,
+      progress: current,
+      target: definition.target,
+      unlocked: current >= definition.target,
+    };
+  });
+}
+
 export function emptyProgress(): PuzzleProgress {
   return {
     xp: 0,
@@ -157,6 +299,13 @@ export function emptyProgress(): PuzzleProgress {
     reviewLessonIds: [],
     quizTotals: { attempted: 0, solved: 0, firstTrySolved: 0, hintsUsed: 0 },
     gamesAnalyzed: 0,
+    greatMoves: 0,
+    brilliantMoves: 0,
+    gamesPlayed: 0,
+    gamesWon: 0,
+    gamesDrawn: 0,
+    gamesLost: 0,
+    gamesResigned: 0,
   };
 }
 
@@ -289,7 +438,19 @@ export function markPuzzleSolved(
 
 export const LESSON_XP = 40;
 export const ANALYSIS_XP = 15;
-export const GAME_WIN_XP = 25;
+export const GAME_WIN_XP = 30;
+export const GAME_DRAW_XP = 15;
+export const GAME_LOSS_XP = 5;
+export const GAME_RESIGN_XP = 0;
+
+export type GameResult = "win" | "draw" | "loss" | "resign";
+
+/** XP for in-game tactical highlights, detected by lib/moveRewards.ts. */
+export const GREAT_MOVE_XP = {
+  great: 8,
+  brilliant: 15,
+} as const;
+export type GreatMoveTier = keyof typeof GREAT_MOVE_XP;
 
 /** First completion of a lesson grants bonus XP; repeats are free. */
 export function completeLesson(
@@ -380,14 +541,63 @@ export function recordAnalyzedGame(previous: PuzzleProgress): SolveOutcome {
   };
 }
 
-/** Winning a board game grants XP toward the overall training level. */
-export function recordGameWin(previous: PuzzleProgress): SolveOutcome {
-  const progress: PuzzleProgress = { ...previous };
+/**
+ * Bank the result of a board game. Draws and losses still grant a small
+ * completion reward; resignation is sportsmanlike but earns no XP so the
+ * fastest path to levels stays on the board.
+ */
+export function recordGameResult(
+  previous: PuzzleProgress,
+  result: GameResult,
+): SolveOutcome {
+  const xpByResult: Record<GameResult, number> = {
+    win: GAME_WIN_XP,
+    draw: GAME_DRAW_XP,
+    loss: GAME_LOSS_XP,
+    resign: GAME_RESIGN_XP,
+  };
+  const progress: PuzzleProgress = {
+    ...previous,
+    gamesPlayed: previous.gamesPlayed + 1,
+    gamesWon: previous.gamesWon + (result === "win" ? 1 : 0),
+    gamesDrawn: previous.gamesDrawn + (result === "draw" ? 1 : 0),
+    gamesLost:
+      previous.gamesLost + (result === "loss" || result === "resign" ? 1 : 0),
+    gamesResigned: previous.gamesResigned + (result === "resign" ? 1 : 0),
+  };
+  const gained = xpByResult[result];
   const beforeLevel = levelFromXp(progress.xp);
-  progress.xp += GAME_WIN_XP;
+  progress.xp += gained;
   return {
     progress,
-    xpGained: GAME_WIN_XP,
+    xpGained: gained,
+    leveledUp: levelFromXp(progress.xp) > beforeLevel,
+  };
+}
+
+/** Winning a board game grants XP toward the overall training level. */
+export function recordGameWin(previous: PuzzleProgress): SolveOutcome {
+  return recordGameResult(previous, "win");
+}
+
+/** Reward a great or brilliant move played on the board. */
+export function recordGreatMove(
+  previous: PuzzleProgress,
+  tier: GreatMoveTier,
+  amount: number = GREAT_MOVE_XP[tier],
+): SolveOutcome {
+  const progress: PuzzleProgress = {
+    ...previous,
+    greatMoves: previous.greatMoves + 1,
+    brilliantMoves:
+      previous.brilliantMoves + (tier === "brilliant" ? 1 : 0),
+  };
+  const gained = Math.max(0, Math.round(amount));
+  const beforeLevel = levelFromXp(progress.xp);
+  progress.xp += gained;
+  return {
+    progress,
+    xpGained: gained,
     leveledUp: levelFromXp(progress.xp) > beforeLevel,
   };
 }

@@ -1,16 +1,16 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { detectScriptLanguage } from "@/lib/burmese";
+import dynamic from "next/dynamic";
 import type { Chess } from "chess.js";
 import type { ChatMessage, CoachLlmConnection, EngineProfile } from "@/lib/gameTypes";
 import { useSidebarPreferences, type SidebarTab } from "@/hooks/useSidebarPreferences";
+import { SIDEBAR_TABS, sidebarTabMeta } from "@/lib/sidebarTabs";
 import benchmarkReport from "@/benchmarks/search-benchmark.json";
 import GameInfo, { type GameInfoMove } from "@/components/GameInfo";
 import OverflowMenu from "@/components/OverflowMenu";
 import VoiceCoachControl from "@/components/VoiceCoachControl";
-import SpeechTab from "@/components/SpeechTab";
-import LogicianPanel from "@/components/LogicianPanel";
-import BenchmarkTab from "@/components/BenchmarkTab";
 import CollapsedControllerRail from "@/components/CollapsedControllerRail";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -26,12 +26,36 @@ import {
   controllerFloatIn,
 } from "@/lib/animations";
 
+function TabLoading({ label }: { label: string }) {
+  return (
+    <div className="flex flex-1 items-center justify-center p-6 text-xs text-zinc-500 light:text-stone-600">
+      Loading {label}…
+    </div>
+  );
+}
+
+// Each controller tab is only mounted when selected. Splitting them keeps the
+// speech parser, Prolog client, and benchmark table out of the initial board
+// bundle; the fallback is a lightweight inline label.
+const SpeechTab = dynamic(() => import("@/components/SpeechTab"), {
+  ssr: false,
+  loading: () => <TabLoading label="speech controls" />,
+});
+const LogicianPanel = dynamic(() => import("@/components/LogicianPanel"), {
+  ssr: false,
+  loading: () => <TabLoading label="rule-based advice" />,
+});
+const BenchmarkTab = dynamic(() => import("@/components/BenchmarkTab"), {
+  ssr: false,
+  loading: () => <TabLoading label="benchmarks" />,
+});
+
 export interface ControllerPanelProps {
   // Shared tab state
   activeTab: SidebarTab;
   setActiveTab: (tab: SidebarTab) => void;
-  workspaceTab: "board" | "train";
-  setWorkspaceTab: (tab: "board" | "train") => void;
+  workspaceTab: "board" | "aiLab" | "train";
+  setWorkspaceTab: (tab: "board" | "aiLab" | "train") => void;
 
   // Game state
   chessRef: React.MutableRefObject<Chess>;
@@ -59,6 +83,8 @@ export interface ControllerPanelProps {
   isCoachThinking: boolean;
   coachMode: "groq" | "llm";
   setCoachMode: (mode: "groq" | "llm") => void;
+  coachReplyLang?: "en" | "my";
+  setCoachReplyLang?: (lang: "en" | "my") => void;
   coachLlmConnection: CoachLlmConnection;
   coachLlmDetail: string;
   groqAvailable: boolean;
@@ -79,6 +105,14 @@ export interface ControllerPanelProps {
 
   // Speech tab
   onSpeechMoveExecuted: () => void;
+
+  // Logician tab
+  onPlayBookMove: (uci: string) => void;
+
+  // Game controls
+  onResign: () => void;
+  onOfferDraw: () => void;
+  onReviewGame: () => void;
 }
 
 export default function ControllerPanel({
@@ -89,7 +123,6 @@ export default function ControllerPanel({
   gamePosition,
   gameOutcome,
   statusMessage,
-  engineProfile,
   isBotThinking,
   openingName,
   canUndo,
@@ -106,6 +139,8 @@ export default function ControllerPanel({
   isCoachThinking,
   coachMode,
   setCoachMode,
+  coachReplyLang = "en",
+  setCoachReplyLang,
   coachLlmConnection,
   coachLlmDetail,
   groqAvailable,
@@ -119,8 +154,63 @@ export default function ControllerPanel({
   setCoachAudioMuted,
   setCoachAutoRead,
   onSpeechMoveExecuted,
+  onPlayBookMove,
+  onResign,
+  onOfferDraw,
+  onReviewGame,
 }: ControllerPanelProps) {
   const chatScrollRef = useRef<HTMLDivElement>(null);
+  const activeTabMeta = sidebarTabMeta(activeTab);
+  const [messageTranslations, setMessageTranslations] = useState<
+    Record<string, { text: string; targetLang: "my" | "en"; showing: boolean }>
+  >({});
+  const [translatingId, setTranslatingId] = useState<string | null>(null);
+  const [translateErrors, setTranslateErrors] = useState<Record<string, string>>({});
+
+  async function handleTranslateMessage(messageId: string, content: string) {
+    const existing = messageTranslations[messageId];
+    if (existing) {
+      setMessageTranslations((prev) => ({
+        ...prev,
+        [messageId]: { ...existing, showing: !existing.showing },
+      }));
+      return;
+    }
+    if (translatingId === messageId) return;
+    setTranslatingId(messageId);
+    setTranslateErrors((prev) => {
+      const next = { ...prev };
+      delete next[messageId];
+      return next;
+    });
+    try {
+      const targetLang = detectScriptLanguage(content) === "my" ? "en" : "my";
+      const response = await fetch("/api/translate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: content, targetLang, domain: "chess" }),
+      });
+      const data = (await response.json()) as {
+        translatedText?: string;
+        detail?: string;
+      };
+      if (!response.ok || !data.translatedText) {
+        throw new Error(data.detail ?? "Translation failed.");
+      }
+      setMessageTranslations((prev) => ({
+        ...prev,
+        [messageId]: { text: data.translatedText!, targetLang, showing: true },
+      }));
+    } catch (error) {
+      setTranslateErrors((prev) => ({
+        ...prev,
+        [messageId]:
+          error instanceof Error ? error.message : "Translation unavailable",
+      }));
+    } finally {
+      setTranslatingId((current) => (current === messageId ? null : current));
+    }
+  }
 
   // Sidebar layout preferences (internal)
   const {
@@ -173,7 +263,7 @@ export default function ControllerPanel({
   return (
     <aside
       ref={asideRef}
-      className={`controller-panel ${controllerDetached ? "controller-floating" : ""} ${controllerExpanded ? (controllerWide ? "controller-panel-wide" : "controller-panel-expanded w-full lg:w-[440px]") : "controller-panel-collapsed w-full lg:w-[72px] px-2"} flex shrink-0 flex-col overflow-hidden border-t border-zinc-800/80 bg-zinc-950/90 p-4 backdrop-blur-md lg:border-t-0 lg:border-l light:border-slate-300 light:bg-white/90`}
+      className={`controller-panel ${controllerDetached ? "controller-floating" : ""} ${controllerExpanded ? (controllerWide ? "controller-panel-wide w-full" : "controller-panel-expanded w-full lg:w-[360px] xl:w-[440px]") : "controller-panel-collapsed w-full px-2 lg:w-[64px] xl:w-[72px]"} flex shrink-0 flex-col overflow-hidden border-t border-zinc-800/80 bg-zinc-950/90 p-4 backdrop-blur-md lg:border-l lg:border-t-0 light:border-stone-300/80`}
       data-controller-expanded={controllerExpanded}
       data-controller-wide={controllerWide}
       data-controller-detached={controllerDetached}
@@ -183,23 +273,26 @@ export default function ControllerPanel({
       >
         {controllerExpanded ? (
           <div className="min-w-0">
-            <h1 className="font-mono text-base font-bold text-amber-400 light:text-amber-700">
-              Game Controller
+            <h1 className="truncate font-mono text-base font-bold text-amber-400 light:text-amber-800">
+              Game Sidebar
             </h1>
-            <p className="text-xs text-zinc-400 light:text-slate-600">
+            <p
+              className="truncate text-xs text-zinc-400 light:text-stone-700"
+              title={statusMessage}
+            >
               {statusMessage}
             </p>
           </div>
         ) : (
           <span
-            className="font-mono text-lg font-bold text-amber-400 light:text-amber-700"
+            className="font-mono text-lg font-bold text-amber-400 light:text-amber-800"
             aria-hidden="true"
           >
             S
           </span>
         )}
         <div
-          className={`flex items-center ${controllerExpanded ? "gap-2" : "flex-col gap-2"}`}
+          className={`flex shrink-0 items-center ${controllerExpanded ? "gap-2" : "flex-col gap-2"}`}
         >
           {controllerExpanded ? (
             <Button
@@ -221,7 +314,7 @@ export default function ControllerPanel({
               variant="outline"
               size="sm"
               onClick={undoMovePair}
-              disabled={!canUndo}
+              disabled={!canUndo || gameOutcome !== "active"}
               title="Take back your last move (Ctrl/Cmd+Z)"
             >
               Undo
@@ -269,7 +362,7 @@ export default function ControllerPanel({
             }
             aria-expanded={controllerExpanded}
             onClick={() => setControllerExpanded((expanded) => !expanded)}
-            className="min-w-[34px] transition-transform duration-300 hover:-translate-x-0.5 hover:scale-105"
+            className="h-8 w-8 min-w-8 transition-transform duration-300 hover:-translate-x-0.5 hover:scale-105"
             title={
               controllerExpanded
                 ? "Collapse game controller"
@@ -284,79 +377,148 @@ export default function ControllerPanel({
       {controllerExpanded ? (
         <div
           ref={contentRef}
-          className="controller-content min-h-0 flex-1 overflow-y-auto overscroll-contain"
+          className="controller-content mx-auto w-full max-w-2xl min-h-0 flex-1 overflow-y-auto overscroll-contain"
         >
-          <div className="mt-3 flex flex-wrap gap-1 rounded-xl border border-zinc-800 bg-zinc-900/90 p-1 light:border-slate-300 light:bg-slate-100">
-            <Button
-              variant={activeTab === "game" ? "accent" : "ghost"}
-              size="sm"
-              onClick={() => setActiveTab("game")}
-              className="min-w-[70px] flex-1"
-              title="Moves, captures, and opening"
-            >
-              Game
-            </Button>
-            <Button
-              variant={activeTab === "coach" ? "accent" : "ghost"}
-              size="sm"
-              onClick={() => setActiveTab("coach")}
-              className="min-w-[70px] flex-1"
-            >
-              AI Coach
-            </Button>
-            <Button
-              variant={activeTab === "speech" ? "accent" : "ghost"}
-              size="sm"
-              onClick={() => setActiveTab("speech")}
-              className="min-w-[70px] flex-1"
-            >
-              Voice
-            </Button>
-            <Button
-              variant={activeTab === "logician" ? "accent" : "ghost"}
-              size="sm"
-              onClick={() => setActiveTab("logician")}
-              className="min-w-[70px] flex-1"
-              title="Rule-based advice from the Prolog knowledge base"
-            >
-              Logician
-            </Button>
-            <Button
-              variant={activeTab === "benchmarks" ? "accent" : "ghost"}
-              size="sm"
-              onClick={() => setActiveTab("benchmarks")}
-              className="min-w-[70px] flex-1"
-            >
-              Analysis
-            </Button>
-            <Button
-              variant={activeTab === "replay" ? "accent" : "ghost"}
-              size="sm"
-              onClick={() => setActiveTab("replay")}
-              className="min-w-[70px] flex-1"
-            >
-              Replay
-            </Button>
-            <Button
-              variant={activeTab === "3d" ? "accent" : "ghost"}
-              size="sm"
-              onClick={() => setActiveTab("3d")}
-              className="min-w-[70px] flex-1"
-            >
-              3D
-            </Button>
-          </div>
+          <nav
+            aria-label="Sidebar sections"
+            className="mt-3 rounded-xl border border-zinc-800/80 bg-zinc-900/70 p-1 light:border-stone-300/80 light:bg-stone-100/90"
+          >
+            <div className="grid grid-cols-4 gap-1">
+              {SIDEBAR_TABS.slice(0, 4).map((tab) => {
+                const current = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveTab(tab.id)}
+                    title={`${tab.label}: ${tab.description}`}
+                    aria-current={current ? "page" : undefined}
+                    className={`group flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 text-[10px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/50 ${
+                      current
+                        ? "bg-amber-500/15 text-amber-300 ring-1 ring-inset ring-amber-500/30 light:bg-amber-600/10 light:text-amber-800 light:ring-amber-600/30"
+                        : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200 light:text-stone-600 light:hover:bg-stone-200/60 light:hover:text-stone-900"
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`text-sm leading-none transition-transform group-hover:scale-110 ${
+                        current ? "" : "opacity-80"
+                      }`}
+                    >
+                      {tab.icon}
+                    </span>
+                    <span className="max-w-full truncate">{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="mx-1 my-1 h-px bg-zinc-800/70 light:bg-stone-300/70" />
+            <div className="grid grid-cols-3 gap-1">
+              {SIDEBAR_TABS.slice(4).map((tab) => {
+                const current = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveTab(tab.id)}
+                    title={`${tab.label}: ${tab.description}`}
+                    aria-current={current ? "page" : undefined}
+                    className={`group flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 text-[10px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/50 ${
+                      current
+                        ? "bg-amber-500/15 text-amber-300 ring-1 ring-inset ring-amber-500/30 light:bg-amber-600/10 light:text-amber-800 light:ring-amber-600/30"
+                        : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200 light:text-stone-600 light:hover:bg-stone-200/60 light:hover:text-stone-900"
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`text-sm leading-none transition-transform group-hover:scale-110 ${
+                        current ? "" : "opacity-80"
+                      }`}
+                    >
+                      {tab.icon}
+                    </span>
+                    <span className="max-w-full truncate">{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
 
-          <div className="mt-3 flex min-h-0 min-w-0 flex-1 flex-col rounded-xl border border-zinc-800/80 bg-zinc-900/60 p-3.5 backdrop-blur-md light:border-slate-300 light:bg-white/70">
+          <p className="mt-2 flex items-start gap-2 rounded-lg border border-zinc-800/60 bg-zinc-900/40 px-2.5 py-2 text-[11px] leading-snug text-zinc-400 light:border-stone-300/70 light:bg-stone-100/60 light:text-stone-700">
+            <span className="text-sm leading-none" aria-hidden="true">
+              {activeTabMeta.icon}
+            </span>
+            <span>
+              <span className="font-semibold text-zinc-200 light:text-stone-900">
+                {activeTabMeta.label}
+              </span>
+              {" — "}
+              {activeTabMeta.description}
+            </span>
+          </p>
+
+          <div className="mt-3 flex min-h-0 min-w-0 flex-1 flex-col rounded-xl border border-zinc-800/80 bg-zinc-900/60 p-3.5 backdrop-blur-md light:border-stone-300/80 light:bg-[#fffdf8]/80">
               {activeTab === "game" ? (
-                <GameInfo
-                  moves={moves}
-                  openingName={openingName}
-                />
+                <>
+                  <GameInfo
+                    moves={moves}
+                    openingName={openingName}
+                    fen={gamePosition}
+                    plain
+                  />
+                  {gameOutcome !== "active" ? (
+                    <div className="mt-3 flex flex-col gap-2">
+                      <Button
+                        variant="default"
+                        size="sm"
+                        className="w-full"
+                        onClick={resetGame}
+                        title="Start a fresh game"
+                      >
+                        ▶ Play again
+                      </Button>
+                      {moves.length > 0 && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="w-full"
+                          onClick={onReviewGame}
+                          title="Step through every move from the finished game"
+                        >
+                          🔍 Review Game
+                        </Button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="mt-3 grid grid-cols-2 gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={onOfferDraw}
+                        disabled={isBotThinking}
+                        title="Offer a draw to Sentio (after a few moves)"
+                      >
+                        🤝 Offer draw
+                      </Button>
+                      <Button
+                        variant="destructive"
+                        size="sm"
+                        onClick={onResign}
+                        title="Resign this game"
+                      >
+                        🏳 Resign
+                      </Button>
+                    </div>
+                  )}
+                  <p className="mt-2 text-[10px] leading-relaxed text-zinc-500 light:text-stone-600">
+                    Great captures, promotions, and checkmates earn bonus XP
+                    automatically.
+                  </p>
+                </>
               ) : activeTab === "coach" ? (
                 <>
                   <div className="flex items-center justify-between mb-2.5">
-                    <p className="text-sm text-zinc-200 font-semibold light:text-slate-800">
+                    <p className="text-sm text-zinc-200 font-semibold light:text-stone-900">
                       Coach Assistant
                     </p>
                     {coachMode === "groq" ? (
@@ -391,27 +553,50 @@ export default function ControllerPanel({
                       </Badge>
                     )}
                   </div>
-                  <div className="mb-2.5 flex gap-1 rounded-lg bg-zinc-900/90 p-1 border border-zinc-800 light:bg-slate-100 light:border-slate-300">
-                    <Button
-                      variant={coachMode === "groq" ? "accent" : "outline"}
-                      size="sm"
-                      onClick={() => setCoachMode("groq")}
-                      disabled={!groqAvailable}
-                      className="flex-1"
-                      title={groqDetail}
-                    >
-                      Groq
-                    </Button>
-                    <Button
-                      variant={coachMode === "llm" ? "accent" : "outline"}
-                      size="sm"
-                      onClick={() => setCoachMode("llm")}
-                      disabled={coachLlmConnection === "disabled"}
-                      className="flex-1"
-                      title={coachLlmDetail}
-                    >
-                      Local LLM
-                    </Button>
+                  <div className="mb-2.5 flex items-center gap-1.5">
+                    <div className="grid flex-1 grid-cols-2 gap-1 rounded-lg border border-zinc-800/80 bg-zinc-900/70 p-1 light:border-stone-300/80 light:bg-stone-100/90">
+                      <Button
+                        variant={coachMode === "groq" ? "accent" : "ghost"}
+                        size="sm"
+                        onClick={() => setCoachMode("groq")}
+                        disabled={!groqAvailable}
+                        title={groqDetail}
+                      >
+                        Groq
+                      </Button>
+                      <Button
+                        variant={coachMode === "llm" ? "accent" : "ghost"}
+                        size="sm"
+                        onClick={() => setCoachMode("llm")}
+                        disabled={coachLlmConnection === "disabled"}
+                        title={coachLlmDetail}
+                      >
+                        Local LLM
+                      </Button>
+                    </div>
+                    {setCoachReplyLang && (
+                      <div
+                        className="grid grid-cols-2 gap-0.5 rounded-lg border border-zinc-800/80 bg-zinc-900/70 p-1 light:border-stone-300/80 light:bg-stone-100/90"
+                        title="Coach reply language"
+                      >
+                        <Button
+                          variant={coachReplyLang === "en" ? "accent" : "ghost"}
+                          size="sm"
+                          className="px-2 text-[11px]"
+                          onClick={() => setCoachReplyLang("en")}
+                        >
+                          EN
+                        </Button>
+                        <Button
+                          variant={coachReplyLang === "my" ? "accent" : "ghost"}
+                          size="sm"
+                          className="px-2 text-[11px]"
+                          onClick={() => setCoachReplyLang("my")}
+                        >
+                          မြန်မာ
+                        </Button>
+                      </div>
+                    )}
                   </div>
 
                   <VoiceCoachControl
@@ -425,7 +610,7 @@ export default function ControllerPanel({
                     disabled={isCoachThinking}
                   />
 
-                  <div className="mb-2.5 flex items-center gap-3 text-[11px] text-zinc-400 light:text-slate-600">
+                  <div className="mb-2.5 flex items-center gap-3 text-[11px] text-zinc-400 light:text-stone-700">
                     <label className="flex items-center gap-1.5">
                       <Checkbox
                         checked={coachAudioMuted}
@@ -450,20 +635,32 @@ export default function ControllerPanel({
                     ref={chatScrollRef}
                     className="min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1 chat-scroll"
                   >
-                    {chatMessages.map((message) => (
+                    {chatMessages.map((message) => {
+                      const translation = messageTranslations[message.id];
+                      const showingTranslation = Boolean(translation?.showing);
+                      const displayedContent = showingTranslation
+                        ? translation.text
+                        : message.content;
+                      const sourceIsBurmese =
+                        detectScriptLanguage(message.content) === "my";
+                      const translateError = translateErrors[message.id];
+                      const audioMatchesMessage =
+                        coachAudioStatus.id === message.id ||
+                        coachAudioStatus.id === `${message.id}-translated`;
+                      return (
                       <div
                         key={message.id}
                         className={`rounded-xl border ${
                           message.role === "assistant"
-                            ? "border-zinc-800 bg-zinc-900/90 text-zinc-200 light:border-slate-300 light:bg-white light:text-slate-800"
-                            : "border-amber-500/20 bg-amber-950/20 text-amber-100 light:border-amber-300 light:bg-amber-100 light:text-amber-900"
+                            ? "border-zinc-800/80 bg-zinc-900/90 text-zinc-200 light:border-stone-300/80 light:bg-[#fffdf8] light:text-stone-900"
+                            : "border-amber-500/20 bg-amber-950/20 text-amber-100 light:border-amber-300/70 light:bg-amber-50/90 light:text-amber-900"
                         }`}
                       >
                         <div className="p-3 text-xs leading-relaxed whitespace-pre-line">
-                          {message.content}
+                          {displayedContent}
                         </div>
                         {message.role === "assistant" && (
-                          <div className="flex items-center gap-1 border-t border-zinc-800/80 px-3 py-1.5 light:border-slate-300">
+                          <div className="flex flex-wrap items-center gap-1 border-t border-zinc-800/80 px-3 py-1.5 light:border-stone-300/80">
                             <Button
                               variant="ghost"
                               size="icon"
@@ -472,53 +669,95 @@ export default function ControllerPanel({
                               onClick={() => {
                                 if (
                                   coachAudioStatus.phase === "playing" &&
-                                  coachAudioStatus.id === message.id
+                                  audioMatchesMessage
                                 ) {
                                   stopCoachReply();
                                 } else {
                                   void speakCoachReply(
-                                    message.id,
-                                    message.content,
+                                    showingTranslation
+                                      ? `${message.id}-translated`
+                                      : message.id,
+                                    displayedContent,
                                   );
                                 }
                               }}
                               className={`h-auto w-auto px-2 py-0.5 text-[11px] font-semibold ${
                                 coachAudioStatus.phase === "playing" &&
-                                coachAudioStatus.id === message.id
-                                  ? "text-amber-300 hover:text-amber-200 light:text-amber-700"
-                                  : "text-zinc-400 hover:text-amber-300 light:text-slate-500 light:hover:text-amber-700"
+                                audioMatchesMessage
+                                  ? "text-amber-300 hover:text-amber-200 light:text-amber-800"
+                                  : "text-zinc-400 hover:text-amber-300 light:text-stone-600 light:hover:text-amber-700"
                               }`}
                             >
                               {coachAudioStatus.phase === "loading" &&
-                              coachAudioStatus.id === message.id ? (
+                              audioMatchesMessage ? (
                                 <span className="animate-pulse">⏳</span>
                               ) : coachAudioStatus.phase === "playing" &&
-                                coachAudioStatus.id === message.id ? (
+                                audioMatchesMessage ? (
                                 <span>■ stop</span>
                               ) : (
                                 <span>🔊 read aloud</span>
                               )}
                             </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              aria-label={`Translate reply: ${message.id}`}
+                              title={
+                                showingTranslation
+                                  ? "Show original text"
+                                  : sourceIsBurmese
+                                    ? "Translate to English"
+                                    : "Translate to Burmese"
+                              }
+                              disabled={translatingId === message.id}
+                              onClick={() =>
+                                void handleTranslateMessage(
+                                  message.id,
+                                  message.content,
+                                )
+                              }
+                              className={`h-auto w-auto px-2 py-0.5 text-[11px] font-semibold ${
+                                showingTranslation
+                                  ? "text-teal-300 hover:text-teal-200 light:text-teal-800"
+                                  : "text-zinc-400 hover:text-teal-300 light:text-stone-600 light:hover:text-teal-700"
+                              }`}
+                            >
+                              {translatingId === message.id ? (
+                                <span className="animate-pulse">⏳ translating…</span>
+                              ) : showingTranslation ? (
+                                <span>↩ original</span>
+                              ) : sourceIsBurmese ? (
+                                <span>🌐 English</span>
+                              ) : (
+                                <span>🌐 မြန်မာ</span>
+                              )}
+                            </Button>
                             {coachAudioStatus.phase === "error" &&
-                              coachAudioStatus.id === message.id && (
-                                <span className="text-[10px] italic text-zinc-500 light:text-slate-500">
+                              audioMatchesMessage && (
+                                <span className="text-[10px] italic text-zinc-500 light:text-stone-600">
                                   audio unavailable — text still shown
                                 </span>
                               )}
+                            {translateError && (
+                              <span className="text-[10px] italic text-rose-400 light:text-rose-700">
+                                {translateError}
+                              </span>
+                            )}
                           </div>
                         )}
                         {message.bestMove && message.playedByCoach && (
-                          <div className="border-t border-zinc-800/80 px-3 py-2 text-[11px] light:border-slate-300">
-                            <span className="font-mono font-bold text-amber-400 light:text-amber-700">
+                          <div className="border-t border-zinc-800/80 px-3 py-2 text-[11px] light:border-stone-300/80">
+                            <span className="font-mono font-bold text-amber-400 light:text-amber-800">
                               ▶ {message.bestMove.san}
                             </span>
-                            <span className="ml-2 text-zinc-400 light:text-slate-500">
+                            <span className="ml-2 text-zinc-400 light:text-stone-600">
                               playing it now
                             </span>
                           </div>
                         )}
                       </div>
-                    ))}
+                    );
+                    })}
                   </div>
 
                   <div className="mt-3 flex gap-2">
@@ -531,7 +770,7 @@ export default function ControllerPanel({
                         }
                       }}
                       placeholder="Ask coach for tactical advice or plan..."
-                      className="flex-1 text-xs border-zinc-700/80 bg-zinc-950 text-zinc-100 focus:border-amber-500/60 light:border-slate-300 light:bg-white light:text-slate-800"
+                      className="min-w-0 flex-1 border-zinc-800/80 bg-zinc-950 text-xs text-zinc-100 focus:border-amber-500/60 light:border-stone-300/90 light:bg-[#fffdf8] light:text-stone-800 light:placeholder:text-stone-500"
                     />
                     <Button
                       variant="default"
@@ -553,34 +792,43 @@ export default function ControllerPanel({
                   setStatusMessage={setStatusMessage}
                 />
               ) : activeTab === "logician" ? (
-                <LogicianPanel fen={gamePosition} active />
+                <LogicianPanel
+                  fen={gamePosition}
+                  active
+                  onPlayMove={onPlayBookMove}
+                  canPlayMove={
+                    gameOutcome === "active" &&
+                    !isBotThinking &&
+                    gamePosition.split(" ")[1] === "w"
+                  }
+                />
               ) : activeTab === "benchmarks" ? (
                 <BenchmarkTab report={benchmarkReport} />
               ) : (
                 <div className="flex flex-1 flex-col justify-between p-1 space-y-4">
                   <div className="space-y-3">
-                    <div className="flex items-center justify-between border-b border-zinc-800/80 pb-2.5 light:border-slate-300">
-                      <span className="text-xs font-bold text-amber-400 light:text-amber-700">
+                    <div className="flex items-center justify-between border-b border-zinc-800/80 pb-2.5 light:border-stone-300/80">
+                      <span className="text-xs font-bold text-amber-400 light:text-amber-800">
                         3D Interactive Arena
                       </span>
                       <Badge variant="accent" className="text-[10px] font-bold">
                         3D Active
                       </Badge>
                     </div>
-                    <p className="text-xs text-zinc-400 leading-relaxed light:text-slate-600">
+                    <p className="text-xs text-zinc-400 leading-relaxed light:text-stone-700">
                       The board has morphed into a full 3D studio where you
                       and Sentio AI sit face-to-face.
                     </p>
 
-                    <div className="rounded-xl bg-zinc-950/80 border border-zinc-800/80 p-3 space-y-2.5 text-xs light:bg-white light:border-slate-300">
-                      <span className="font-semibold text-zinc-300 block light:text-slate-700">
+                    <div className="rounded-xl bg-zinc-950/80 border border-zinc-800/80 p-3 space-y-2.5 text-xs light:bg-[#fffdf8] light:border-stone-300/80">
+                      <span className="font-semibold text-zinc-300 block light:text-stone-800">
                         Controls:
                       </span>
-                      <ul className="space-y-2 text-zinc-400 text-[11px] light:text-slate-600">
+                      <ul className="space-y-2 text-zinc-400 text-[11px] light:text-stone-700">
                         <li className="flex items-start gap-2">
-                          <span className="h-1.5 w-1.5 rounded-full bg-amber-400 mt-1 shrink-0" />
+                          <span className="h-1.5 w-1.5 rounded-full bg-amber-400 mt-1 shrink-0 light:bg-amber-600" />
                           <span>
-                            <strong className="text-zinc-200 light:text-slate-800">
+                            <strong className="text-zinc-200 light:text-stone-900">
                               Move Piece:
                             </strong>{" "}
                             Click a piece and a green square, or use fist +
@@ -588,9 +836,9 @@ export default function ControllerPanel({
                           </span>
                         </li>
                         <li className="flex items-start gap-2">
-                          <span className="h-1.5 w-1.5 rounded-full bg-cyan-400 mt-1 shrink-0" />
+                          <span className="h-1.5 w-1.5 rounded-full bg-cyan-400 mt-1 shrink-0 light:bg-teal-600" />
                           <span>
-                            <strong className="text-zinc-200 light:text-slate-800">
+                            <strong className="text-zinc-200 light:text-stone-900">
                               Orbit View:
                             </strong>{" "}
                             Right-click & drag canvas to tilt and rotate
@@ -598,18 +846,18 @@ export default function ControllerPanel({
                           </span>
                         </li>
                         <li className="flex items-start gap-2">
-                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 mt-1 shrink-0" />
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 mt-1 shrink-0 light:bg-emerald-600" />
                           <span>
-                            <strong className="text-zinc-200 light:text-slate-800">
+                            <strong className="text-zinc-200 light:text-stone-900">
                               Zoom:
                             </strong>{" "}
                             Scroll wheel or pinch trackpad
                           </span>
                         </li>
                         <li className="flex items-start gap-2">
-                          <span className="h-1.5 w-1.5 rounded-full bg-purple-400 mt-1 shrink-0" />
+                          <span className="h-1.5 w-1.5 rounded-full bg-purple-400 mt-1 shrink-0 light:bg-violet-600" />
                           <span>
-                            <strong className="text-zinc-200 light:text-slate-800">
+                            <strong className="text-zinc-200 light:text-stone-900">
                               Webcam Gestures:
                             </strong>{" "}
                             Palm to aim · Fist to grab · Hold still over a
@@ -637,6 +885,11 @@ export default function ControllerPanel({
           railLabelRef={railLabelRef}
           railStatusRef={railStatusRef}
           statusMessage={statusMessage}
+          activeTab={activeTab}
+          onSelectTab={(tab) => {
+            setActiveTab(tab);
+            setControllerExpanded(true);
+          }}
         />
       )}
     </aside>

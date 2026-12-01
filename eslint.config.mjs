@@ -12,6 +12,16 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Generated test reports, exported artifacts, and presentation tooling.
+    // Linting these produced thousands of errors from vendored/minified JS.
+    "playwright-report/**",
+    "test-results/**",
+    "coverage/**",
+    "output/**",
+    "tmp/**",
+    ".presentation-build/**",
+    // Vendored MediaPipe WASM runtime copied from node_modules before dev/build.
+    "public/mediapipe/**",
   ]),
   {
     // app/page.tsx intentionally reads refs for display (move history,

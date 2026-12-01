@@ -25,13 +25,13 @@ export default function EvalBar({ evaluation }: { evaluation: number | null }) {
   return (
     <div className="flex h-full w-8 shrink-0 flex-col items-center gap-1">
       <span
-        className="font-mono text-[10px] font-bold text-zinc-300 light:text-slate-700"
+        className="font-mono text-[10px] font-bold text-zinc-300 light:text-stone-800"
         title="Engine evaluation (White's perspective)"
       >
         {label}
       </span>
       <div
-        className="relative w-4 flex-1 overflow-hidden rounded-full border border-zinc-700/60 bg-zinc-950 light:border-slate-300 light:bg-slate-800"
+        className="relative w-4 flex-1 overflow-hidden rounded-full border border-zinc-700/60 bg-zinc-950 light:border-stone-300 light:bg-stone-800"
         role="img"
         aria-label={`Evaluation: ${label}`}
       >
