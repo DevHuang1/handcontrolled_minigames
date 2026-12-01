@@ -1,0 +1,96 @@
+# Sentio production stack for an existing VPS / existing Caddy.
+#
+# It joins the external Docker network that your Caddy container already uses,
+# so Caddy can reach the services by DNS name. Nothing in this file publishes
+# port 80/443, starts a second proxy, or replaces your Caddy configuration.
+#
+#   cp deploy/vps.settings.example deploy/vps.settings
+#   # set EXTERNAL_NETWORK and DOMAIN/PUBLIC_ORIGIN, add optional keys
+#   docker compose -f deploy/docker-compose.vps.yml \
+#     --env-file deploy/vps.settings up -d --build
+#
+# Then paste deploy/Caddyfile.snippet into your existing Caddy config and
+# reload Caddy. Only Caddy is internet-facing; backend and frontend stay on
+# Docker networks.
+
+name: sentio
+
+services:
+  sentio-backend:
+    build:
+      context: ..
+      dockerfile: Dockerfile.backend
+    restart: unless-stopped
+    expose:
+      - "8000"
+    environment:
+      - BACKEND_CORS_ORIGINS=${PUBLIC_ORIGIN:-http://localhost}
+      - STOCKFISH_PATH=/backend/stockfish
+      - STOCKFISH_POOL_SIZE=${STOCKFISH_POOL_SIZE:-4}
+      - SAVE_RECORDINGS=${SAVE_RECORDINGS:-0}
+    # Optional: put a CTranslate2 Whisper model here for local Burmese voice
+    # moves, and keep opt-in mic recordings across restarts.
+    volumes:
+      - ../backend/models:/backend/models:ro
+      - ../backend/recordings:/backend/recordings
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - default
+      - proxy
+
+  sentio-frontend:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        # Leave empty for same-origin wss://$DOMAIN/ws/multiplayer through
+        # your Caddy. Set only when the room socket lives on another origin.
+        NEXT_PUBLIC_MULTIPLAYER_WS_URL: ${NEXT_PUBLIC_MULTIPLAYER_WS_URL:-}
+        NEXT_PUBLIC_EMOTION_BACKEND: ${NEXT_PUBLIC_EMOTION_BACKEND:-}
+    restart: unless-stopped
+    expose:
+      - "3000"
+    environment:
+      - BOT_MOVE_API_URL=http://sentio-backend:8000/api/bot-move
+      - BACKEND_PROLOG_API_URL=http://sentio-backend:8000/api/prolog-advice
+      - BACKEND_TRANSCRIBE_URL=http://sentio-backend:8000/api/transcribe
+      - BACKEND_TTS_URL=http://sentio-backend:8000/tts
+      - COACH_LLM_ENABLED=${COACH_LLM_ENABLED:-false}
+      - COACH_LLM_BASE_URL=${COACH_LLM_BASE_URL:-}
+      - COACH_LLM_MODEL=${COACH_LLM_MODEL:-}
+      - COACH_LLM_API_KEY=${COACH_LLM_API_KEY:-}
+      - COACH_GROQ_MODEL=${COACH_GROQ_MODEL:-llama-3.3-70b-versatile}
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.8-flash}
+      - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY:-}
+      - ELEVENLABS_MODEL=${ELEVENLABS_MODEL:-scribe_v2}
+      - ELEVENLABS_TTS_MODEL=${ELEVENLABS_TTS_MODEL:-eleven_multilingual_v2}
+      - ELEVENLABS_TTS_VOICE_ID=${ELEVENLABS_TTS_VOICE_ID:-}
+      - ASSEMBLYAI_API_KEY=${ASSEMBLYAI_API_KEY:-}
+    depends_on:
+      sentio-backend:
+        condition: service_healthy
+    networks:
+      - default
+      - proxy
+
+networks:
+  # Outbound internet for cloud providers (the default bridge).
+  default:
+  # The network your existing Caddy container already belongs to. Find it with
+  # `docker network ls` / `docker inspect <caddy> --format '{{json .NetworkSettings.Networks}}'`.
+  proxy:
+    external: true
+    name: ${EXTERNAL_NETWORK:-caddy}

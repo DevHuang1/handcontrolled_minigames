@@ -17,6 +17,7 @@ RUN wget -q https://github.com/official-stockfish/Stockfish/releases/download/sf
     chmod +x /backend/stockfish
 
 COPY backend/main.py /backend/main.py
+COPY backend/multiplayer.py /backend/multiplayer.py
 COPY backend/prolog_reasoning.py /backend/prolog_reasoning.py
 COPY backend/swipl_runtime.py /backend/swipl_runtime.py
 COPY prolog /prolog

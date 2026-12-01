@@ -168,6 +168,7 @@ Create `.env.local` in the project root and add the variables you need (see tabl
 | `STOCKFISH_POOL_SIZE`    | `4`                                       | Backend: number of persistent Stockfish instances |
 | `BACKEND_CORS_ORIGINS`   | `http://localhost:3000,...`               | Backend: comma-separated allowed origins          |
 | `SAVE_RECORDINGS`        | off (`1` to enable)                       | Backend: opt-in saving of raw mic recordings      |
+| `NEXT_PUBLIC_MULTIPLAYER_WS_URL` | derived                          | Room socket for the 3D human-vs-human arena. Defaults to `ws://<host>:8000/ws/multiplayer` on localhost/docker and same-origin `/ws/multiplayer` in production |
 
 ### 4. Start the backend
 
@@ -316,6 +317,103 @@ When every configured provider fails, the coach reply is still shown as text and
 > The `prolog/ai_system.pl` knowledge base is a **standalone declarative model** and is **not** part of the runtime voice-coaching service, which is implemented entirely in `app/api/transcribe`, `app/api/coach`, and `app/api/tts`.
 
 ---
+
+## 🤝 Multiplayer 3D Hand Arena
+
+The 3D arena also supports **human vs human** play. Open the 3D tab, press
+**Play a friend**, create a room and share the six-character code (or the
+`?mp=CODE` invite link). The host plays White, the guest plays Black, and each
+side moves only its own pieces with its hand — grabbing an opponent piece is
+rejected. Black sees the board rotated so their pieces sit nearest the camera.
+
+What still works in this mode:
+
+- **Hand tracking** runs locally in each browser against that player's own
+  camera; the gesture loop is side-aware instead of assuming White.
+- **Face sharing** shows the opponent in a picture-in-picture card with their
+  live camera and detected emotion. The server relays emotion labels and
+  WebRTC signalling; video travels peer-to-peer.
+- **Face detection** reuses the arena camera stream, so multiplayer never
+  opens a second `getUserMedia` capture on the same device.
+
+Rules and latency settle on the FastAPI side: `backend/multiplayer.py` keeps
+the authoritative `python-chess` board, validates every move, and broadcasts
+the resulting FEN. Rooms live in memory (run uvicorn with **one worker**), and a
+room closes two minutes after a player disconnects. WebRTC uses Google STUN
+servers only; without a TURN server, strict corporate/symmetric NATs may lose
+the camera feed while moves continue to work. Point
+`NEXT_PUBLIC_MULTIPLAYER_WS_URL` at `wss://…/ws/multiplayer` when the frontend
+and backend are served from different origins.
+
+## ☁️ Deploy on an existing VPS with Caddy
+
+`deploy/` plugs Sentio into the Caddy and Docker networks you already run — it
+does **not** start a second proxy or publish 80/443.
+
+- `docker-compose.vps.yml` builds the frontend/backend and joins the external
+  network used by your Caddy container.
+- `Caddyfile.snippet` is a site block to paste into your existing Caddyfile.
+  It sends `/ws/*` to FastAPI (multiplayer rooms + WebRTC signalling) and
+  everything else — pages, static assets and the Next.js `/api` routes — to
+  the frontend.
+- `docker-compose.host-caddy.yml` is an override for a Caddy daemon running
+  directly on the host, which binds the two services to loopback.
+- `vps.settings.example` holds the network name, origin and optional provider
+  keys.
+
+```bash
+git clone https://github.com/DevHuang1/handcontrolled_minigames.git
+cd handcontrolled_minigames
+cp deploy/vps.settings.example deploy/vps.settings
+```
+
+Find the network your Caddy container is attached to and put it in
+`EXTERNAL_NETWORK` (along with `DOMAIN`/`PUBLIC_ORIGIN`):
+
+```bash
+docker inspect <caddy-container> \
+  --format '{{json .NetworkSettings.Networks}}'
+```
+
+Start the stack (the external network must already exist):
+
+```bash
+docker compose -f deploy/docker-compose.vps.yml \
+  --env-file deploy/vps.settings up -d --build
+```
+
+Paste `deploy/Caddyfile.snippet` into the Caddyfile managed by your existing
+Caddy, replace `chess.example.com` with your domain, and reload it:
+
+```bash
+docker exec <caddy-container> caddy reload --config /etc/caddy/Caddyfile
+```
+
+Caddy keeps terminating TLS; the browser's multiplayer socket resolves to
+same-origin `wss://<domain>/ws/multiplayer` and Caddy proxies it to
+`sentio-backend:8000`. If Caddy runs on the host instead of in Docker:
+
+```bash
+docker compose -f deploy/docker-compose.vps.yml \
+  -f deploy/docker-compose.host-caddy.yml \
+  --env-file deploy/vps.settings up -d --build
+```
+
+and use the `127.0.0.1` upstreams noted at the bottom of the snippet.
+
+Operational notes:
+
+- Only your existing Caddy is internet-facing. Never publish the backend's
+  port 8000 directly.
+- Keep the backend at **one uvicorn worker** — multiplayer rooms live in
+  memory, and the Dockerfile already runs it that way.
+- To update: `git pull`, then rerun the same `docker compose ... up -d --build`
+  command. Logs: `docker compose -f deploy/docker-compose.vps.yml logs -f`.
+- For a split frontend/backend origin, set `NEXT_PUBLIC_MULTIPLAYER_WS_URL` in
+  `deploy/vps.settings` **before** building; otherwise leave it empty.
+- Local Burmese voice moves need the CTranslate2 model under
+  `backend/models/`; the compose file mounts that folder read-only. The app
+  falls back to cloud transcription (or disables the feature) without it.
 
 ## 📁 Project Structure
 

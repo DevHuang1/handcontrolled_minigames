@@ -1,5 +1,7 @@
 fastapi>=0.138.0
 uvicorn>=0.49.0
+# Uvicorn's WebSocket transport for the 3D multiplayer rooms (/ws/multiplayer).
+websockets>=12.0
 stockfish>=5.2.0
 pydantic>=2.13.4
 faster-whisper>=1.2.1

@@ -7,6 +7,13 @@ RUN npm ci --only=production
 
 FROM base AS builder
 WORKDIR /app
+# NEXT_PUBLIC_* values are inlined by Next at build time. The default (empty)
+# makes the client derive a same-origin /ws/multiplayer socket, which Caddy
+# proxies to the backend; set it only for a split-origin deployment.
+ARG NEXT_PUBLIC_MULTIPLAYER_WS_URL=
+ARG NEXT_PUBLIC_EMOTION_BACKEND=
+ENV NEXT_PUBLIC_MULTIPLAYER_WS_URL=$NEXT_PUBLIC_MULTIPLAYER_WS_URL
+ENV NEXT_PUBLIC_EMOTION_BACKEND=$NEXT_PUBLIC_EMOTION_BACKEND
 COPY package.json package-lock.json* ./
 RUN npm ci
 COPY . .

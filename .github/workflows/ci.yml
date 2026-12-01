@@ -30,5 +30,6 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install fastapi uvicorn pydantic stockfish 2>/dev/null || true
-      - run: python -m py_compile main.py
+      - run: pip install fastapi uvicorn pydantic websockets python-chess
+      - run: python -m py_compile main.py multiplayer.py
+      - run: python -m unittest test_multiplayer

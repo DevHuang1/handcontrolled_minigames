@@ -5,5 +5,20 @@ __pycache__/
 *.pyc
 .DS_Store
 .env
+.env.*
 .git
 .gitignore
+
+# Local media, generated artifacts and test output (the Docker builds create
+# what they need; keeping these out makes the build context small and avoids
+# copying secrets or multi-hundred-megabyte renders into the image).
+output/
+tmp/
+test-results/
+playwright-report/
+public/mediapipe/
+backend/models/
+backend/recordings/
+backend/lib/
+backend/stockfish
+backend/uvicorn.log

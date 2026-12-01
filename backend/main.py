@@ -51,6 +51,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from stockfish import Stockfish
 
+from multiplayer import router as multiplayer_router
 from prolog_reasoning import (
     FACTOR_ORDER,
     PROLOG_DYNAMIC_PREDICATES,
@@ -79,6 +80,10 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Human-vs-human 3D arena: rooms, authoritative move validation and WebRTC
+# signalling. The room registry is in-memory, so uvicorn must run one worker.
+app.include_router(multiplayer_router)
 
 STOCKFISH_VERSION = "sf_18"
 STOCKFISH_DOWNLOAD_URL_BY_ARCH = {

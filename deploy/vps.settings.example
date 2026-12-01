@@ -1,0 +1,38 @@
+# Copy to deploy/vps.settings and edit. Never commit the real file.
+#
+# Point the DNS A/AAAA record for DOMAIN at the VPS before first boot so Caddy
+# can complete the ACME challenge and issue a certificate.
+
+DOMAIN=chess.example.com
+PUBLIC_ORIGIN=https://chess.example.com
+
+# The Docker network your existing Caddy container is attached to. Inspect it
+# with:
+#   docker inspect <caddy-container> --format '{{json .NetworkSettings.Networks}}'
+EXTERNAL_NETWORK=caddy
+
+# Same-origin WebSocket through Caddy needs no override. Set this only when
+# the room server lives on a different host (the browser must be able to reach
+# it, and it must be wss:// when the app is https).
+# NEXT_PUBLIC_MULTIPLAYER_WS_URL=wss://chess.example.com/ws/multiplayer
+
+# Backend tuning
+STOCKFISH_POOL_SIZE=4
+SAVE_RECORDINGS=0
+
+# Optional LLM coach (LM Studio / compatible OpenAI endpoint)
+COACH_LLM_ENABLED=false
+COACH_LLM_BASE_URL=
+COACH_LLM_MODEL=
+COACH_LLM_API_KEY=
+
+# Optional cloud providers for coach and voice features
+GROQ_API_KEY=
+COACH_GROQ_MODEL=llama-3.3-70b-versatile
+GEMINI_API_KEY=
+GEMINI_MODEL=gemini-3.8-flash
+ELEVENLABS_API_KEY=
+ELEVENLABS_MODEL=scribe_v2
+ELEVENLABS_TTS_MODEL=eleven_multilingual_v2
+ELEVENLABS_TTS_VOICE_ID=
+ASSEMBLYAI_API_KEY=

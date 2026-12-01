@@ -1,0 +1,20 @@
+# Override for a Caddy daemon running directly on the host (not a container).
+#
+#   docker compose -f deploy/docker-compose.vps.yml \
+#     -f deploy/docker-compose.host-caddy.yml \
+#     --env-file deploy/vps.settings up -d --build
+#
+# Ports bind to loopback only; Caddy proxies 127.0.0.1:3000 (frontend) and
+# 127.0.0.1:8000 (/ws -> backend). The external `proxy` network from the base
+# file must still exist (create it with `docker network create caddy`, or set
+# EXTERNAL_NETWORK to any existing network) because the base compose declares
+# it; the services do not need to be reachable there in host-Caddy mode.
+
+services:
+  sentio-backend:
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  sentio-frontend:
+    ports:
+      - "127.0.0.1:3000:3000"

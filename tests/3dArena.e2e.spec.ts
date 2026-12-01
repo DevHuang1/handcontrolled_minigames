@@ -67,6 +67,25 @@ test.describe("3D arena", () => {
     });
   });
 
+  test("opens the human-vs-human lobby and validates room codes", async ({ page }) => {
+    await enter3DArena(page);
+    await page.getByRole("button", { name: /Play a friend/ }).click();
+
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await expect(
+      dialog.getByRole("heading", { name: "Play a friend" }),
+    ).toBeVisible();
+
+    const joinButton = dialog.getByRole("button", { name: "Join" });
+    await expect(joinButton).toBeDisabled();
+    await dialog.getByLabel("Room code").fill("ABC234");
+    await expect(joinButton).toBeEnabled();
+
+    await dialog.getByLabel("Close multiplayer lobby").click();
+    await expect(dialog).toBeHidden();
+  });
+
   test("runs live MCTS on the 3D board at depth 6", async ({ page }) => {
     await enter3DArena(page);
     await chooseCustomOption(page.locator("#live-ai-algorithm"), "MCTS");

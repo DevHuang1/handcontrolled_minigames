@@ -59,5 +59,8 @@ playwright-report/
 /.sentio-orange-build/
 *.pptx
 *.pptx.inspect.ndjson
+
+# VPS deployment settings (copy from the tracked example)
+/deploy/vps.settings
 # Patched SWI-Prolog dylibs (rebuilt by backend/start-backend.sh)
 backend/lib/

@@ -374,11 +374,33 @@ export function useEmotionDetection(options: {
   auto: boolean;
   onStatus?: (message: string) => void;
   getGameSignals?: () => Partial<GameSignals> | null;
+  /**
+   * Keep the face pipeline running while the 3D arena owns the screen. Used
+   * by multiplayer, where each player shares their camera and emotion.
+   */
+  forceActive?: boolean;
+  /**
+   * The 3D arena already holds the camera for hand tracking, so multiplayer
+   * borrows that stream instead of opening a second one. When the mode is on
+   * the hook waits for the stream and never falls back to getUserMedia.
+   */
+  externalStreamMode?: boolean;
+  externalStream?: MediaStream | null;
 }) {
-  const { activeTab, workspaceActive, auto, onStatus, getGameSignals } = options;
+  const {
+    activeTab,
+    workspaceActive,
+    auto,
+    onStatus,
+    getGameSignals,
+    forceActive = false,
+    externalStreamMode = false,
+    externalStream = null,
+  } = options;
   // Only 3D/replay actually hide the board camera. Depending on the raw tab
   // name restarted the camera every time the user switched coach tabs.
-  const cameraPaused = activeTab === "3d" || activeTab === "replay";
+  const cameraPaused =
+    (activeTab === "3d" || activeTab === "replay") && !forceActive;
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const faceapiRef = useRef<FaceApiModule | null>(null);
@@ -519,7 +541,13 @@ export function useEmotionDetection(options: {
   // element is unmounted, then acquire and attach a fresh stream when Board
   // becomes active again.
   useEffect(() => {
-    if (isE2ETestRun() || !workspaceActive || cameraPaused || !auto) {
+    if (
+      isE2ETestRun() ||
+      !workspaceActive ||
+      cameraPaused ||
+      !auto ||
+      externalStreamMode
+    ) {
       return;
     }
 
@@ -572,7 +600,59 @@ export function useEmotionDetection(options: {
     };
     // onStatus is a stable setState function; omitting it is intentional.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cameraPaused, workspaceActive, auto, blendshapeTracker, primaryFaceSelector]);
+  }, [
+    cameraPaused,
+    workspaceActive,
+    auto,
+    externalStreamMode,
+    blendshapeTracker,
+    primaryFaceSelector,
+  ]);
+
+  // Multiplayer borrows the 3D arena's camera (hand tracking already opened
+  // it) instead of requesting a second stream from the same device. The arena
+  // owns the tracks, so this effect only attaches and detaches them.
+  useEffect(() => {
+    if (
+      isE2ETestRun() ||
+      !externalStreamMode ||
+      !externalStream ||
+      !workspaceActive ||
+      cameraPaused ||
+      !auto
+    ) {
+      return;
+    }
+
+    const attachedVideo = videoRef.current;
+    if (!attachedVideo) return;
+    attachedVideo.srcObject = externalStream;
+    attachedVideo.play().catch(() => {
+      // Autoplay can reject before the first gesture; the frame loop still
+      // receives pixels once the element is allowed to play.
+    });
+
+    // A new stream can mean a new person in front of the lens.
+    blendshapeTracker.reset();
+    primaryFaceSelector.reset();
+    lastSmoothedRef.current = "neutral";
+    emotionHistoryRef.current = [];
+    lastFaceReadingRef.current = null;
+
+    return () => {
+      if (attachedVideo.srcObject === externalStream) {
+        attachedVideo.srcObject = null;
+      }
+    };
+  }, [
+    externalStreamMode,
+    externalStream,
+    workspaceActive,
+    cameraPaused,
+    auto,
+    blendshapeTracker,
+    primaryFaceSelector,
+  ]);
 
   // Periodic inference with fusion + temporal smoothing.
   useEffect(() => {

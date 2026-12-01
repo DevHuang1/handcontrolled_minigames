@@ -1,0 +1,38 @@
+# Paste this site block into your existing Caddyfile (do not replace the
+# whole file) and reload Caddy. It assumes Caddy runs as a container on the
+# same external network as this stack:
+#
+#   docker compose -f deploy/docker-compose.vps.yml \
+#     --env-file deploy/vps.settings up -d --build
+#
+# Then: docker exec <caddy-container> caddy reload --config /etc/caddy/Caddyfile
+#
+# Replace chess.example.com with your domain. Caddy keeps handling TLS.
+
+chess.example.com {
+	encode zstd gzip
+
+	# The room socket and WebRTC signalling must reach FastAPI directly.
+	handle /ws/* {
+		reverse_proxy sentio-backend:8000
+	}
+
+	# Pages, static assets and the Next.js /api route handlers.
+	handle {
+		reverse_proxy sentio-frontend:3000
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+}
+
+# If Caddy runs directly on the host instead of in Docker, add the host-caddy
+# override (deploy/docker-compose.host-caddy.yml) so the ports bind to
+# localhost, and use these upstreams in the same site block instead:
+#
+#   handle /ws/* { reverse_proxy 127.0.0.1:8000 }
+#   handle      { reverse_proxy 127.0.0.1:3000 }

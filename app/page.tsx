@@ -53,6 +53,14 @@ import { SIDEBAR_TABS } from "@/lib/sidebarTabs";
 import { useEmotionDetection } from "@/hooks/useEmotionDetection";
 import { useCoachAudio } from "@/hooks/useCoachAudio";
 import { useChessGame } from "@/hooks/useChessGame";
+import { storedMultiplayerName, useMultiplayer } from "@/hooks/useMultiplayer";
+import MultiplayerLobby from "@/components/MultiplayerLobby";
+import OpponentCam from "@/components/OpponentCam";
+import {
+  moveToUci,
+  roomCodeFromSearch,
+  type PlayerColor,
+} from "@/lib/multiplayer";
 import type { ProvenancedMove } from "@/lib/provenance";
 import { provenanceSummary } from "@/lib/provenance";
 import { colorForProvenance } from "@/lib/provenanceColors";
@@ -150,6 +158,17 @@ export default function ChessPage() {
   const [workspaceTab, setWorkspaceTab] = useState<"board" | "aiLab" | "train">("board");
   const [activeTab, setActiveTab] = useState<SidebarTab>("coach");
   const [activeTabReady, setActiveTabReady] = useState(false);
+
+  // --- 3D multiplayer (human vs human hand arena) ---
+  const [multiplayerActive, setMultiplayerActive] = useState(false);
+  const [multiplayerLobbyOpen, setMultiplayerLobbyOpen] = useState(false);
+  const [multiplayerInviteCode, setMultiplayerInviteCode] = useState<
+    string | null
+  >(null);
+  const [arenaStream, setArenaStream] = useState<MediaStream | null>(null);
+  const [multiplayerName, setMultiplayerName] = useState("");
+  const [multiplayerResignedBy, setMultiplayerResignedBy] =
+    useState<PlayerColor | null>(null);
 
   // --- UI state ---
   const [theme, setTheme] = useState<"dark" | "light">("dark");
@@ -440,6 +459,11 @@ export default function ChessPage() {
     auto: emotionMode === "auto",
     onStatus: setCameraNotice,
     getGameSignals,
+    // Multiplayer keeps the face pipeline alive in the 3D arena and borrows
+    // the arena camera that hand tracking already opened.
+    forceActive: multiplayerActive,
+    externalStreamMode: multiplayerActive,
+    externalStream: arenaStream,
   });
 
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([
@@ -494,6 +518,7 @@ export default function ChessPage() {
     setSelectedSquare,
     setLegalMoveTargets,
     setGamePosition,
+    setGameOutcome,
     setStatusMessage,
     setLiveAiMode,
     setLiveAiDepth,
@@ -515,6 +540,225 @@ export default function ChessPage() {
     recordExternalPlayerMove,
     syncHistoryFromChess,
   } = game;
+
+  // Human-vs-human 3D arena. The room socket is also the WebRTC signalling
+  // relay; the camera stream comes from the arena so only one device capture
+  // is ever open (hand tracking and face sharing share it).
+  const multiplayer = useMultiplayer({
+    localStream: arenaStream,
+    onReady: handleMultiplayerReady,
+    onRemoteMove: handleMultiplayerMove,
+    onSync: handleMultiplayerSync,
+    onReset: handleMultiplayerReset,
+    onResign: handleMultiplayerResign,
+  });
+  const {
+    phase: multiplayerPhase,
+    roomCode: multiplayerRoomCode,
+    color: multiplayerColor,
+    peerName: multiplayerPeerName,
+    peerConnected: multiplayerPeerConnected,
+    remoteStream: multiplayerRemoteStream,
+    peerEmotion: multiplayerPeerEmotion,
+    mediaState: multiplayerMediaState,
+    error: multiplayerError,
+    createRoom: createMultiplayerRoom,
+    joinRoom: joinMultiplayerRoom,
+    leaveRoom: leaveMultiplayerRoom,
+    sendMove: sendMultiplayerMove,
+    sendEmotion: sendMultiplayerEmotion,
+    resetRoom: resetMultiplayerRoom,
+    resign: resignMultiplayerMatch,
+  } = multiplayer;
+
+  // Restore the player's display name and honour invite links such as
+  // /?mp=ABC234 by opening the lobby with the code already filled in. The
+  // frame callback keeps this out of the render/effect critical path (the
+  // repo uses the same pattern for other localStorage restores).
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      setMultiplayerName(storedMultiplayerName());
+      const code = roomCodeFromSearch(window.location.search);
+      if (code) {
+        setMultiplayerInviteCode(code);
+        setMultiplayerLobbyOpen(true);
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
+  // Share the local emotion with the opponent whenever it changes. The hook
+  // throttles and only sends while the peer is connected.
+  useEffect(() => {
+    if (!multiplayerActive) return;
+    sendMultiplayerEmotion(
+      emotion,
+      emotionScores ? { ...emotionScores } : null,
+    );
+  }, [
+    emotion,
+    emotionScores,
+    multiplayerActive,
+    sendMultiplayerEmotion,
+  ]);
+
+  // A closed room or unrecoverable socket failure drops the player back to
+  // the solo arena so the board never freezes on an absent opponent. Defer
+  // the state changes one frame to avoid cascading renders from the socket
+  // callback that flips the phase.
+  useEffect(() => {
+    if (!multiplayerActive || multiplayerPhase !== "error") return;
+    const frame = window.requestAnimationFrame(() => {
+      const message = multiplayerError ?? "Multiplayer disconnected.";
+      leaveMultiplayerRoom();
+      setMultiplayerActive(false);
+      setMultiplayerResignedBy(null);
+      setStatusMessage(message);
+      resetGame();
+    });
+    return () => window.cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [multiplayerPhase, multiplayerActive]);
+
+  // --- Multiplayer handlers ---
+
+  // Fired by the room socket once both seats are filled (or after a
+  // reconnect). This is an event callback, not an effect, so it can safely
+  // move the page into the arena with a single synchronous batch of updates.
+  function handleMultiplayerReady(fen: string): void {
+    // Cancel any solo bot request that could otherwise commit a move into the
+    // shared board after the server position has been applied.
+    resetGame();
+    liveAiTurnInFlightRef.current = false;
+    setLiveAiAnimating(false);
+    setMultiplayerActive(true);
+    setMultiplayerLobbyOpen(false);
+    setMultiplayerInviteCode(null);
+    setLiveAiMode("off");
+    setWorkspaceTab("board");
+    setActiveTab("3d");
+    setMultiplayerResignedBy(null);
+    try {
+      chessRef.current.load(fen);
+    } catch {
+      // Keep the current position if the server sent something unexpected.
+    }
+    const nextFen = chessRef.current.fen();
+    setGamePosition(nextFen);
+    syncHistoryFromChess();
+    updateGameOutcome(chessRef.current);
+    setStatusMessage(
+      "Multiplayer match — you control your own pieces with your hand.",
+    );
+  }
+
+  function handleOpenMultiplayer(): void {
+    setMultiplayerInviteCode(null);
+    setMultiplayerLobbyOpen(true);
+  }
+
+  function handleCloseMultiplayerLobby(): void {
+    leaveMultiplayerRoom();
+    setMultiplayerLobbyOpen(false);
+    setMultiplayerInviteCode(null);
+  }
+
+  function handleExitMultiplayerMatch(): void {
+    leaveMultiplayerRoom();
+    setMultiplayerActive(false);
+    setMultiplayerLobbyOpen(false);
+    setMultiplayerInviteCode(null);
+    setMultiplayerResignedBy(null);
+    setArenaStream(null);
+    resetGame();
+    setStatusMessage("Left the multiplayer match.");
+  }
+
+  function handleMultiplayerLocalResign(): void {
+    if (!multiplayerActive) {
+      resignGame();
+      return;
+    }
+    setMultiplayerResignedBy(multiplayerColor ?? "w");
+    resignMultiplayerMatch();
+    resignGame();
+    setStatusMessage("You resigned. Your opponent wins.");
+  }
+
+  function handleMultiplayerMove(message: {
+    uci: string;
+    san: string;
+    fen: string;
+    by: PlayerColor;
+  }): void {
+    if (!multiplayerActive) return;
+    const chess = chessRef.current;
+    if (chess.fen() === message.fen) return;
+
+    const from = message.uci.slice(0, 2);
+    const to = message.uci.slice(2, 4);
+    const promotion = message.uci.length === 5 ? message.uci[4] : undefined;
+    let applied = false;
+    try {
+      applied = Boolean(chess.move({ from, to, promotion }));
+    } catch {
+      applied = false;
+    }
+
+    if (!applied || chess.fen() !== message.fen) {
+      try {
+        chess.load(message.fen);
+      } catch {
+        return;
+      }
+      setGamePosition(chess.fen());
+      syncHistoryFromChess();
+    } else {
+      recordExternalPlayerMove();
+    }
+    const finished = updateGameOutcome(chess);
+    if (!finished) setStatusMessage(`Opponent played ${message.san}.`);
+  }
+
+  function handleMultiplayerSync(fen: string, message?: string): void {
+    const chess = chessRef.current;
+    try {
+      chess.load(fen);
+    } catch {
+      return;
+    }
+    setGamePosition(chess.fen());
+    syncHistoryFromChess();
+    updateGameOutcome(chess);
+    if (message) setStatusMessage(message);
+  }
+
+  function handleMultiplayerReset(fen: string): void {
+    resetGame();
+    const chess = chessRef.current;
+    if (fen && chess.fen() !== fen) {
+      try {
+        chess.load(fen);
+      } catch {
+        // Fall back to the standard start position from resetGame().
+      }
+    }
+    setGamePosition(chess.fen());
+    syncHistoryFromChess();
+    updateGameOutcome(chess);
+    setMultiplayerResignedBy(null);
+    setStatusMessage("Rematch — new game.");
+  }
+
+  function handleMultiplayerResign(by: PlayerColor): void {
+    setMultiplayerResignedBy(by);
+    setGameOutcome("resigned");
+    setStatusMessage(
+      by === multiplayerColor
+        ? "You resigned."
+        : "Opponent resigned — you win!",
+    );
+  }
 
   // Restore persisted replay games once on mount
   useEffect(() => {
@@ -1042,8 +1286,21 @@ export default function ChessPage() {
     },
   };
 
+  // In the solo arena the human is White; in multiplayer the server assigns a
+  // side, so win/loss must be read relative to that colour.
+  const localPlayerColor: PlayerColor = multiplayerActive
+    ? (multiplayerColor ?? "w")
+    : "w";
+  const matedColor =
+    gameOutcome === "checkmate" ? gamePosition.split(" ")[1] : null;
   const playerWon =
-    gameOutcome === "checkmate" && gamePosition.split(" ")[1] === "b";
+    gameOutcome === "checkmate" &&
+    matedColor !== null &&
+    matedColor !== localPlayerColor;
+  const multiplayerResignWin =
+    multiplayerActive &&
+    multiplayerResignedBy !== null &&
+    multiplayerResignedBy !== localPlayerColor;
   const gameResultKind: GameResult | null =
     gameOutcome === "checkmate"
       ? playerWon
@@ -1052,13 +1309,19 @@ export default function ChessPage() {
       : gameOutcome === "stalemate" || gameOutcome === "draw"
         ? "draw"
         : gameOutcome === "resigned"
-          ? "resign"
+          ? multiplayerActive
+            ? multiplayerResignWin
+              ? "win"
+              : "loss"
+            : "resign"
           : null;
   const gameResultText =
     gameResultKind === "win"
       ? "You Win!"
       : gameResultKind === "loss"
-        ? "You Lose"
+        ? multiplayerActive && multiplayerResignedBy === localPlayerColor
+          ? "You Resigned"
+          : "You Lose"
         : gameResultKind === "draw"
           ? gameOutcome === "stalemate"
             ? "Stalemate - Draw"
@@ -1279,10 +1542,13 @@ export default function ChessPage() {
         <GameOverOverlay
           resultText={gameResultText}
           xpGained={gameXpGained}
-          onPlayAgain={resetGame}
+          onPlayAgain={
+            multiplayerActive ? resetMultiplayerRoom : resetGame
+          }
           onDismiss={() => setGameOverDismissed(true)}
           onReview={moveHistory.length > 0 ? openGameReview : undefined}
           onTrain={() => {
+            if (multiplayerActive) handleExitMultiplayerMatch();
             setGameOverDismissed(true);
             setWorkspaceTab("train");
           }}
@@ -1308,15 +1574,34 @@ export default function ChessPage() {
         (activeTab === "3d" || activeTab === "replay") && (
           <div className="fixed inset-0 z-50">
             <Simulation3D
+              key={
+                multiplayerActive
+                  ? `multiplayer-${multiplayerColor ?? "w"}`
+                  : "solo"
+              }
               chessRef={chessRef}
+              playerColor={multiplayerActive ? (multiplayerColor ?? "w") : "w"}
+              multiplayerActive={multiplayerActive}
+              inputLocked={multiplayerLobbyOpen && !multiplayerActive}
               gamePosition={gamePosition}
               gameResult={gameResultKind}
-              onResign={resignGame}
+              onResign={handleMultiplayerLocalResign}
               theme={theme}
+              onOpenMultiplayer={
+                multiplayerActive ? undefined : handleOpenMultiplayer
+              }
+              onCameraStream={setArenaStream}
               onMoveExecuted={() => {
                 const nextFen = recordExternalPlayerMove();
                 if (!nextFen) return;
                 updateGameOutcome(chessRef.current);
+                if (multiplayerActive) {
+                  const last = chessRef.current
+                    .history({ verbose: true })
+                    .at(-1);
+                  if (last) sendMultiplayerMove(moveToUci(last));
+                  return;
+                }
                 if (
                   chessRef.current.turn() === "b" &&
                   !chessRef.current.isGameOver()
@@ -1353,6 +1638,7 @@ export default function ChessPage() {
                 if (activeTab === "replay") setReplayBusy(animating);
               }}
               onExit={() => {
+                if (multiplayerActive) handleExitMultiplayerMatch();
                 liveAiTurnInFlightRef.current = false;
                 setLiveAiMode("off");
                 setLiveAiAnimating(false);
@@ -1364,6 +1650,36 @@ export default function ChessPage() {
             />
           </div>
         )}
+
+      <MultiplayerLobby
+        open={multiplayerLobbyOpen}
+        initialCode={multiplayerInviteCode}
+        phase={multiplayerPhase}
+        roomCode={multiplayerRoomCode}
+        color={multiplayerColor}
+        peerName={multiplayerPeerName}
+        error={multiplayerError}
+        defaultName={multiplayerName}
+        onCreate={createMultiplayerRoom}
+        onJoin={joinMultiplayerRoom}
+        onLeave={handleCloseMultiplayerLobby}
+        onClose={handleCloseMultiplayerLobby}
+      />
+
+      {multiplayerActive && (
+        <OpponentCam
+          roomCode={multiplayerRoomCode}
+          color={multiplayerColor}
+          peerName={multiplayerPeerName}
+          connected={multiplayerPeerConnected}
+          remoteStream={multiplayerRemoteStream}
+          emotion={multiplayerPeerEmotion}
+          mediaState={multiplayerMediaState}
+          gameResult={gameResultKind}
+          onLeave={handleExitMultiplayerMatch}
+          onRematch={resetMultiplayerRoom}
+        />
+      )}
     </main>
   );
 }

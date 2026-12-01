@@ -889,6 +889,15 @@ type Simulation3DProps = {
   chessRef: React.MutableRefObject<Chess>;
   gamePosition: string;
   onMoveExecuted: () => void;
+  /** Which side the local hand controls. Multiplayer assigns this per room. */
+  playerColor?: "w" | "b";
+  /** Human vs human: hide the robot and skip its move animations. */
+  multiplayerActive?: boolean;
+  /** Freeze hand/pointer moves while the multiplayer lobby is open. */
+  inputLocked?: boolean;
+  onOpenMultiplayer?: () => void;
+  /** Publish the arena camera so face sharing can reuse the same stream. */
+  onCameraStream?: (stream: MediaStream | null) => void;
   liveAiMode?: "off" | "minimax" | "mcts";
   liveAiDepth?: number;
   onLiveAiModeChange?: (mode: "off" | "minimax" | "mcts") => void;
@@ -916,6 +925,11 @@ export default function Simulation3D({
   chessRef,
   gamePosition,
   onMoveExecuted,
+  playerColor = "w",
+  multiplayerActive = false,
+  inputLocked = false,
+  onOpenMultiplayer,
+  onCameraStream,
   liveAiMode = "off",
   liveAiDepth = 3,
   onLiveAiModeChange,
@@ -1030,12 +1044,29 @@ export default function Simulation3D({
   robotMoveStyleRef.current = robotMoveStylePref;
   const celebratedOutcomeRef = useRef<string | null>(null);
 
+  // Which colour the local hand drives, and whether the opponent is a human.
+  // Declared before the board-sync effect so the refs are current when it
+  // runs on the same render that multiplayer activates.
+  const playerColorRef = useRef(playerColor);
+  const multiplayerActiveRef = useRef(multiplayerActive);
+  const inputLockedRef = useRef(inputLocked);
+  const gameResultRef = useRef(gameResult);
+  const onCameraStreamRef = useRef(onCameraStream);
+  useEffect(() => {
+    playerColorRef.current = playerColor;
+    multiplayerActiveRef.current = multiplayerActive;
+    inputLockedRef.current = inputLocked;
+    gameResultRef.current = gameResult;
+    onCameraStreamRef.current = onCameraStream;
+  }, [playerColor, multiplayerActive, inputLocked, gameResult, onCameraStream]);
+
   // Trigger an over-the-top victory celebration whenever the player loses or resigns
   useEffect(() => {
     if (!gameResult) {
       celebratedOutcomeRef.current = null;
       return;
     }
+    if (multiplayerActive) return;
     if (
       (gameResult === "loss" || gameResult === "resign") &&
       celebratedOutcomeRef.current !== gameResult
@@ -1047,7 +1078,7 @@ export default function Simulation3D({
           : "CHECKMATE! Bow down to the silicon champion!";
       triggerRobotEmoteRef.current("celebrate", quip);
     }
-  }, [gameResult]);
+  }, [gameResult, multiplayerActive]);
 
   const rebuildPieces = useCallback((chess: Chess, scene: THREE.Scene, pieces: Map<string, THREE.Group>) => {
     for (const [, mesh] of pieces) scene.remove(mesh);
@@ -1104,6 +1135,7 @@ export default function Simulation3D({
 
     if (
       last &&
+      !multiplayerActiveRef.current &&
       (last.color === "b" || liveAiModeRef.current !== "off" || (replayActiveRef.current && replayAnimateRef.current)) &&
       s.startRobotAnim &&
       !robotAnimatingRef.current
@@ -1467,9 +1499,11 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
       }
     }
 
-    // Robot behind the black side
+    // Robot behind the black side. Human-vs-human hides it: the remote
+    // player is represented by their shared camera, not the AI avatar.
     const robot = createRobot();
     robot.position.set(0, 0, -5.6);
+    robot.visible = !multiplayerActive;
     scene.add(robot);
     const robotShoulder = robot.userData.shoulder as THREE.Object3D;
     const robotHand = robot.userData.hand as THREE.Group;
@@ -1485,9 +1519,13 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
       visor: THREE.Object3D;
     };
 
-    // Human figure on the player's (white) side whose hand follows the tracked hand
+    // Human figure on the local player's side whose hand follows the tracked
+    // hand. Black mirrors it across the board so the avatar belongs to the
+    // player looking at the screen, not to their opponent.
+    const humanSideZ = playerColor === "b" ? -6.2 : 6.2;
     const human = createHuman();
-    human.position.set(0, 0, 7.0);
+    human.position.set(0, 0, playerColor === "b" ? -7.0 : 7.0);
+    human.rotation.y = playerColor === "b" ? Math.PI : 0;
     scene.add(human);
     const humanShoulder = human.userData.shoulder as THREE.Object3D;
     const humanHand = human.userData.hand as THREE.Group;
@@ -1503,7 +1541,11 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
       eyeL: THREE.Object3D;
       eyeR: THREE.Object3D;
     };
-    const HUMAN_HAND_REST = new THREE.Vector3(0.5, 1.1, 6.0);
+    const HUMAN_HAND_REST = new THREE.Vector3(
+      playerColor === "b" ? -0.5 : 0.5,
+      1.1,
+      playerColor === "b" ? -6.0 : 6.0,
+    );
     const humanHandFollowTarget = HUMAN_HAND_REST.clone();
     const pieceFollowTarget = new THREE.Vector3();
 
@@ -2019,8 +2061,13 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
       arcHeight: number;
       done: () => void;
     } | null = null;
-    // Orbit target for smooth camera interpolation
-    const smoothOrbit = { ...DEFAULT_ORBIT };
+    // Orbit target for smooth camera interpolation. Black sits on the far
+    // side of the board in the solo scene, so rotate the camera half a turn to
+    // put their pieces nearest the player — hand raycasts adapt automatically
+    // because the board plane is projected through the live camera.
+    const initialTheta = playerColor === "b" ? -Math.PI / 2 : Math.PI / 2;
+    camOrbit.current = { ...DEFAULT_ORBIT, theta: initialTheta };
+    const smoothOrbit = { ...DEFAULT_ORBIT, theta: initialTheta };
 
     async function startCamera() {
       if (disposed) return;
@@ -2047,8 +2094,12 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
         vid.playsInline = true;
         vid.muted = true;
         void vid.play().catch(() => {});
+        // Hand the same stream to face sharing / WebRTC instead of opening a
+        // second camera. The page clears it when this arena unmounts.
+        onCameraStreamRef.current?.(stream);
         void initGestures(vid);
       } catch {
+        onCameraStreamRef.current?.(null);
         if (!disposed) setCameraUnavailable(true);
       }
     }
@@ -2375,7 +2426,13 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
       const debugSelectAndMove = (from: string, to: string) => {
         const chess = chessRef.current;
         const piece = chess.get(from as Square);
-        if (!piece || piece.color !== "w" || chess.turn() !== "w") return false;
+        if (
+          !piece ||
+          piece.color !== playerColorRef.current ||
+          chess.turn() !== playerColorRef.current
+        ) {
+          return false;
+        }
         const moves = chess.moves({ square: from as Square, verbose: true });
         const legalTargets = moves.map((move) => move.to);
         if (!legalTargets.includes(to as Square)) return false;
@@ -2602,6 +2659,10 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
       sampleAt: number,
     ) {
       if (robotAnimatingRef.current || liveAiModeRef.current !== "off" || replayActiveRef.current) return;
+      if (inputLockedRef.current || gameResultRef.current) {
+        publishHandActive(false);
+        return;
+      }
       publishHandActive(true);
 
       // Defensive: a grab should always have both a square and a live group.
@@ -2861,23 +2922,30 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
           const chess = chessRef.current;
 
           // chess.js moves({square}) respects the side to move, so while the
-          // bot is thinking (black to move) every white piece reports 0 moves.
-          // Gate explicitly on whose turn it is and explain why grabbing is off.
-          if (chess.turn() !== "w" || chess.isGameOver()) {
+          // opponent is thinking every local piece reports 0 moves. Gate
+          // explicitly on whose turn it is and explain why grabbing is off.
+          const localColor = playerColorRef.current;
+          if (chess.turn() !== localColor || chess.isGameOver()) {
             const now = performance.now();
             if (now - lastBlockMsgTime > 1000) {
               lastBlockMsgTime = now;
               setStatusMessage(
                 chess.isGameOver()
                   ? "Game over — press Reset to play again"
-                  : "Waiting for Sentio engine to move...",
+                  : multiplayerActiveRef.current
+                    ? "Waiting for your opponent to move..."
+                    : "Waiting for Sentio engine to move...",
               );
             }
             selectionRing.visible = false;
           } else {
             const isMovable = (sq: string) => {
               const p = chess.get(sq as Square);
-              return !!p && p.color === "w" && chess.moves({ square: sq as Square }).length > 0;
+              return (
+                !!p &&
+                p.color === localColor &&
+                chess.moves({ square: sq as Square }).length > 0
+              );
             };
             let grabSq: string | null =
               cursorSq && isMovable(cursorSq) ? cursorSq : null;
@@ -2895,7 +2963,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
             }
             if (grabSq && overBoard && hit) {
               const piece = chess.get(grabSq as Square);
-              if (piece && piece.color === "w") {
+              if (piece && piece.color === localColor) {
                 grabbedPieceSquare = grabSq;
                 playPickupSound();
                 setSelectedSquare(grabSq);
@@ -2943,6 +3011,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
 
     canvas.addEventListener("pointerdown", (e) => {
       audioUnlockRef.current();
+      if (inputLockedRef.current || gameResultRef.current) return;
       if (robotAnimatingRef.current) return;
       if (e.button === 2) {
         isOrbiting = true;
@@ -2965,9 +3034,12 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
             } else {
               setStatusMessage(`${square} is not a legal destination`);
             }
-          } else if (chess.turn() === "w" && !chess.isGameOver()) {
+          } else if (
+            chess.turn() === playerColorRef.current &&
+            !chess.isGameOver()
+          ) {
             const piece = chess.get(square as Square);
-            const moves = piece?.color === "w"
+            const moves = piece?.color === playerColorRef.current
               ? chess.moves({ square: square as Square, verbose: true })
               : [];
             if (moves.length > 0) {
@@ -3198,15 +3270,29 @@ targetCamPos.set(cx, cy, cz);
           pGroup.scale.set(1, flatY, 1);
         }
 
-        // Human player figure glides into seat at South (z = 6.2)
-        human.position.set(0, 0, THREE.MathUtils.lerp(13.5, 6.2, ease));
+        // Human player figure glides into their seat (South for White, North
+        // for Black, mirrored so each player sees their own avatar nearby).
+        human.position.set(
+          0,
+          0,
+          THREE.MathUtils.lerp(playerColor === "b" ? -13.5 : 13.5, humanSideZ, ease),
+        );
 
         // Enemy Computer AI figure glides into seat at North (z = -5.6)
         robot.position.set(0, 0, THREE.MathUtils.lerp(-13.5, -5.6, ease));
 
         if (morphT >= 1.0) {
-          setStatusMessage("3D Arena Active — Opponents seated face-to-face");
-          if (!introGreeted && autoTauntsRef.current && !isE2ETest) {
+          setStatusMessage(
+            multiplayerActiveRef.current
+              ? "3D Arena Active — two hands, one board"
+              : "3D Arena Active — Opponents seated face-to-face",
+          );
+          if (
+            !introGreeted &&
+            autoTauntsRef.current &&
+            !isE2ETest &&
+            !multiplayerActiveRef.current
+          ) {
             introGreeted = true;
             triggerRobotEmote("nod", "Your move. Show me what you've got.");
           }
@@ -3228,7 +3314,7 @@ targetCamPos.set(cx, cy, cz);
         pedestal.scale.set(1, 1, 1);
         frameMesh.scale.set(1, 1, 1);
         for (const tile of tileMeshes) tile.scale.set(1, 1, 1);
-        human.position.set(0, 0, 6.2);
+        human.position.set(0, 0, humanSideZ);
         robot.position.x = 0;
         robot.position.z = -5.6;
       }
@@ -3301,10 +3387,11 @@ targetCamPos.set(cx, cy, cz);
         morphT >= 1.0 &&
         autoTauntsRef.current &&
         !isE2ETest &&
+        !multiplayerActiveRef.current &&
         !activeEmote &&
         liveAiModeRef.current === "off" &&
         !replayActiveRef.current &&
-        chessRef.current.turn() === "w" &&
+        chessRef.current.turn() === playerColorRef.current &&
         !chessRef.current.isGameOver() &&
         now - lastPlayerActivityAt > 18000
       ) {
@@ -3501,6 +3588,12 @@ robotDir.subVectors(robotHand.position, robotShoulder.position);
         }
       }
       humanHandTargetLocal.copy(humanHandTargetWorld).sub(human.position);
+      if (playerColor === "b") {
+        // The avatar is rotated 180°, so rotate the world offset into its
+        // local frame before driving the arm.
+        humanHandTargetLocal.x *= -1;
+        humanHandTargetLocal.z *= -1;
+      }
       prevHumanHandLocal.copy(humanHand.position);
       humanHand.position.lerp(
         humanHandTargetLocal,
@@ -3940,6 +4033,7 @@ robotDir.subVectors(robotHand.position, robotShoulder.position);
         cleanupVid.srcObject = null;
       }
       if (videoStream) videoStream.getTracks().forEach((t) => t.stop());
+      onCameraStreamRef.current?.(null);
       audioUnlockRef.current = () => {};
       if (audioContext) void audioContext.close();
       audioContext = null;
@@ -3990,6 +4084,25 @@ robotDir.subVectors(robotHand.position, robotShoulder.position);
           >
             ← Exit 3D
           </Button>
+          {onOpenMultiplayer && !multiplayerActive && !replayActive ? (
+            <Button
+              variant="outline"
+              size="sm"
+              className="border-cyan-500/50 text-cyan-200 hover:bg-cyan-500/20 light:border-teal-400 light:text-teal-800 light:hover:bg-teal-100"
+              onClick={() => {
+                audioUnlockRef.current();
+                onOpenMultiplayer();
+              }}
+            >
+              👥 Play a friend
+            </Button>
+          ) : null}
+          {multiplayerActive ? (
+            <Badge variant="info">
+              Human vs human · You are{" "}
+              {playerColor === "w" ? "White" : "Black"}
+            </Badge>
+          ) : null}
           {onResign && !replayActive && liveAiMode === "off" && !gameResult ? (
             <Button
               variant="outline"
@@ -4040,7 +4153,9 @@ robotDir.subVectors(robotHand.position, robotShoulder.position);
                 };
                 calibModeRef.current = "top";
                 setCalibMode("top");
-                setStatusMessage("1/4 — hold your hand over the TOP row (black side) and click anywhere");
+                setStatusMessage(
+                  `1/4 — hold your hand over the TOP row (${playerColor === "b" ? "White" : "Black"} side) and click anywhere`,
+                );
               }
             }}
             className={
@@ -4092,7 +4207,11 @@ robotDir.subVectors(robotHand.position, robotShoulder.position);
           </span>
           </CardContent>
         </Card>
-        <div className={`absolute top-52 right-4 z-20 ${aiControlsOpen ? "w-52" : "w-auto"}`}>
+        <div
+          className={`absolute top-52 right-4 z-20 ${
+            multiplayerActive ? "hidden" : ""
+          } ${aiControlsOpen ? "w-52" : "w-auto"}`}
+        >
           {aiControlsOpen ? (
             <Card id="ai-arena-controls" className="border-cyan-500/30 bg-black/60 light:border-teal-300/70 light:bg-[#fffdf8]/92">
             <CardContent className="p-3 text-xs text-zinc-200 light:text-stone-800">
