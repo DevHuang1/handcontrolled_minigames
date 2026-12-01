@@ -1,5 +1,11 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import {
+  HUMAN_AVATAR_PALETTES,
+  ROBOT_AVATAR_PALETTES,
+  type HumanAvatarStyle,
+  type RobotAvatarStyle,
+} from "./avatarStyles";
 
 /**
  * Cached procedural CanvasTextures (browser-only; safely returns null in Node/SSR/Vitest).
@@ -575,13 +581,16 @@ export function createArticulatedHand(
  * aerodynamic humanoid cranium with wrap-around obsidian visor & optic rings,
  * and properly proportioned articulated limbs.
  */
-export function createRobot(): THREE.Group {
+export function createRobot(
+  style: RobotAvatarStyle = "sentio",
+): THREE.Group {
   const group = new THREE.Group();
   const textures = getProceduralTextures();
+  const palette = ROBOT_AVATAR_PALETTES[style];
 
   // Physically based industrial robotics material suite with procedural micro-detail
   const shellMat = new THREE.MeshPhysicalMaterial({
-    color: 0xd9e2ec,
+    color: palette.shell,
     roughness: 0.21,
     metalness: 0.58,
     clearcoat: 0.78,
@@ -590,7 +599,7 @@ export function createRobot(): THREE.Group {
     ...(textures.brushedMetal ? { bumpMap: textures.brushedMetal, bumpScale: 0.004 } : {}),
   });
   const shellAccentMat = new THREE.MeshPhysicalMaterial({
-    color: 0xc2cedb,
+    color: palette.shellAccent,
     roughness: 0.25,
     metalness: 0.64,
     clearcoat: 0.62,
@@ -598,7 +607,7 @@ export function createRobot(): THREE.Group {
     ...(textures.brushedMetal ? { bumpMap: textures.brushedMetal, bumpScale: 0.005 } : {}),
   });
   const trimMat = new THREE.MeshPhysicalMaterial({
-    color: 0x9aa8b8,
+    color: palette.trim,
     roughness: 0.16,
     metalness: 0.9,
     clearcoat: 0.5,
@@ -606,7 +615,7 @@ export function createRobot(): THREE.Group {
     ...(textures.brushedMetal ? { bumpMap: textures.brushedMetal, bumpScale: 0.003 } : {}),
   });
   const carbonMat = new THREE.MeshPhysicalMaterial({
-    color: 0x1a2536,
+    color: palette.carbon,
     ...(textures.carbonWeave ? { map: textures.carbonWeave } : {}),
     ...(textures.carbonBump ? { bumpMap: textures.carbonBump, bumpScale: 0.007 } : {}),
     roughness: 0.34,
@@ -615,12 +624,12 @@ export function createRobot(): THREE.Group {
     clearcoatRoughness: 0.24,
   });
   const darkJointMat = new THREE.MeshStandardMaterial({
-    color: 0x0b111c,
+    color: palette.joint,
     roughness: 0.42,
     metalness: 0.56,
   });
   const visorGlassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x050a12,
+    color: palette.visorGlass,
     roughness: 0.05,
     metalness: 0.2,
     clearcoat: 1.0,
@@ -628,29 +637,29 @@ export function createRobot(): THREE.Group {
     reflectivity: 0.96,
   });
   const handMat = new THREE.MeshStandardMaterial({
-    color: 0x67d8ef,
-    emissive: 0x0e7490,
+    color: palette.hand,
+    emissive: palette.handEmissive,
     emissiveIntensity: 0.2,
     roughness: 0.22,
     metalness: 0.76,
   });
   const glowMat = new THREE.MeshStandardMaterial({
-    color: 0xb8f6ff,
-    emissive: 0x22d3ee,
+    color: palette.glow,
+    emissive: palette.glowEmissive,
     emissiveIntensity: 1.38,
     roughness: 0.14,
     metalness: 0.2,
   });
   const softGlowMat = new THREE.MeshStandardMaterial({
-    color: 0x67e8f9,
-    emissive: 0x06b6d4,
+    color: palette.softGlow,
+    emissive: palette.softGlowEmissive,
     emissiveIntensity: 0.85,
     roughness: 0.2,
     metalness: 0.2,
   });
   const visorGlowMat = new THREE.MeshStandardMaterial({
-    color: 0xcffafe,
-    emissive: 0x22d3ee,
+    color: palette.visorGlow,
+    emissive: palette.visorGlowEmissive,
     emissiveIntensity: 1.3,
     roughness: 0.12,
     metalness: 0.15,
@@ -1582,69 +1591,72 @@ export function createRobot(): THREE.Group {
  * the front face (eyelid rims, corneal catchlights, tailored lapels, pocket
  * square, and detailed wristwatch).
  */
-export function createHuman(): THREE.Group {
+export function createHuman(
+  style: HumanAvatarStyle = "classic",
+): THREE.Group {
   const group = new THREE.Group();
   const textures = getProceduralTextures();
+  const palette = HUMAN_AVATAR_PALETTES[style];
 
   // Lifelike physically based materials with procedural fabric/hair micro-detail
   const skinMat = new THREE.MeshPhysicalMaterial({
-    color: 0xe2a882,
+    color: palette.skin,
     roughness: 0.52,
     metalness: 0.0,
     clearcoat: 0.07,
     clearcoatRoughness: 0.58,
     sheen: 0.22,
-    sheenColor: new THREE.Color(0xf6ccb0),
+    sheenColor: new THREE.Color(palette.skinSheen),
     sheenRoughness: 0.72,
   });
   const skinFaceMat = new THREE.MeshPhysicalMaterial({
-    color: 0xeab48e,
+    color: palette.skinFace,
     roughness: 0.48,
     metalness: 0.0,
     clearcoat: 0.08,
     clearcoatRoughness: 0.54,
     sheen: 0.24,
-    sheenColor: new THREE.Color(0xfad5bc),
+    sheenColor: new THREE.Color(palette.skinFaceSheen),
     sheenRoughness: 0.7,
   });
   const skinShadeMat = new THREE.MeshPhysicalMaterial({
-    color: 0xc98c68,
+    color: palette.skinShade,
     roughness: 0.56,
     metalness: 0.0,
     sheen: 0.18,
-    sheenColor: new THREE.Color(0xe8b596),
+    sheenColor: new THREE.Color(palette.skinShadeSheen),
     sheenRoughness: 0.75,
   });
   const jacketMat = new THREE.MeshPhysicalMaterial({
-    color: 0x1e3f9e,
+    color: palette.jacket,
     roughness: 0.76,
     metalness: 0.02,
     sheen: 0.38,
-    sheenColor: new THREE.Color(0x60a5fa),
+    sheenColor: new THREE.Color(palette.jacketSheen),
     sheenRoughness: 0.76,
     ...(textures.woolTwill ? { bumpMap: textures.woolTwill, bumpScale: 0.006 } : {}),
   });
   const jacketLapelMat = new THREE.MeshPhysicalMaterial({
-    color: 0x193380,
+    color: palette.jacketLapel,
     roughness: 0.68,
     metalness: 0.03,
     sheen: 0.34,
-    sheenColor: new THREE.Color(0x3b82f6),
+    sheenColor: new THREE.Color(palette.lapelSheen),
     sheenRoughness: 0.72,
     ...(textures.woolTwill ? { bumpMap: textures.woolTwill, bumpScale: 0.005 } : {}),
   });
   const jacketSeamMat = new THREE.MeshStandardMaterial({
-    color: 0x132660,
+    color: palette.jacketSeam,
     roughness: 0.85,
     metalness: 0.01,
   });
   const innerShirtMat = new THREE.MeshStandardMaterial({
-    color: 0xeef2f7,
+    color: palette.shirt,
     roughness: 0.8,
     metalness: 0.0,
   });
   const pocketSquareMat = new THREE.MeshStandardMaterial({
-    color: 0xf8fafc,
+    color: palette.pocket,
     roughness: 0.68,
     metalness: 0.0,
   });
@@ -1656,23 +1668,23 @@ export function createHuman(): THREE.Group {
     clearcoatRoughness: 0.22,
   });
   const pantMat = new THREE.MeshPhysicalMaterial({
-    color: 0x182030,
+    color: palette.pants,
     roughness: 0.84,
     metalness: 0.01,
     sheen: 0.18,
-    sheenColor: new THREE.Color(0x334155),
+    sheenColor: new THREE.Color(palette.pantsSheen),
     sheenRoughness: 0.84,
     ...(textures.woolTwill ? { bumpMap: textures.woolTwill, bumpScale: 0.004 } : {}),
   });
   const leatherMat = new THREE.MeshPhysicalMaterial({
-    color: 0x13161e,
+    color: palette.leather,
     roughness: 0.4,
     metalness: 0.06,
     clearcoat: 0.32,
     clearcoatRoughness: 0.32,
   });
   const soleMat = new THREE.MeshStandardMaterial({
-    color: 0xdbe4ef,
+    color: palette.sole,
     roughness: 0.65,
     metalness: 0.02,
   });
@@ -1689,25 +1701,25 @@ export function createHuman(): THREE.Group {
     clearcoatRoughness: 0.06,
   });
   const hairMat = new THREE.MeshPhysicalMaterial({
-    color: 0x221610,
+    color: palette.hair,
     roughness: 0.62,
     metalness: 0.0,
     sheen: 0.46,
-    sheenColor: new THREE.Color(0x6b442a),
+    sheenColor: new THREE.Color(palette.hairSheen),
     sheenRoughness: 0.56,
     ...(textures.hairStrands ? { bumpMap: textures.hairStrands, bumpScale: 0.008 } : {}),
   });
   const hairHighlightMat = new THREE.MeshPhysicalMaterial({
-    color: 0x3b2417,
+    color: palette.hairHighlight,
     roughness: 0.56,
     metalness: 0.0,
     sheen: 0.48,
-    sheenColor: new THREE.Color(0x7c4f31),
+    sheenColor: new THREE.Color(palette.hairHighlightSheen),
     sheenRoughness: 0.5,
     ...(textures.hairStrands ? { bumpMap: textures.hairStrands, bumpScale: 0.008 } : {}),
   });
   const handMat = new THREE.MeshStandardMaterial({
-    color: 0xe2a882,
+    color: palette.skin,
     emissive: 0xff8a2a,
     emissiveIntensity: 0,
     roughness: 0.5,
@@ -1721,7 +1733,7 @@ export function createHuman(): THREE.Group {
     clearcoatRoughness: 0.06,
   });
   const irisMat = new THREE.MeshPhysicalMaterial({
-    color: 0x3b2316,
+    color: palette.iris,
     roughness: 0.18,
     metalness: 0.02,
     clearcoat: 0.9,
@@ -1735,7 +1747,7 @@ export function createHuman(): THREE.Group {
     metalness: 0.0,
   });
   const lipMat = new THREE.MeshPhysicalMaterial({
-    color: 0xa65858,
+    color: palette.lip,
     roughness: 0.46,
     metalness: 0.0,
     clearcoat: 0.16,

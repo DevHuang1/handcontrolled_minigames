@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
 import { createArticulatedHand, createHuman, createRobot } from "./avatarModels3D";
+import {
+  HUMAN_AVATAR_OPTIONS,
+  HUMAN_AVATAR_PALETTES,
+  ROBOT_AVATAR_OPTIONS,
+  ROBOT_AVATAR_PALETTES,
+} from "./avatarStyles";
 
 function assertValidGeometries(root: THREE.Object3D) {
   let meshCount = 0;
@@ -83,6 +89,28 @@ describe("avatarModels3D", () => {
     expect(box.max.y).toBeGreaterThan(2.2);
     expect(box.max.y).toBeLessThan(2.7);
   });
+
+  it("builds every selectable avatar style with its palette applied", () => {
+    const humanSkins = new Set<number>();
+    for (const option of HUMAN_AVATAR_OPTIONS) {
+      const human = createHuman(option.id);
+      assertValidGeometries(human);
+      const handMat = human.userData.handMat as THREE.MeshStandardMaterial;
+      expect(handMat.color.getHex()).toBe(HUMAN_AVATAR_PALETTES[option.id].skin);
+      humanSkins.add(handMat.color.getHex());
+    }
+    expect(humanSkins.size).toBe(HUMAN_AVATAR_OPTIONS.length);
+
+    const robotHands = new Set<number>();
+    for (const option of ROBOT_AVATAR_OPTIONS) {
+      const robot = createRobot(option.id);
+      assertValidGeometries(robot);
+      const handMat = robot.userData.handMat as THREE.MeshStandardMaterial;
+      expect(handMat.color.getHex()).toBe(ROBOT_AVATAR_PALETTES[option.id].hand);
+      robotHands.add(handMat.color.getHex());
+    }
+    expect(robotHands.size).toBe(ROBOT_AVATAR_OPTIONS.length);
+  }, 30_000);
 
   it("curls all fingers and thumb cleanly via createArticulatedHand", () => {
     const skin = new THREE.MeshStandardMaterial();

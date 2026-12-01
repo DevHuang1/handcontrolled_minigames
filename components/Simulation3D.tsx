@@ -10,6 +10,10 @@ import GameInfo from "@/components/GameInfo";
 import { FilesetResolver, GestureRecognizer } from "@mediapipe/tasks-vision";
 import { validateDropTarget } from "@/lib/dropValidation";
 import {
+  DEFAULT_AVATAR_STYLES,
+  type AvatarStyles,
+} from "@/lib/avatarStyles";
+import {
   MEDIAPIPE_WASM_PATH,
   installMediaPipeConsoleFilter,
 } from "@/lib/mediapipe";
@@ -895,7 +899,10 @@ type Simulation3DProps = {
   multiplayerActive?: boolean;
   /** Freeze hand/pointer moves while the multiplayer lobby is open. */
   inputLocked?: boolean;
+  /** Which player/opponent avatar models the arena should build. */
+  avatarStyles?: AvatarStyles;
   onOpenMultiplayer?: () => void;
+  onOpenAvatarStudio?: () => void;
   /** Publish the arena camera so face sharing can reuse the same stream. */
   onCameraStream?: (stream: MediaStream | null) => void;
   liveAiMode?: "off" | "minimax" | "mcts";
@@ -928,7 +935,9 @@ export default function Simulation3D({
   playerColor = "w",
   multiplayerActive = false,
   inputLocked = false,
+  avatarStyles = DEFAULT_AVATAR_STYLES,
   onOpenMultiplayer,
+  onOpenAvatarStudio,
   onCameraStream,
   liveAiMode = "off",
   liveAiDepth = 3,
@@ -1501,7 +1510,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
 
     // Robot behind the black side. Human-vs-human hides it: the remote
     // player is represented by their shared camera, not the AI avatar.
-    const robot = createRobot();
+    const robot = createRobot(avatarStyles.opponent);
     robot.position.set(0, 0, -5.6);
     robot.visible = !multiplayerActive;
     scene.add(robot);
@@ -1523,7 +1532,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
     // hand. Black mirrors it across the board so the avatar belongs to the
     // player looking at the screen, not to their opponent.
     const humanSideZ = playerColor === "b" ? -6.2 : 6.2;
-    const human = createHuman();
+    const human = createHuman(avatarStyles.player);
     human.position.set(0, 0, playerColor === "b" ? -7.0 : 7.0);
     human.rotation.y = playerColor === "b" ? Math.PI : 0;
     scene.add(human);
@@ -4095,6 +4104,19 @@ robotDir.subVectors(robotHand.position, robotShoulder.position);
               }}
             >
               👥 Play a friend
+            </Button>
+          ) : null}
+          {onOpenAvatarStudio && !replayActive ? (
+            <Button
+              variant="outline"
+              size="sm"
+              className="border-violet-500/40 text-violet-200 hover:bg-violet-500/20 light:border-violet-400 light:text-violet-800 light:hover:bg-violet-100"
+              onClick={() => {
+                audioUnlockRef.current();
+                onOpenAvatarStudio();
+              }}
+            >
+              🎭 Avatars
             </Button>
           ) : null}
           {multiplayerActive ? (

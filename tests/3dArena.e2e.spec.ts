@@ -86,6 +86,26 @@ test.describe("3D arena", () => {
     await expect(dialog).toBeHidden();
   });
 
+  test("opens the avatar studio and swaps the opponent model", async ({ page }) => {
+    await enter3DArena(page);
+    await page.getByRole("button", { name: /Avatars/ }).click();
+
+    const studio = page.getByRole("dialog", { name: "Avatar studio" });
+    await expect(studio).toBeVisible();
+
+    const ember = studio.getByRole("button", { name: /Ember/ });
+    await expect(ember).toHaveAttribute("aria-pressed", "false");
+    await ember.click();
+    await expect(ember).toHaveAttribute("aria-pressed", "true");
+
+    // The studio lives outside the arena, so it survives the model rebuild.
+    await studio.getByLabel("Close avatar studio").click();
+    await expect(studio).toBeHidden();
+    await expect(page.getByRole("button", { name: "Exit 3D" })).toBeVisible({
+      timeout: 15_000,
+    });
+  });
+
   test("runs live MCTS on the 3D board at depth 6", async ({ page }) => {
     await enter3DArena(page);
     await chooseCustomOption(page.locator("#live-ai-algorithm"), "MCTS");

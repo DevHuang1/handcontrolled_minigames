@@ -56,6 +56,13 @@ import { useChessGame } from "@/hooks/useChessGame";
 import { storedMultiplayerName, useMultiplayer } from "@/hooks/useMultiplayer";
 import MultiplayerLobby from "@/components/MultiplayerLobby";
 import OpponentCam from "@/components/OpponentCam";
+import AvatarStudio from "@/components/AvatarStudio";
+import {
+  AVATAR_STORAGE_KEY,
+  DEFAULT_AVATAR_STYLES,
+  parseAvatarStyles,
+  type AvatarStyles,
+} from "@/lib/avatarStyles";
 import {
   moveToUci,
   roomCodeFromSearch,
@@ -169,6 +176,11 @@ export default function ChessPage() {
   const [multiplayerName, setMultiplayerName] = useState("");
   const [multiplayerResignedBy, setMultiplayerResignedBy] =
     useState<PlayerColor | null>(null);
+  const [avatarStyles, setAvatarStyles] = useState<AvatarStyles>(
+    DEFAULT_AVATAR_STYLES,
+  );
+  const [avatarStudioOpen, setAvatarStudioOpen] = useState(false);
+  const avatarStylesRestoredRef = useRef(false);
 
   // --- UI state ---
   const [theme, setTheme] = useState<"dark" | "light">("dark");
@@ -578,6 +590,14 @@ export default function ChessPage() {
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
       setMultiplayerName(storedMultiplayerName());
+      try {
+        setAvatarStyles(
+          parseAvatarStyles(window.localStorage.getItem(AVATAR_STORAGE_KEY)),
+        );
+      } catch {
+        // Private mode — keep the defaults.
+      }
+      avatarStylesRestoredRef.current = true;
       const code = roomCodeFromSearch(window.location.search);
       if (code) {
         setMultiplayerInviteCode(code);
@@ -586,6 +606,21 @@ export default function ChessPage() {
     });
     return () => window.cancelAnimationFrame(frame);
   }, []);
+
+  // Persist the selected avatars so a reload keeps the same cast. Wait until
+  // the restore pass has run, otherwise the initial defaults would overwrite
+  // the user's saved selection before it is read.
+  useEffect(() => {
+    if (!avatarStylesRestoredRef.current) return;
+    try {
+      window.localStorage.setItem(
+        AVATAR_STORAGE_KEY,
+        JSON.stringify(avatarStyles),
+      );
+    } catch {
+      // Storage can be unavailable in private mode.
+    }
+  }, [avatarStyles]);
 
   // Share the local emotion with the opponent whenever it changes. The hook
   // throttles and only sends while the peer is connected.
@@ -1574,15 +1609,19 @@ export default function ChessPage() {
         (activeTab === "3d" || activeTab === "replay") && (
           <div className="fixed inset-0 z-50">
             <Simulation3D
-              key={
+              key={`${
                 multiplayerActive
                   ? `multiplayer-${multiplayerColor ?? "w"}`
                   : "solo"
-              }
+              }-${avatarStyles.player}-${avatarStyles.opponent}`}
               chessRef={chessRef}
               playerColor={multiplayerActive ? (multiplayerColor ?? "w") : "w"}
               multiplayerActive={multiplayerActive}
-              inputLocked={multiplayerLobbyOpen && !multiplayerActive}
+              avatarStyles={avatarStyles}
+              inputLocked={
+                (multiplayerLobbyOpen && !multiplayerActive) ||
+                avatarStudioOpen
+              }
               gamePosition={gamePosition}
               gameResult={gameResultKind}
               onResign={handleMultiplayerLocalResign}
@@ -1590,6 +1629,7 @@ export default function ChessPage() {
               onOpenMultiplayer={
                 multiplayerActive ? undefined : handleOpenMultiplayer
               }
+              onOpenAvatarStudio={() => setAvatarStudioOpen(true)}
               onCameraStream={setArenaStream}
               onMoveExecuted={() => {
                 const nextFen = recordExternalPlayerMove();
@@ -1638,6 +1678,7 @@ export default function ChessPage() {
                 if (activeTab === "replay") setReplayBusy(animating);
               }}
               onExit={() => {
+                setAvatarStudioOpen(false);
                 if (multiplayerActive) handleExitMultiplayerMatch();
                 liveAiTurnInFlightRef.current = false;
                 setLiveAiMode("off");
@@ -1664,6 +1705,14 @@ export default function ChessPage() {
         onJoin={joinMultiplayerRoom}
         onLeave={handleCloseMultiplayerLobby}
         onClose={handleCloseMultiplayerLobby}
+      />
+
+      <AvatarStudio
+        open={avatarStudioOpen}
+        styles={avatarStyles}
+        onChange={setAvatarStyles}
+        onClose={() => setAvatarStudioOpen(false)}
+        multiplayerActive={multiplayerActive}
       />
 
       {multiplayerActive && (
