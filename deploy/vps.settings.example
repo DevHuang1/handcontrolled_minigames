@@ -16,8 +16,16 @@ EXTERNAL_NETWORK=caddy
 # it, and it must be wss:// when the app is https).
 # NEXT_PUBLIC_MULTIPLAYER_WS_URL=wss://chess.example.com/ws/multiplayer
 
-# Backend tuning
-STOCKFISH_POOL_SIZE=4
+# Memory tuning (defaults are sized for a 2 GB VPS)
+STOCKFISH_POOL_SIZE=1
+STOCKFISH_THREADS=1
+STOCKFISH_HASH_MB=8
+# Unload the Whisper weights after 5 idle minutes. Set 0 to keep them warm.
+WHISPER_IDLE_UNLOAD_SECONDS=300
+OMP_NUM_THREADS=1
+BACKEND_MEMORY_LIMIT=768m
+FRONTEND_MEMORY_LIMIT=640m
+NODE_OPTIONS=--max-old-space-size=512
 SAVE_RECORDINGS=0
 
 # Optional LLM coach (LM Studio / compatible OpenAI endpoint)

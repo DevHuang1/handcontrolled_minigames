@@ -165,7 +165,10 @@ Create `.env.local` in the project root and add the variables you need (see tabl
 | `ELEVENLABS_TTS_MODEL`   | `eleven_multilingual_v2`                  | ElevenLabs TTS model (supports Burmese)           |
 | `ELEVENLABS_TTS_VOICE_ID`| stock voice                               | ElevenLabs voice id for read-aloud replies        |
 | `STOCKFISH_PATH`         | —                                         | Optional custom Stockfish binary path             |
-| `STOCKFISH_POOL_SIZE`    | `4`                                       | Backend: number of persistent Stockfish instances |
+| `STOCKFISH_POOL_SIZE`    | `4` (VPS: `1`)                             | Backend: number of persistent Stockfish instances |
+| `STOCKFISH_THREADS`      | `2` (VPS: `1`)                             | Backend: search threads per Stockfish instance     |
+| `STOCKFISH_HASH_MB`      | `16` (VPS: `8`)                            | Backend: hash table size per Stockfish instance   |
+| `WHISPER_IDLE_UNLOAD_SECONDS` | `300`                                | Backend: free local Whisper weights after this idle time (`0` keeps warm) |
 | `BACKEND_CORS_ORIGINS`   | `http://localhost:3000,...`               | Backend: comma-separated allowed origins          |
 | `SAVE_RECORDINGS`        | off (`1` to enable)                       | Backend: opt-in saving of raw mic recordings      |
 | `NEXT_PUBLIC_MULTIPLAYER_WS_URL` | derived                          | Room socket for the 3D human-vs-human arena. Defaults to `ws://<host>:8000/ws/multiplayer` on localhost/docker and same-origin `/ws/multiplayer` in production |
@@ -400,6 +403,38 @@ docker compose -f deploy/docker-compose.vps.yml \
 ```
 
 and use the `127.0.0.1` upstreams noted at the bottom of the snippet.
+
+### RAM on a small VPS
+
+`deploy/vps.settings.example` already applies the low-memory profile:
+
+| Setting | VPS default | Why |
+| --- | --- | --- |
+| `STOCKFISH_POOL_SIZE` | `1` | Each engine is a process with its own hash table and threads |
+| `STOCKFISH_THREADS` | `1` | Avoids CPU oversubscription on 1–2 vCPU boxes |
+| `STOCKFISH_HASH_MB` | `8` | Hash is the largest per-engine allocation |
+| `WHISPER_IDLE_UNLOAD_SECONDS` | `300` | Frees the ~200–400 MB CTranslate2 model after voice moves go quiet |
+| `NODE_OPTIONS` | `--max-old-space-size=512` | Caps Next.js's default multi-gigabyte heap assumption |
+| `BACKEND_MEMORY_LIMIT` | `768m` | Lets Docker reclaim the backend if it spikes |
+| `FRONTEND_MEMORY_LIMIT` | `640m` | Same for the standalone Next server |
+
+On a 1 GB VPS, also skip the local Whisper model (leave the `backend/models`
+mount empty and use the cloud transcription fallback) and lower
+`BACKEND_MEMORY_LIMIT` to `512m`. Check the real footprint with:
+
+```bash
+docker stats --no-stream
+```
+
+A 1–2 GB swapfile is cheap insurance against an OOM during a voice request:
+
+```bash
+sudo fallocate -l 2G /swapfile
+sudo chmod 600 /swapfile
+sudo mkswap /swapfile
+sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+```
 
 Operational notes:
 

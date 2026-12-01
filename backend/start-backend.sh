@@ -22,7 +22,7 @@ if [ -z "$PYTHON_BIN" ]; then
   fi
 fi
 
-if ! "$PYTHON_BIN" -c "import fastapi, uvicorn, stockfish, pydantic, chess, websockets" >/dev/null 2>&1; then
+if ! "$PYTHON_BIN" -c "import fastapi, uvicorn, stockfish, pydantic, chess, websockets, multipart" >/dev/null 2>&1; then
   echo "Backend dependencies are missing for $PYTHON_BIN."
   echo "Install them with:"
   echo "  $PYTHON_BIN -m pip install -r requirements.txt"

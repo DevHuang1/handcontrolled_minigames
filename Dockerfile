@@ -23,6 +23,9 @@ FROM base AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
+# Keep the standalone server from assuming a multi-gigabyte machine. Compose
+# can override this when the VPS has more headroom.
+ENV NODE_OPTIONS=--max-old-space-size=512
 
 RUN addgroup --system --gid 1001 nodejs
 RUN adduser --system --uid 1001 nextjs

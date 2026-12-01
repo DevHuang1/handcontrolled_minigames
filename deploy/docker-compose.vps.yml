@@ -26,8 +26,18 @@ services:
     environment:
       - BACKEND_CORS_ORIGINS=${PUBLIC_ORIGIN:-http://localhost}
       - STOCKFISH_PATH=/backend/stockfish
-      - STOCKFISH_POOL_SIZE=${STOCKFISH_POOL_SIZE:-4}
+      # One engine and one thread is enough for a single-player VPS and keeps
+      # the pool from holding several hash tables plus search threads.
+      - STOCKFISH_POOL_SIZE=${STOCKFISH_POOL_SIZE:-1}
+      - STOCKFISH_THREADS=${STOCKFISH_THREADS:-1}
+      - STOCKFISH_HASH_MB=${STOCKFISH_HASH_MB:-8}
+      # Release the Whisper weights when voice moves have been idle.
+      - WHISPER_IDLE_UNLOAD_SECONDS=${WHISPER_IDLE_UNLOAD_SECONDS:-300}
+      # glibc arenas and OpenMP thread pools add RSS to a threaded Python app.
+      - MALLOC_ARENA_MAX=2
+      - OMP_NUM_THREADS=${OMP_NUM_THREADS:-1}
       - SAVE_RECORDINGS=${SAVE_RECORDINGS:-0}
+    mem_limit: ${BACKEND_MEMORY_LIMIT:-768m}
     # Optional: put a CTranslate2 Whisper model here for local Burmese voice
     # moves, and keep opt-in mic recordings across restarts.
     volumes:
@@ -79,6 +89,9 @@ services:
       - ELEVENLABS_TTS_MODEL=${ELEVENLABS_TTS_MODEL:-eleven_multilingual_v2}
       - ELEVENLABS_TTS_VOICE_ID=${ELEVENLABS_TTS_VOICE_ID:-}
       - ASSEMBLYAI_API_KEY=${ASSEMBLYAI_API_KEY:-}
+      # Next's default heap assumes a huge machine; cap it for the VPS.
+      - NODE_OPTIONS=${NODE_OPTIONS:---max-old-space-size=512}
+    mem_limit: ${FRONTEND_MEMORY_LIMIT:-640m}
     depends_on:
       sentio-backend:
         condition: service_healthy

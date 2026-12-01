@@ -29,6 +29,7 @@ profile for the frontend to display.
 """
 
 import asyncio
+import gc
 import glob
 import importlib.util
 import os
@@ -282,10 +283,60 @@ def looks_like_burmese(text: str) -> bool:
 
 _transcribe_model = None
 _transcribe_model_lock = threading.Lock()
+_transcribe_last_used = 0.0
+_transcribe_idle_timer: threading.Timer | None = None
+
+# A small CTranslate2 model still holds hundreds of megabytes of weights once
+# loaded. Voice moves are bursty, so release the model when it has been idle
+# for a few minutes; the next request reloads it. Set to 0 to keep it warm.
+TRANSCRIBE_IDLE_UNLOAD_SECONDS = max(
+    0, int(os.environ.get("WHISPER_IDLE_UNLOAD_SECONDS", "300"))
+)
+
+
+def _touch_transcribe_model() -> None:
+    global _transcribe_last_used
+    _transcribe_last_used = time.monotonic()
+
+
+def _schedule_transcribe_unload(delay: float) -> None:
+    global _transcribe_idle_timer
+    if TRANSCRIBE_IDLE_UNLOAD_SECONDS <= 0:
+        return
+    timer = threading.Timer(
+        max(0.5, delay), _unload_idle_transcribe_model
+    )
+    timer.daemon = True
+    with _transcribe_model_lock:
+        previous = _transcribe_idle_timer
+        _transcribe_idle_timer = timer
+    if previous is not None:
+        previous.cancel()
+    timer.start()
+
+
+def _unload_idle_transcribe_model() -> None:
+    global _transcribe_model, _transcribe_idle_timer
+    with _transcribe_model_lock:
+        _transcribe_idle_timer = None
+        if _transcribe_model is None:
+            return
+        idle_for = time.monotonic() - _transcribe_last_used
+        if idle_for < TRANSCRIBE_IDLE_UNLOAD_SECONDS:
+            delay = max(0.5, TRANSCRIBE_IDLE_UNLOAD_SECONDS - idle_for)
+        else:
+            _transcribe_model = None
+            delay = 0.0
+    if delay:
+        _schedule_transcribe_unload(delay)
+        return
+    print("[sentio] Unloaded idle Whisper model to free RAM.")
+    gc.collect()
 
 
 def get_transcribe_model():
     global _transcribe_model
+    loaded = False
     if _transcribe_model is None:
         with _transcribe_model_lock:
             if _transcribe_model is None:
@@ -303,6 +354,10 @@ def get_transcribe_model():
                 _transcribe_model = WhisperModel(
                     WHISPER_MODEL_DIR, device="cpu", compute_type="int8"
                 )
+                loaded = True
+    _touch_transcribe_model()
+    if loaded:
+        _schedule_transcribe_unload(TRANSCRIBE_IDLE_UNLOAD_SECONDS)
     return _transcribe_model
 
 
@@ -404,6 +459,7 @@ async def transcribe_audio(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Transcription error: {e}")
     finally:
+        _touch_transcribe_model()
         try:
             os.unlink(tmp.name)
         except OSError:
@@ -526,6 +582,11 @@ def resolve_strength_profile(emotion: str, purpose: str = "play"):
 # ---------------------------------------------------------------------------
 
 MAX_ENGINE_POOL_SIZE = max(1, int(os.environ.get("STOCKFISH_POOL_SIZE", "4")))
+# Each Stockfish process carries its own hash table and threads. On a small
+# VPS, one engine with one thread and an 8-16 MB hash is usually the right
+# trade-off; raise these only when concurrent analysis needs more throughput.
+STOCKFISH_THREADS = max(1, int(os.environ.get("STOCKFISH_THREADS", "2")))
+STOCKFISH_HASH_MB = max(1, int(os.environ.get("STOCKFISH_HASH_MB", "16")))
 _engine_pool: "queue.Queue" = queue.Queue()
 _engine_pool_lock = threading.Lock()
 _engine_pool_size = 0
@@ -535,7 +596,10 @@ def _spawn_engine(path: str):
     return Stockfish(
         path=path,
         depth=6,
-        parameters={"Threads": 2},
+        parameters={
+            "Threads": STOCKFISH_THREADS,
+            "Hash": STOCKFISH_HASH_MB,
+        },
     )
 
 
