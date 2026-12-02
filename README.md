@@ -15,7 +15,7 @@
 - **🎙️ Voice moves** — speak moves (Burmese / English) to play them, backed by local Whisper, Gemini, ElevenLabs, or AssemblyAI transcription
 - **💬 Voice Coach** — ask the AI coach a question in Burmese by voice; it answers in natural Burmese and can read the reply aloud via server-side TTS
 - **🕹️ 3D simulation** — toggle a Three.js board view that mirrors the game
-- **🎮 3D hand minigames** — a `/minigames` hub with online/local checkers, an online Wand Duel, and a shared hand-tracking, room-code, face-camera and emote layer (the sports games are next)
+- **🎮 3D hand minigames** — a `/minigames` hub with online/local checkers, an online Wand Duel, hand-controlled Ping Pong, and a shared hand-tracking, room-code, face-camera and emote layer (air hockey and badminton are next)
 - **🎭 Avatar studio** — swap the player and Sentio opponent characters in the 3D arena (Classic/Knight/Scholar/Cyber and Sentio/Titan/Oracle/Scout, persisted between sessions); the rigs, hand tracking and game state stay intact
 - **👋 Player emotes** — wave, thumbs up, bow, shrug, flex or salute with the human avatar; emotes are suspended during grabs and relayed to your opponent in multiplayer, where they appear as a bubble on the shared camera card
 - **🎨 Light / dark theme** — full light-mode styling via Tailwind v4 `light:` variants
@@ -485,12 +485,22 @@ game hub.
 - Room codes, reconnect, face cameras and emotes reuse the chess/checkers
   layer.
 
+### Ping Pong (live)
+
+- Your hand (or mouse) moves the paddle left/right; the ball returns
+  automatically when it reaches your paddle.
+- First to **7** points. The point winner serves next; the 3D table, net and
+  paddles rotate so each player sees their own side near the camera.
+- **Practice vs AI** is available from the menu.
+- Online is host-authoritative: White simulates the ball and serves; Black
+  sends paddle movement, and the host streams 20 Hz snapshots that the guest
+  interpolates. Rooms, reconnect and face cameras reuse the shared layer.
+
 The generic `relay` message added to the room server is the foundation for the
 remaining games. Planned next, in order:
 
-1. **Ping Pong** — hand paddle, host-authoritative ball physics.
-2. **Air Hockey** — hand paddle, puck physics and goals.
-3. **Badminton** — 3D shuttle trajectory and hand-swing timing.
+1. **Air Hockey** — hand paddle, puck physics and goals.
+2. **Badminton** — 3D shuttle trajectory and hand-swing timing.
 
 The real-time games keep the same host-authoritative model selected for the
 project: one player simulates the ball/puck, the other streams hand input and

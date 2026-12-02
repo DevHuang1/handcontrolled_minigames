@@ -27,6 +27,18 @@ const WandPage = dynamic(() => import("@/components/minigames/WandPage"), {
   ),
 });
 
+const PingPongPage = dynamic(
+  () => import("@/components/minigames/PingPongPage"),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="grid min-h-screen place-items-center bg-[#070b12] text-sm text-zinc-400">
+        Loading ping pong…
+      </div>
+    ),
+  },
+);
+
 type GameId = "checkers" | "wand" | "pong" | "airHockey" | "badminton";
 
 const GAMES: {
@@ -58,7 +70,7 @@ const GAMES: {
     emoji: "🏓",
     blurb:
       "Swing a hand-controlled paddle. Host-authoritative ball physics and fast rallies.",
-    status: "Next",
+    status: "Playable",
   },
   {
     id: "airHockey",
@@ -87,6 +99,9 @@ export default function MinigamesPage() {
   if (game === "wand") {
     return <WandPage onExit={() => setGame(null)} />;
   }
+  if (game === "pong") {
+    return <PingPongPage onExit={() => setGame(null)} />;
+  }
 
   return (
     <main className="min-h-screen bg-[#070b12] px-4 py-10 text-zinc-100 light:bg-[#efe7d7] light:text-stone-900">
@@ -100,9 +115,9 @@ export default function MinigamesPage() {
               Minigames
             </h1>
             <p className="mt-2 max-w-2xl text-sm text-zinc-400 light:text-stone-600">
-              Camera-tracked 3D games for two people. Checkers and the Wand
-              Duel are live now; the sports games land on the same room,
-              emote and face-sharing layer.
+              Camera-tracked 3D games for two people. Checkers, the Wand Duel and
+              Ping Pong are live; air hockey and badminton land on the same
+              room, emote and face-sharing layer.
             </p>
           </div>
           <Link
@@ -158,8 +173,8 @@ export default function MinigamesPage() {
 
         <p className="mt-8 text-[11px] leading-relaxed text-zinc-600 light:text-stone-500">
           Room codes, reconnect, live face cameras and emotes are shared with
-          the chess arena. Checkers and the Wand Duel use host-authoritative
-          state; the real-time sports games will use the same physics model.
+          the chess arena. Every versus game uses the same host-authoritative
+          state model; ping pong streams 20 Hz ball snapshots.
         </p>
       </div>
     </main>
