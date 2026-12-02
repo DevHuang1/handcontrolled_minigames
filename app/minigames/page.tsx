@@ -18,6 +18,15 @@ const CheckersPage = dynamic(
   },
 );
 
+const WandPage = dynamic(() => import("@/components/minigames/WandPage"), {
+  ssr: false,
+  loading: () => (
+    <div className="grid min-h-screen place-items-center bg-[#05040c] text-sm text-zinc-400">
+      Loading wand duel…
+    </div>
+  ),
+});
+
 type GameId = "checkers" | "wand" | "pong" | "airHockey" | "badminton";
 
 const GAMES: {
@@ -41,7 +50,7 @@ const GAMES: {
     emoji: "🪄",
     blurb:
       "Draw glyphs in the air to cast spells, raise shields and counter your opponent.",
-    status: "Next",
+    status: "Playable",
   },
   {
     id: "pong",
@@ -75,6 +84,9 @@ export default function MinigamesPage() {
   if (game === "checkers") {
     return <CheckersPage onExit={() => setGame(null)} />;
   }
+  if (game === "wand") {
+    return <WandPage onExit={() => setGame(null)} />;
+  }
 
   return (
     <main className="min-h-screen bg-[#070b12] px-4 py-10 text-zinc-100 light:bg-[#efe7d7] light:text-stone-900">
@@ -88,9 +100,9 @@ export default function MinigamesPage() {
               Minigames
             </h1>
             <p className="mt-2 max-w-2xl text-sm text-zinc-400 light:text-stone-600">
-              Camera-tracked 3D games for two people. Checkers is live now;
-              the wand duel and sports games land on the same room, emote and
-              face-sharing layer.
+              Camera-tracked 3D games for two people. Checkers and the Wand
+              Duel are live now; the sports games land on the same room,
+              emote and face-sharing layer.
             </p>
           </div>
           <Link
@@ -146,9 +158,8 @@ export default function MinigamesPage() {
 
         <p className="mt-8 text-[11px] leading-relaxed text-zinc-600 light:text-stone-500">
           Room codes, reconnect, live face cameras and emotes are shared with
-          the chess arena. The real-time sports games use host-authoritative
-          physics; the wand duel uses recognized glyphs with shields and
-          counters.
+          the chess arena. Checkers and the Wand Duel use host-authoritative
+          state; the real-time sports games will use the same physics model.
         </p>
       </div>
     </main>

@@ -15,12 +15,14 @@ import {
 
 installMediaPipeConsoleFilter();
 
-export type HandGesture = "none" | "fist" | "palm";
+export type HandGesture = "none" | "fist" | "palm" | "point";
 
 export type HandTrackerFrame = {
   active: boolean;
   ndcX: number;
   ndcY: number;
+  tipNdcX: number;
+  tipNdcY: number;
   gesture: HandGesture;
   handCount: number;
   at: number;
@@ -55,6 +57,7 @@ function classify(
   if (score < GESTURE_MIN_SCORE) return { gesture: "none", score };
   if (name === "Closed_Fist") return { gesture: "fist", score };
   if (name === "Open_Palm") return { gesture: "palm", score };
+  if (name === "Pointing_Up") return { gesture: "point", score };
   return { gesture: "none", score };
 }
 
@@ -85,6 +88,8 @@ export function useHandTracker({
     active: false,
     ndcX: 0,
     ndcY: 0,
+    tipNdcX: 0,
+    tipNdcY: 0,
     gesture: "none",
     handCount: 0,
     at: 0,
@@ -109,6 +114,8 @@ export function useHandTracker({
     let lastSeenAt = 0;
     let smoothX = 0.5;
     let smoothY = 0.5;
+    let tipX = 0.5;
+    let tipY = 0.5;
     let smoothed = false;
     let publishedActive = false;
     let publishedGesture: HandGesture = "none";
@@ -184,13 +191,18 @@ export function useHandTracker({
       }
 
       const center = candidates[pick.index].center;
+      const indexTip = landmarks[pick.index][8];
       if (!smoothed || pick.changed) {
         smoothX = center.x;
         smoothY = center.y;
+        tipX = indexTip?.x ?? center.x;
+        tipY = indexTip?.y ?? center.y;
         smoothed = true;
       } else {
         smoothX += (center.x - smoothX) * SMOOTHING;
         smoothY += (center.y - smoothY) * SMOOTHING;
+        tipX += ((indexTip?.x ?? center.x) - tipX) * SMOOTHING;
+        tipY += ((indexTip?.y ?? center.y) - tipY) * SMOOTHING;
       }
       lastSeenAt = now;
 
@@ -211,6 +223,8 @@ export function useHandTracker({
         active: true,
         ndcX: 1 - smoothX * 2,
         ndcY: 1 - smoothY * 2,
+        tipNdcX: 1 - tipX * 2,
+        tipNdcY: 1 - tipY * 2,
         gesture: confirmed,
         handCount: count,
         at: now,
@@ -291,6 +305,8 @@ export function useHandTracker({
         active: false,
         ndcX: 0,
         ndcY: 0,
+        tipNdcX: 0,
+        tipNdcY: 0,
         gesture: "none",
         handCount: 0,
         at: 0,

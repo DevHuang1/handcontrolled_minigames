@@ -417,7 +417,7 @@ export default function CheckersArena({
     const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.16);
     const hit = new THREE.Vector3();
     const lastAnimatedState = { current: null as CheckersState | null };
-    let lastGesture: "none" | "fist" | "palm" = "none";
+    let lastGesture: "none" | "fist" | "palm" | "point" = "none";
     let prevHover: CheckersSquare | null = null;
 
     function squareFromNdc(ndcX: number, ndcY: number): CheckersSquare | null {
