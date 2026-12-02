@@ -191,6 +191,27 @@ describe("multiplayer server message parsing", () => {
     ).toBeNull();
   });
 
+  it("parses host-authoritative game relays", () => {
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: "relay",
+          from: "w",
+          payload: { t: "state", board: ["........"] },
+        }),
+      ),
+    ).toEqual({
+      type: "relay",
+      from: "w",
+      payload: { t: "state", board: ["........"] },
+    });
+    expect(
+      parseServerMessage(
+        JSON.stringify({ type: "relay", from: "w", payload: "nope" }),
+      ),
+    ).toBeNull();
+  });
+
   it("parses emote relays and rejects unknown emotes", () => {
     expect(
       parseServerMessage(

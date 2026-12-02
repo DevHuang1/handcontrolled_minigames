@@ -1,0 +1,378 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import MultiplayerLobby from "@/components/MultiplayerLobby";
+import CheckersArena from "@/components/minigames/CheckersArena";
+import { useMultiplayer } from "@/hooks/useMultiplayer";
+import {
+  applyMove,
+  getLegalMoves,
+  initialCheckersState,
+  parseCheckersState,
+  serializeCheckersState,
+  type CheckersColor,
+  type CheckersMove,
+  type CheckersState,
+  type CheckersSquare,
+} from "@/lib/checkers";
+import type { GameResult } from "@/lib/puzzleProgress";
+
+type CheckersPageProps = {
+  onExit: () => void;
+};
+
+function squareFrom(raw: unknown): CheckersSquare | null {
+  if (!raw || typeof raw !== "object") return null;
+  const value = raw as Record<string, unknown>;
+  if (
+    typeof value.r !== "number" ||
+    typeof value.c !== "number" ||
+    !Number.isInteger(value.r) ||
+    !Number.isInteger(value.c)
+  ) {
+    return null;
+  }
+  if (value.r < 0 || value.r > 7 || value.c < 0 || value.c > 7) return null;
+  return { r: value.r, c: value.c };
+}
+
+function findGuestMove(
+  state: CheckersState,
+  raw: unknown,
+): CheckersMove | null {
+  if (!raw || typeof raw !== "object") return null;
+  const value = raw as Record<string, unknown>;
+  const from = squareFrom(value.from);
+  const to = squareFrom(value.to);
+  if (!from || !to) return null;
+  const path = Array.isArray(value.path)
+    ? value.path.map(squareFrom).filter((square): square is CheckersSquare => Boolean(square))
+    : null;
+  const candidates = getLegalMoves(state).filter(
+    (move) =>
+      move.from.r === from.r &&
+      move.from.c === from.c &&
+      move.to.r === to.r &&
+      move.to.c === to.c,
+  );
+  if (candidates.length === 0) return null;
+  if (path && path.length > 0) {
+    const pathKey = path.map((square) => `${square.r},${square.c}`).join("|");
+    const match = candidates.find(
+      (move) =>
+        move.path.map((square) => `${square.r},${square.c}`).join("|") ===
+        pathKey,
+    );
+    if (match) return match;
+  }
+  return candidates.reduce((best, move) =>
+    move.captures.length > best.captures.length ? move : best,
+  );
+}
+
+export default function CheckersPage({ onExit }: CheckersPageProps) {
+  const [mode, setMode] = useState<"menu" | "local" | "online">("menu");
+  const [lobbyOpen, setLobbyOpen] = useState(false);
+  const [checkers, setCheckers] = useState<CheckersState>(
+    initialCheckersState,
+  );
+  const [localStream, setLocalStream] = useState<MediaStream | null>(null);
+  const [pending, setPending] = useState(false);
+  const [status, setStatus] = useState(
+    "Start a local pass-and-play game or invite a friend online.",
+  );
+
+  const modeRef = useRef(mode);
+  const checkersRef = useRef(checkers);
+  useEffect(() => {
+    modeRef.current = mode;
+  }, [mode]);
+  useEffect(() => {
+    checkersRef.current = checkers;
+  }, [checkers]);
+
+  const multiplayer = useMultiplayer({
+    localStream,
+    onReady: handleOnlineReady,
+    onRelay: handleRelay,
+  });
+  const {
+    phase,
+    roomCode,
+    color,
+    peerName,
+    peerConnected,
+    remoteStream,
+    error: multiplayerError,
+    createRoom,
+    joinRoom,
+    leaveRoom,
+    sendRelay,
+  } = multiplayer;
+
+  function handleOnlineReady(): void {
+    setLobbyOpen(false);
+    setMode("online");
+    setPending(color === "b");
+    setStatus("Room connected. White owns the board state.");
+  }
+
+  function handleRelay(
+    payload: Record<string, unknown>,
+    from: "w" | "b",
+  ): void {
+    // Accept the canonical state even if the React mode/effect has not
+    // caught up with the socket handshake yet; dropping it would leave the
+    // guest on the default board until the next host move.
+    if (payload.t === "state" && from === "w") {
+      const next = parseCheckersState(payload.state);
+      if (next) {
+        setCheckers(next);
+        setPending(false);
+      }
+      return;
+    }
+
+    if (modeRef.current !== "online") return;
+
+    if (payload.t === "move" && from === "b" && color === "w") {
+      const move = findGuestMove(checkersRef.current, payload.move);
+      if (move) {
+        setCheckers(applyMove(checkersRef.current, move));
+      } else {
+        sendRelay({
+          t: "state",
+          state: serializeCheckersState(checkersRef.current),
+        });
+      }
+      return;
+    }
+
+    if (payload.t === "rematch" && from === "b" && color === "w") {
+      setCheckers(initialCheckersState());
+      setPending(false);
+    }
+  }
+
+  // White is the host: broadcast the canonical board on every change and when
+  // a peer connects or reconnects.
+  useEffect(() => {
+    if (mode !== "online" || color !== "w" || !peerConnected) return;
+    sendRelay({
+      t: "state",
+      state: serializeCheckersState(checkers),
+    });
+  }, [mode, color, peerConnected, checkers, sendRelay]);
+
+  function startLocal(): void {
+    setCheckers(initialCheckersState());
+    setPending(false);
+    setStatus("Local pass-and-play. Turn the screen between players.");
+    setMode("local");
+  }
+
+  function startOnline(): void {
+    setLobbyOpen(true);
+    setMode("online");
+    setStatus("Create or join a room.");
+  }
+
+  function closeLobby(): void {
+    leaveRoom();
+    setLobbyOpen(false);
+    setMode("menu");
+    setStatus("Start a local pass-and-play game or invite a friend online.");
+  }
+
+  function handleMove(move: CheckersMove): void {
+    if (mode === "local") {
+      setCheckers((previous) => applyMove(previous, move));
+      return;
+    }
+    if (mode !== "online" || !color || checkers.winner) return;
+    if (color === "w") {
+      setCheckers((previous) => applyMove(previous, move));
+    } else {
+      setPending(true);
+      setStatus("Move sent to White. Waiting for confirmation…");
+      sendRelay({
+        t: "move",
+        move: { from: move.from, to: move.to, path: move.path },
+      });
+    }
+  }
+
+  function handleRematch(): void {
+    setPending(false);
+    if (mode === "local") {
+      setCheckers(initialCheckersState());
+      setStatus("New local game.");
+      return;
+    }
+    if (mode !== "online" || !color) return;
+    if (color === "w") {
+      setCheckers(initialCheckersState());
+      setStatus("Rematch started.");
+    } else {
+      sendRelay({ t: "rematch" });
+      setStatus("Rematch requested.");
+    }
+  }
+
+  function handleExit(): void {
+    leaveRoom();
+    setMode("menu");
+    setLobbyOpen(false);
+    setPending(false);
+    setLocalStream(null);
+    setCheckers(initialCheckersState());
+    onExit();
+  }
+
+  const online = mode === "online";
+  const myColor: CheckersColor | null = online ? color : null;
+  const showArena =
+    mode === "local" || (online && Boolean(color) && phase !== "idle");
+  const canMove =
+    !checkers.winner &&
+    (mode === "local" ||
+      (online &&
+        Boolean(myColor) &&
+        peerConnected &&
+        !pending &&
+        checkers.turn === myColor));
+
+  const gameResult: GameResult | null = checkers.winner
+    ? checkers.winner === "draw"
+      ? "draw"
+      : checkers.winner === myColor
+        ? "win"
+        : "loss"
+    : null;
+
+  const turnLabel = checkers.winner
+    ? checkers.winner === "draw"
+      ? "Draw"
+      : `${checkers.winner === "w" ? "White" : "Black"} wins`
+    : checkers.turn === "w"
+      ? "White to move"
+      : "Black to move";
+
+  const liveStatus =
+    online && !peerConnected
+      ? "Waiting for your opponent…"
+      : online && pending
+        ? "Waiting for White to confirm…"
+        : checkers.winner
+          ? turnLabel
+          : mode === "local"
+            ? turnLabel
+            : checkers.turn === myColor
+              ? "Your move."
+              : "Opponent's move.";
+
+  if (showArena) {
+    return (
+      <>
+        <CheckersArena
+          key={`${mode}-${myColor ?? "both"}`}
+          state={checkers}
+          playerColor={mode === "local" ? "both" : myColor ?? "w"}
+          canMove={canMove}
+          onMove={handleMove}
+          onExit={handleExit}
+          onRematch={handleRematch}
+          statusMessage={liveStatus}
+          online={
+            online
+              ? {
+                  roomCode,
+                  color: myColor,
+                  peerName,
+                  connected: peerConnected,
+                  remoteStream,
+                  gameResult,
+                  onLeave: handleExit,
+                  onRematch: handleRematch,
+                  onStream: setLocalStream,
+                }
+              : undefined
+          }
+        />
+        <MultiplayerLobby
+          open={lobbyOpen}
+          initialCode={null}
+          phase={phase}
+          roomCode={roomCode}
+          color={color}
+          peerName={peerName}
+          error={multiplayerError}
+          defaultName=""
+          onCreate={createRoom}
+          onJoin={joinRoom}
+          onLeave={closeLobby}
+          onClose={closeLobby}
+        />
+      </>
+    );
+  }
+
+  return (
+    <main className="min-h-screen bg-[#070b12] px-4 py-8 text-zinc-100 light:bg-[#efe7d7] light:text-stone-900">
+      <div className="mx-auto max-w-2xl">
+        <Button variant="outline" onClick={onExit}>
+          ← Minigames
+        </Button>
+        <Card className="mt-4 border-zinc-700/70 bg-[#0b0d14]/95 light:border-stone-300 light:bg-[#fffdf8]">
+          <CardContent className="p-6">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h1 className="text-2xl font-semibold">Checkers</h1>
+                <p className="mt-1 text-sm text-zinc-400 light:text-stone-600">
+                  Grab with a fist, drop with an open palm. Captures are
+                  mandatory; kings can move backwards.
+                </p>
+              </div>
+              <Badge variant="info">3D hand game</Badge>
+            </div>
+
+            <div className="mt-6 grid gap-3 sm:grid-cols-2">
+              <Button variant="accent" onClick={startLocal}>
+                Play local
+              </Button>
+              <Button variant="outline" onClick={startOnline}>
+                Play online
+              </Button>
+            </div>
+
+            <p className="mt-4 text-xs leading-relaxed text-zinc-500 light:text-stone-600">
+              Local mode is pass-and-play on one screen and camera. Online
+              mode uses the same rooms and face cameras as the chess arena:
+              White hosts the authoritative board, Black sends moves for
+              confirmation.
+            </p>
+          </CardContent>
+        </Card>
+        <p className="mt-3 text-xs text-zinc-500">{status}</p>
+      </div>
+
+      <MultiplayerLobby
+        open={lobbyOpen}
+        initialCode={null}
+        phase={phase}
+        roomCode={roomCode}
+        color={color}
+        peerName={peerName}
+        error={multiplayerError}
+        defaultName=""
+        onCreate={createRoom}
+        onJoin={joinRoom}
+        onLeave={closeLobby}
+        onClose={closeLobby}
+      />
+    </main>
+  );
+}

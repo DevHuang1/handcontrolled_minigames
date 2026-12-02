@@ -73,12 +73,20 @@ export default function LandingPage() {
             Sentio
           </span>
         </Link>
-        <MagneticButton
-          href="/"
-          className="px-5 py-2 text-sm font-medium rounded-lg bg-[var(--sentio-accent)] text-[#0a0d14] hover:brightness-110 no-underline"
-        >
-          Play
-        </MagneticButton>
+        <div className="flex items-center gap-4">
+          <Link
+            href="/minigames"
+            className="text-sm font-medium text-[var(--text-muted)] no-underline transition hover:text-[var(--foreground)]"
+          >
+            Minigames
+          </Link>
+          <MagneticButton
+            href="/"
+            className="px-5 py-2 text-sm font-medium rounded-lg bg-[var(--sentio-accent)] text-[#0a0d14] hover:brightness-110 no-underline"
+          >
+            Play
+          </MagneticButton>
+        </div>
       </nav>
 
       {/* ------------------------------------------------------------------ */}
@@ -99,6 +107,12 @@ export default function LandingPage() {
         >
           Play Now
         </MagneticButton>
+        <Link
+          href="/minigames"
+          className="mt-4 text-sm font-medium text-[var(--text-muted)] underline decoration-white/20 underline-offset-4 transition hover:text-[var(--foreground)]"
+        >
+          Or try the 3D hand minigames →
+        </Link>
       </section>
 
       {/* ------------------------------------------------------------------ */}

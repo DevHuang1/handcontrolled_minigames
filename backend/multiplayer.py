@@ -339,6 +339,23 @@ async def _handle_message(
         )
         return
 
+    if kind == "relay":
+        payload = message.get("payload")
+        if not isinstance(payload, dict):
+            return
+        try:
+            encoded = json.dumps(payload)
+        except (TypeError, ValueError):
+            return
+        if len(encoded) > MAX_SIGNAL_BYTES:
+            return
+        await send_to_peer(
+            room,
+            player.color,
+            {"type": "relay", "from": player.color, "payload": payload},
+        )
+        return
+
     if kind == "emote":
         emote = message.get("kind")
         if isinstance(emote, str) and emote in EMOTE_KINDS:

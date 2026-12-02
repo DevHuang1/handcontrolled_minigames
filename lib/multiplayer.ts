@@ -52,6 +52,11 @@ export type MultiplayerServerMessage =
       scores: Record<string, number> | null;
     }
   | { type: "emote"; from: PlayerColor; kind: HumanEmoteKind }
+  | {
+      type: "relay";
+      from: PlayerColor;
+      payload: Record<string, unknown>;
+    }
   | { type: "room-closed"; message?: string }
   | { type: "error"; message: string }
   | { type: "pong" };
@@ -322,6 +327,12 @@ export function parseServerMessage(
       const kind = record.kind;
       if (!from || !isHumanEmoteKind(kind)) return null;
       return { type, from, kind };
+    }
+    case "relay": {
+      const from = asColor(record.from);
+      const payload = asRecord(record.payload);
+      if (!from || !payload) return null;
+      return { type, from, payload };
     }
     case "room-closed":
       return { type, message: asString(record.message) ?? undefined };

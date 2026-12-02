@@ -15,6 +15,7 @@
 - **🎙️ Voice moves** — speak moves (Burmese / English) to play them, backed by local Whisper, Gemini, ElevenLabs, or AssemblyAI transcription
 - **💬 Voice Coach** — ask the AI coach a question in Burmese by voice; it answers in natural Burmese and can read the reply aloud via server-side TTS
 - **🕹️ 3D simulation** — toggle a Three.js board view that mirrors the game
+- **🎮 3D hand minigames** — a `/minigames` hub with online/local checkers and a shared hand-tracking, room-code, face-camera and emote layer (wand duel and sports games are next)
 - **🎭 Avatar studio** — swap the player and Sentio opponent characters in the 3D arena (Classic/Knight/Scholar/Cyber and Sentio/Titan/Oracle/Scout, persisted between sessions); the rigs, hand tracking and game state stay intact
 - **👋 Player emotes** — wave, thumbs up, bow, shrug, flex or salute with the human avatar; emotes are suspended during grabs and relayed to your opponent in multiplayer, where they appear as a bubble on the shared camera card
 - **🎨 Light / dark theme** — full light-mode styling via Tailwind v4 `light:` variants
@@ -451,6 +452,36 @@ Operational notes:
 - Local Burmese voice moves need the CTranslate2 model under
   `backend/models/`; the compose file mounts that folder read-only. The app
   falls back to cloud transcription (or disables the feature) without it.
+
+## 🎮 3D Hand Minigames
+
+Open **`/minigames`** (linked from the landing page) for the camera-tracked
+game hub.
+
+### Checkers (live)
+
+- **Fist** to grab a piece, **open palm** to drop it. Mouse/touch has the same
+  select-then-click flow as a fallback.
+- Full American/English draughts rules: mandatory captures, complete
+  multi-jump chains, crowning, backwards-moving kings, 80-ply draw and wins
+  when the opponent has no legal move.
+- **Local pass-and-play** uses one screen and camera.
+- **Online** reuses the chess room codes, reconnect, face cameras and emotes:
+  White hosts the canonical board, Black sends moves for confirmation, and the
+  canonical state is re-sent whenever a peer joins or reconnects.
+
+The generic `relay` message added to the room server is the foundation for the
+remaining games. Planned next, in order:
+
+1. **Wand Duel** — draw recognized glyphs (circle, triangle, zigzag) to cast
+   spells, raise shields and counter attacks.
+2. **Ping Pong** — hand paddle, host-authoritative ball physics.
+3. **Air Hockey** — hand paddle, puck physics and goals.
+4. **Badminton** — 3D shuttle trajectory and hand-swing timing.
+
+The real-time games keep the same host-authoritative model selected for the
+project: one player simulates the ball/puck, the other streams hand input and
+renders interpolated state.
 
 ## 📁 Project Structure
 

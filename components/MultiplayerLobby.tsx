@@ -147,7 +147,10 @@ export default function MultiplayerLobby({
                 <div className="text-[10px] uppercase tracking-[0.2em] text-zinc-400 light:text-stone-500">
                   Room code
                 </div>
-                <div className="mt-1 font-mono text-3xl font-bold tracking-[0.35em] text-cyan-200 light:text-teal-800">
+                <div
+                  aria-label={`Room code ${roomCode}`}
+                  className="mt-1 font-mono text-3xl font-bold tracking-[0.35em] text-cyan-200 light:text-teal-800"
+                >
                   {roomCode}
                 </div>
                 <div className="mt-2 flex items-center justify-center gap-2">

@@ -28,6 +28,8 @@ type UseMultiplayerOptions = {
   onReset?: (fen: string) => void;
   onResign?: (by: PlayerColor) => void;
   onRemoteEmote?: (kind: HumanEmoteKind, from: PlayerColor) => void;
+  /** Game-specific host-authoritative messages for the minigames. */
+  onRelay?: (payload: Record<string, unknown>, from: PlayerColor) => void;
 };
 
 type HelloMessage =
@@ -356,6 +358,9 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
         case "emote":
           callbacksRef.current.onRemoteEmote?.(message.kind, message.from);
           break;
+        case "relay":
+          callbacksRef.current.onRelay?.(message.payload, message.from);
+          break;
         case "room-closed":
           fatalErrorRef.current = true;
           setError(message.message ?? "The room closed.");
@@ -622,6 +627,13 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
     [send],
   );
 
+  const sendRelay = useCallback(
+    (payload: Record<string, unknown>) => {
+      send({ type: "relay", payload });
+    },
+    [send],
+  );
+
   const resetRoom = useCallback(() => {
     send({ type: "reset" });
   }, [send]);
@@ -674,6 +686,7 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
     sendMove,
     sendEmotion,
     sendEmote,
+    sendRelay,
     resetRoom,
     resign,
   } as const;
