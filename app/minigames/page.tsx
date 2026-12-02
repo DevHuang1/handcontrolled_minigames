@@ -51,6 +51,18 @@ const AirHockeyPage = dynamic(
   },
 );
 
+const BadmintonPage = dynamic(
+  () => import("@/components/minigames/BadmintonPage"),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="grid min-h-screen place-items-center bg-[#050b14] text-sm text-zinc-400">
+        Loading badminton…
+      </div>
+    ),
+  },
+);
+
 type GameId = "checkers" | "wand" | "pong" | "airHockey" | "badminton";
 
 const GAMES: {
@@ -98,7 +110,7 @@ const GAMES: {
     emoji: "🏸",
     blurb:
       "Track the shuttle in 3D and smash with a hand swing. Needs the most tuning.",
-    status: "Next",
+    status: "Playable",
   },
 ];
 
@@ -117,6 +129,9 @@ export default function MinigamesPage() {
   if (game === "airHockey") {
     return <AirHockeyPage onExit={() => setGame(null)} />;
   }
+  if (game === "badminton") {
+    return <BadmintonPage onExit={() => setGame(null)} />;
+  }
 
   return (
     <main className="min-h-screen bg-[#070b12] px-4 py-10 text-zinc-100 light:bg-[#efe7d7] light:text-stone-900">
@@ -130,9 +145,9 @@ export default function MinigamesPage() {
               Minigames
             </h1>
             <p className="mt-2 max-w-2xl text-sm text-zinc-400 light:text-stone-600">
-              Camera-tracked 3D games for two people. Checkers, the Wand Duel,
-              Ping Pong and Air Hockey are live; badminton lands on the same
-              room, emote and face-sharing layer.
+              Camera-tracked 3D games for two people. All five games are live:
+              checkers, the Wand Duel, ping pong, air hockey and badminton,
+              sharing the same room, emote and face-sharing layer.
             </p>
           </div>
           <Link
@@ -189,7 +204,7 @@ export default function MinigamesPage() {
         <p className="mt-8 text-[11px] leading-relaxed text-zinc-600 light:text-stone-500">
           Room codes, reconnect, live face cameras and emotes are shared with
           the chess arena. Every versus game uses the same host-authoritative
-          state model; ping pong streams 20 Hz ball snapshots.
+          state model; the real-time sports stream interpolated snapshots.
         </p>
       </div>
     </main>

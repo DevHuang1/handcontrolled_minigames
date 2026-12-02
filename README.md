@@ -15,7 +15,7 @@
 - **🎙️ Voice moves** — speak moves (Burmese / English) to play them, backed by local Whisper, Gemini, ElevenLabs, or AssemblyAI transcription
 - **💬 Voice Coach** — ask the AI coach a question in Burmese by voice; it answers in natural Burmese and can read the reply aloud via server-side TTS
 - **🕹️ 3D simulation** — toggle a Three.js board view that mirrors the game
-- **🎮 3D hand minigames** — a `/minigames` hub with online/local checkers, an online Wand Duel, hand-controlled Ping Pong and Air Hockey, and a shared hand-tracking, room-code, face-camera and emote layer (badminton is next)
+- **🎮 3D hand minigames** — a `/minigames` hub with checkers, Wand Duel, Ping Pong, Air Hockey and Badminton, all sharing hand tracking, room codes, face cameras and emotes
 - **🎭 Avatar studio** — swap the player and Sentio opponent characters in the 3D arena (Classic/Knight/Scholar/Cyber and Sentio/Titan/Oracle/Scout, persisted between sessions); the rigs, hand tracking and game state stay intact
 - **👋 Player emotes** — wave, thumbs up, bow, shrug, flex or salute with the human avatar; emotes are suspended during grabs and relayed to your opponent in multiplayer, where they appear as a bubble on the shared camera card
 - **🎨 Light / dark theme** — full light-mode styling via Tailwind v4 `light:` variants
@@ -507,10 +507,16 @@ game hub.
   ~22 Hz snapshots, and applies Black's mallet position. Black interpolates
   snapshots and sends its mallet.
 
-The generic `relay` message added to the room server is the foundation for the
-remaining game:
+### Badminton (live)
 
-1. **Badminton** — 3D shuttle trajectory and hand-swing timing.
+- Move your hand in **X and height** to meet the shuttle at the near racket
+  plane. Mouse movement is the fallback.
+- Full 3D shuttle physics: gravity, aerodynamic drag, net-clearance checks,
+  court/out bounds and first-to-7 scoring. The conceding side serves next.
+- **Practice vs AI** covers the far court.
+- Online is host-authoritative: White simulates the shuttle, streams ~22 Hz
+  snapshots, and applies Black's racket X/Y. Black interpolates snapshots.
+  Rooms, reconnect, rematch and face cameras reuse the shared layer.
 
 The real-time games keep the same host-authoritative model selected for the
 project: one player simulates the ball/puck, the other streams hand input and
