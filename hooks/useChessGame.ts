@@ -132,9 +132,9 @@ function sameBoardPosition(a: string, b: string): boolean {
 export function useChessGame(
   emotion: EmotionLabel,
   emotionMode: "auto" | "manual",
-  workspaceTab: "board" | "aiLab" | "train",
+  workspaceTab: "games" | "learning",
   activeTab: string,
-  setWorkspaceTab: (tab: "board" | "aiLab" | "train") => void,
+  setWorkspaceTab: (tab: "games" | "learning") => void,
   setChatMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>,
   getGameSignals: () => Partial<GameSignals>,
   clearExternalTelemetry: () => void,
@@ -1396,7 +1396,7 @@ export function useChessGame(
     setLegalMoveTargets([]);
     setLastBotMove(null);
     setBackendEngineProfile(null);
-    setWorkspaceTab("board");
+    setWorkspaceTab("games");
     setGamePosition(chess.fen());
     setRestoredGameOutcome(null);
     updateGameOutcome(chess);
@@ -1406,7 +1406,7 @@ export function useChessGame(
   // Debounced evaluation fetch for the eval bar.
   useEffect(() => {
     if (
-      workspaceTab !== "board" ||
+      workspaceTab !== "games" ||
       activeTab === "3d" ||
       activeTab === "replay" ||
       gameOutcome !== "active"

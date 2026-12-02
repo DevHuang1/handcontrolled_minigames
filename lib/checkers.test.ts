@@ -89,6 +89,24 @@ describe("checkers rules", () => {
     expect(kingMoves.some((candidate) => candidate.to.r === 3)).toBe(true);
   });
 
+  it("ends the turn when a capture crowns a man", () => {
+    const board = emptyBoard();
+    board[2][1] = { color: "w", king: false };
+    board[1][2] = { color: "b", king: false };
+    board[1][4] = { color: "b", king: false };
+    const state = stateWith(board, "w");
+    const moves = getLegalMoves(state);
+    expect(moves).toHaveLength(1);
+    expect(moves[0].promotion).toBe(true);
+    expect(moves[0].to).toEqual({ r: 0, c: 3 });
+    expect(moves[0].path).toEqual([{ r: 0, c: 3 }]);
+    expect(moves[0].captures).toEqual([{ r: 1, c: 2 }]);
+    const next = applyMove(state, moves[0]);
+    expect(next.board[0][3]).toEqual({ color: "w", king: true });
+    expect(next.board[1][4]).toEqual({ color: "b", king: false });
+    expect(next.turn).toBe("b");
+  });
+
   it("applies a capture, removes the victim and switches turns", () => {
     const board = emptyBoard();
     board[4][1] = { color: "w", king: false };

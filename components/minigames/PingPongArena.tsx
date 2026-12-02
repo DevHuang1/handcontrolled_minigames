@@ -4,8 +4,14 @@ import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import HandCamPreview from "@/components/HandCamPreview";
 import OpponentCam from "@/components/OpponentCam";
 import { useHandTracker } from "@/hooks/useHandTracker";
+import {
+  createArenaEnvironment,
+  createStudioFloorTexture,
+} from "@/lib/arenaEnvironment3D";
+import { createHuman, createRobot } from "@/lib/avatarModels3D";
 import {
   PONG_BALL_RADIUS,
   PONG_PADDLE_HALF_WIDTH,
@@ -145,12 +151,10 @@ export default function PingPongArena({
     if (!width || !height) return;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x070b12);
-    scene.fog = new THREE.Fog(0x070b12, 16, 34);
     const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 100);
     const localSign = playerColor === "w" ? 1 : -1;
-    camera.position.set(0, 5.5, localSign * 9.2);
-    camera.lookAt(0, 1.0, 0);
+    camera.position.set(0, 6.3, localSign * 10.3);
+    camera.lookAt(0, 0.85, 0.35);
 
     let renderer: THREE.WebGLRenderer;
     try {
@@ -165,10 +169,17 @@ export default function PingPongArena({
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(width, height);
     renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     host.appendChild(renderer.domElement);
 
-    scene.add(new THREE.AmbientLight(0xdbeafe, 0.65));
-    const key = new THREE.DirectionalLight(0xfff1d6, 2.4);
+    const arenaEnv = createArenaEnvironment(scene, "pong", {
+      renderer,
+      floorY: -0.05,
+    });
+    const floorTex = createStudioFloorTexture("#09131e", "#1e3a5f");
+
+    scene.add(new THREE.AmbientLight(0xdbeafe, 0.45));
+    const key = new THREE.DirectionalLight(0xfff1d6, 2.3);
     key.position.set(4, 9, 6);
     key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
@@ -177,13 +188,21 @@ export default function PingPongArena({
     key.shadow.camera.top = 7;
     key.shadow.camera.bottom = -7;
     scene.add(key);
-    const rim = new THREE.PointLight(0x38bdf8, 18, 24, 2);
+    const rim = new THREE.PointLight(0x38bdf8, 16, 26, 2);
     rim.position.set(-5, 4, -4);
     scene.add(rim);
+    const warmRim = new THREE.PointLight(0xf97316, 12, 24, 2);
+    warmRim.position.set(5, 4, 4);
+    scene.add(warmRim);
 
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(50, 50),
-      new THREE.MeshStandardMaterial({ color: 0x0b1220, roughness: 0.9 }),
+      new THREE.MeshStandardMaterial({
+        color: floorTex ? 0xffffff : 0x0b1220,
+        ...(floorTex ? { map: floorTex } : {}),
+        roughness: 0.85,
+        metalness: 0.1,
+      }),
     );
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -0.05;
@@ -262,6 +281,33 @@ export default function PingPongArena({
     opponentMesh.position.set(0, 1.05, -localSign * PONG_PADDLE_Z);
     scene.add(localMesh, opponentMesh);
 
+    // Animated 3D opponent avatar standing behind the far end of the table
+    const opponentAvatar =
+      role === "practice" ? createRobot("scout") : createHuman("cyber");
+    const avatarScale = role === "practice" ? 0.72 : 0.85;
+    opponentAvatar.scale.setScalar(avatarScale);
+    opponentAvatar.position.set(0, 0, -localSign * (PONG_PADDLE_Z + 1.45));
+    // Robot faces +Z by default, human faces -Z by default; orient toward center
+    opponentAvatar.rotation.y =
+      role === "practice"
+        ? localSign > 0
+          ? 0
+          : Math.PI
+        : localSign > 0
+          ? Math.PI
+          : 0;
+    scene.add(opponentAvatar);
+    const oppShoulder = opponentAvatar.userData.shoulder as THREE.Object3D;
+    const oppHand = opponentAvatar.userData.hand as THREE.Group;
+    const oppArm = opponentAvatar.userData.armMesh as THREE.Mesh;
+    const oppIdle = opponentAvatar.userData.idle as {
+      head: THREE.Object3D;
+      torso: THREE.Object3D;
+    };
+    const oppArmUp = new THREE.Vector3(0, 1, 0);
+    const oppArmDir = new THREE.Vector3();
+    const oppHandLocal = new THREE.Vector3();
+
     const ballMat = new THREE.MeshStandardMaterial({
       color: 0xfff7ed,
       emissive: 0xf59e0b,
@@ -275,6 +321,19 @@ export default function PingPongArena({
     ballMesh.castShadow = true;
     ballMesh.visible = false;
     scene.add(ballMesh);
+    const ballShadow = new THREE.Mesh(
+      new THREE.CircleGeometry(0.1, 18),
+      new THREE.MeshBasicMaterial({
+        color: 0x000000,
+        transparent: true,
+        opacity: 0.38,
+        depthWrite: false,
+      }),
+    );
+    ballShadow.rotation.x = -Math.PI / 2;
+    ballShadow.position.y = PONG_TABLE_Y + 0.012;
+    ballShadow.visible = false;
+    scene.add(ballShadow);
 
     let localX = 0;
     let remoteX = 0;
@@ -292,6 +351,8 @@ export default function PingPongArena({
     let remoteVelocity = 0;
     let previousLocal = 0;
     let localVelocity = 0;
+    let localDepthZ = 0;
+    let localDepthVel = 0;
 
     function resetRally() {
       const serving = serverRef.current;
@@ -311,6 +372,12 @@ export default function PingPongArena({
       ballMesh.position.set(ball.x, ball.y, ball.z);
     }
     resetRally();
+
+    function paddlePlane(color: PongColor) {
+      const sign = color === "w" ? 1 : -1;
+      const depth = color === playerColor ? localDepthZ : 0;
+      return sign * (PONG_PADDLE_Z - depth);
+    }
 
     function pointTo(color: PongColor) {
       if (phase === "over") return;
@@ -338,9 +405,22 @@ export default function PingPongArena({
       }
 
       ball.vy -= 9.8 * dt;
+      const previousZ = ball.z;
+      const previousVz = ball.vz;
       ball.x += ball.vx * dt;
       ball.y += ball.vy * dt;
       ball.z += ball.vz * dt;
+
+      if (
+        previousZ * ball.z < 0 &&
+        ball.y < PONG_TABLE_Y + 0.34 &&
+        Math.abs(ball.x) <= PONG_TABLE_HALF_WIDTH + 0.08
+      ) {
+        ball.z = Math.sign(previousZ) * 0.02;
+        ball.vz = -previousVz * 0.32;
+        ball.vx *= 0.7;
+        ball.vy = Math.max(ball.vy, 0.35);
+      }
 
       if (
         ball.y <= PONG_TABLE_Y + PONG_BALL_RADIUS + 0.01 &&
@@ -355,32 +435,38 @@ export default function PingPongArena({
       }
 
       for (const color of ["w", "b"] as const) {
-        const zPlane = color === "w" ? PONG_PADDLE_Z : -PONG_PADDLE_Z;
+        const zPlane = paddlePlane(color);
         const movingToward = color === "w" ? ball.vz > 0 : ball.vz < 0;
         const paddleX = color === playerColor ? localX : remoteX;
         if (
           movingToward &&
-          Math.abs(ball.z - zPlane) <= 0.11 &&
-          Math.abs(ball.x - paddleX) <= PONG_PADDLE_HALF_WIDTH + 0.08 &&
+          Math.abs(ball.z - zPlane) <= 0.2 &&
+          Math.abs(ball.x - paddleX) <= PONG_PADDLE_HALF_WIDTH + 0.12 &&
           ball.y >= 0.62 &&
           ball.y <= 1.65
         ) {
           {
             ball.z = zPlane - Math.sign(ball.vz) * 0.1;
-            ball.vz = -ball.vz * 1.02;
+            const pushBoost =
+              color === playerColor
+                ? clamp(localDepthVel * 0.35, 0, 1.45)
+                : 0;
+            ball.vz = -ball.vz * 1.02 - Math.sign(ball.vz) * pushBoost;
             const paddleVel = color === playerColor ? localVelocity : remoteVelocity;
             ball.vx = clamp(ball.vx * 0.4 + (ball.x - paddleX) * 2.2 + paddleVel * 3.2, -2.6, 2.6);
-            ball.vy = Math.max(1.3, ball.vy + 0.55);
+            ball.vy = Math.max(1.3, ball.vy + 0.55 - pushBoost * 0.15);
             ball.vx = clamp(ball.vx, -2.8, 2.8);
-            ball.vz = clamp(ball.vz, -7.8, 7.8);
+            ball.vz = clamp(ball.vz, -8.4, 8.4);
             lastHitter = color;
           }
         }
       }
 
-      if (ball.z > PONG_PADDLE_Z + 0.22) pointTo("b");
-      else if (ball.z < -PONG_PADDLE_Z - 0.22) pointTo("w");
-      else if (Math.abs(ball.x) > 1.9 || ball.y < 0.02) {
+      const whitePlane = paddlePlane("w");
+      const blackPlane = paddlePlane("b");
+      if (ball.z > whitePlane + 0.24) pointTo("b");
+      else if (ball.z < blackPlane - 0.24) pointTo("w");
+      else if (Math.abs(ball.x) > 1.75 || ball.y < 0.02) {
         pointTo(opponentOf(lastHitter));
       }
     }
@@ -420,10 +506,17 @@ export default function PingPongArena({
       const frame = hand.frameRef.current;
       if (frame.active) {
         const target = clamp(frame.ndcX * localSign * 1.05, -1.05, 1.05);
-        localX += (target - localX) * 0.45;
+        const follow = 1 - Math.exp(-16 * dt);
+        localX += (target - localX) * follow;
+        const targetDepthZ = clamp((frame.depth - 0.5) * 0.44, -0.22, 0.24);
+        localDepthZ +=
+          (targetDepthZ - localDepthZ) * (1 - Math.exp(-12 * dt));
+        localDepthVel = frame.depthVelocity;
       } else if (manualX !== null) {
         const target = clamp(manualX * localSign * 1.05, -1.05, 1.05);
-        localX += (target - localX) * 0.3;
+        localX += (target - localX) * (1 - Math.exp(-10 * dt));
+        localDepthZ *= Math.exp(-8 * dt);
+        localDepthVel = 0;
       }
       localVelocity = (localX - previousLocal) / Math.max(0.016, dt);
       previousLocal = localX;
@@ -438,8 +531,18 @@ export default function PingPongArena({
       }
 
       if (role === "practice") {
-        const aiTarget = ball.z < 0 ? clamp(ball.x, -0.95, 0.95) : 0;
-        aiX += clamp(aiTarget - aiX, -1.6 * dt, 1.6 * dt);
+        let aiTarget = 0;
+        if (ball.z < 0) {
+          if (ball.vz < 0) {
+            const plane = paddlePlane("b");
+            const travel = Math.max(0, (plane - ball.z) / ball.vz);
+            const predictedX = ball.x + ball.vx * travel;
+            aiTarget = clamp(predictedX * 0.92, -1.05, 1.05);
+          } else {
+            aiTarget = clamp(ball.x * 0.45, -0.8, 0.8);
+          }
+        }
+        aiX += clamp(aiTarget - aiX, -2.15 * dt, 2.15 * dt);
         remoteX = aiX;
       } else {
         remoteX = clamp(remotePaddleRef.current, -1.05, 1.05);
@@ -448,26 +551,54 @@ export default function PingPongArena({
       previousRemote = remoteX;
 
       if (role === "host" || role === "practice") {
-        step(dt);
+        let remaining = dt;
+        while (remaining > 1e-6) {
+          const slice = Math.min(remaining, 1 / 120);
+          step(slice);
+          remaining -= slice;
+        }
         ballMesh.position.set(ball.x, ball.y, ball.z);
+        ballShadow.position.set(ball.x, PONG_TABLE_Y + 0.012, ball.z);
+        ballShadow.visible = ballMesh.visible && phase !== "over";
         if (ballMesh.visible && phase !== "over") {
           ballMesh.rotation.x += dt * 6;
         }
       } else if (snapshotRef.current) {
         const snap = snapshotRef.current;
-        ball.x += (snap.ball.x - ball.x) * 0.35;
-        ball.y += (snap.ball.y - ball.y) * 0.35;
-        ball.z += (snap.ball.z - ball.z) * 0.35;
+        const follow = 1 - Math.exp(-18 * dt);
+        ball.x += (snap.ball.x - ball.x) * follow;
+        ball.y += (snap.ball.y - ball.y) * follow;
+        ball.z += (snap.ball.z - ball.z) * follow;
         ballMesh.visible = !snap.winner;
         ballMesh.position.set(ball.x, ball.y, ball.z);
-        remoteX += (snap.paddles[opponentOf(playerColor)] - remoteX) * 0.35;
+        ballShadow.position.set(ball.x, PONG_TABLE_Y + 0.012, ball.z);
+        ballShadow.visible = ballMesh.visible;
+        remoteX +=
+          (snap.paddles[opponentOf(playerColor)] - remoteX) * follow;
         if (snap.winner) {
           phase = "over";
         }
       }
 
+      arenaEnv.update(dt, now * 0.001);
       localMesh.position.x = localX;
+      localMesh.position.z = localSign * (PONG_PADDLE_Z - localDepthZ);
+      localMesh.rotation.x = clamp(-localDepthVel * 0.14 * localSign, -0.35, 0.35);
       opponentMesh.position.x = remoteX;
+
+      // Drive the 3D opponent avatar's stance, gaze, and paddle arm
+      opponentAvatar.position.x += (remoteX * 0.65 - opponentAvatar.position.x) * (1 - Math.exp(-8 * dt));
+      oppIdle.head.rotation.y = clamp((ball.x - opponentAvatar.position.x) * 0.25 * localSign, -0.45, 0.45);
+      oppIdle.torso.rotation.z = Math.sin(now * 0.0022) * 0.02;
+      oppHandLocal.set(remoteX, 1.02, -localSign * PONG_PADDLE_Z);
+      opponentAvatar.worldToLocal(oppHandLocal);
+      oppHand.position.lerp(oppHandLocal, 1 - Math.exp(-14 * dt));
+      oppArmDir.subVectors(oppHand.position, oppShoulder.position);
+      const oppLen = oppArmDir.length();
+      oppArm.position.copy(oppShoulder.position).add(oppHand.position).multiplyScalar(0.5);
+      oppArm.scale.set(1, Math.max(oppLen, 0.01), 1);
+      if (oppLen > 0.001) oppArm.quaternion.setFromUnitVectors(oppArmUp, oppArmDir.normalize());
+
       if (role === "host" || role === "practice") {
         if (now - lastSnapshotAt > 50) {
           lastSnapshotAt = now;
@@ -506,6 +637,20 @@ export default function PingPongArena({
           winner: winnerRef.current,
           rallyKey: rallyKeyRef.current,
         }),
+        forcePoint: (color: PongColor) => pointTo(color),
+        setBall: (next: {
+          x: number;
+          y: number;
+          z: number;
+          vx: number;
+          vy: number;
+          vz: number;
+        }) => {
+          ball = { ...ball, ...next };
+          phase = "rally";
+          serveAt = 0;
+          ballMesh.visible = true;
+        },
       };
       (window as unknown as { __pongDebug?: typeof debug }).__pongDebug = debug;
     }
@@ -528,6 +673,8 @@ export default function PingPongArena({
       }
       cancelAnimationFrame(animationFrame);
       observer.disconnect();
+      arenaEnv.dispose();
+      floorTex?.dispose();
       renderer.domElement.remove();
       renderer.dispose();
       scene.traverse((object) => {
@@ -560,7 +707,7 @@ export default function PingPongArena({
 
       <div className="absolute left-4 top-4 z-20 flex flex-wrap items-center gap-2">
         <Button variant="outline" onClick={onExit}>
-          ← Minigames
+          ← All Games
         </Button>
         <Badge variant="info">Ping Pong · 3D hand arena</Badge>
         <Badge variant={winner ? "warning" : "success"}>
@@ -582,14 +729,14 @@ export default function PingPongArena({
         </div>
       </div>
 
-      <div className="absolute right-4 top-4 z-20 w-40">
-        <div className="rounded-xl border border-zinc-700/60 bg-black/55 p-1.5 backdrop-blur-sm light:border-stone-300 light:bg-[#fffdf8]/90">
-          <video ref={videoRef} muted playsInline className="h-24 w-full scale-x-[-1] rounded-md object-cover" />
-          <div className="flex items-center justify-between px-1 pt-1 text-[10px] text-zinc-400 light:text-stone-600">
-            <span className="uppercase tracking-wider">Camera</span>
-            <span>{hand.status === "ready" ? (hand.handActive ? "hand" : "no hand") : hand.status === "unavailable" ? "off" : "loading"}</span>
-          </div>
-        </div>
+      <div className="absolute right-4 top-4 z-20 w-44">
+        <HandCamPreview
+          videoRef={videoRef}
+          frameRef={hand.frameRef}
+          status={hand.status}
+          handActive={hand.handActive}
+          gesture={hand.gesture}
+        />
       </div>
 
       {online && (

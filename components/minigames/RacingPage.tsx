@@ -1,0 +1,744 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import MultiplayerLobby from "@/components/MultiplayerLobby";
+import RacingArena from "@/components/minigames/RacingArena";
+import { useMultiplayer } from "@/hooks/useMultiplayer";
+import {
+  RACE_LAPS,
+  emptyRaceControl,
+  parseRaceSnapshot,
+  sanitizeRaceControl,
+  type RaceColor,
+  type RaceControl,
+  type RaceSnapshot,
+} from "@/lib/racing";
+
+type RacingPageProps = {
+  onExit: () => void;
+};
+
+type Screen = "menu" | "practice" | "split" | "online";
+type ControlSource = "none" | "keyboard" | "relay";
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function neutralControls(): Record<RaceColor, RaceControl> {
+  return {
+    w: emptyRaceControl(0),
+    b: emptyRaceControl(0),
+  };
+}
+
+export default function RacingPage({ onExit }: RacingPageProps) {
+  const [screen, setScreen] = useState<Screen>("menu");
+  const [splitStarted, setSplitStarted] = useState(false);
+  const [raceKey, setRaceKey] = useState(0);
+  const [lobbyOpen, setLobbyOpen] = useState(false);
+  const [snapshot, setSnapshot] = useState<RaceSnapshot | null>(null);
+  const [hostOrigin, setHostOrigin] = useState<string | null>(null);
+  const [originDraft, setOriginDraft] = useState("");
+  const [qrCodes, setQrCodes] = useState<{ w: string | null; b: string | null }>(
+    { w: null, b: null },
+  );
+  const [qrError, setQrError] = useState<string | null>(null);
+  const controlsRef = useRef<Record<RaceColor, RaceControl>>(neutralControls());
+  const sourceRef = useRef<Record<RaceColor, ControlSource>>({
+    w: "none",
+    b: "none",
+  });
+  const keysRef = useRef(new Set<string>());
+  const splitCreatedRef = useRef(false);
+  const splitStartedRef = useRef(false);
+  const screenRef = useRef<Screen>("menu");
+  const onlineSendRef = useRef<(payload: Record<string, unknown>) => void>(
+    () => {},
+  );
+
+  useEffect(() => {
+    screenRef.current = screen;
+  }, [screen]);
+  useEffect(() => {
+    splitStartedRef.current = splitStarted;
+  }, [splitStarted]);
+
+  const setRelayControl = useCallback((color: RaceColor, payload: unknown) => {
+    const control = sanitizeRaceControl(payload);
+    if (!control) return;
+    controlsRef.current[color] = { ...control, at: performance.now() };
+    sourceRef.current[color] = "relay";
+  }, []);
+
+  const handleSplitRelayA = useCallback(
+    (payload: Record<string, unknown>) => {
+      if (payload.t === "race-input") setRelayControl("w", payload);
+    },
+    [setRelayControl],
+  );
+  const handleSplitRelayB = useCallback(
+    (payload: Record<string, unknown>) => {
+      if (payload.t === "race-input") setRelayControl("b", payload);
+    },
+    [setRelayControl],
+  );
+
+  const splitA = useMultiplayer({
+    localStream: null,
+    onRelay: handleSplitRelayA,
+  });
+  const splitB = useMultiplayer({
+    localStream: null,
+    onRelay: handleSplitRelayB,
+  });
+
+  const handleOnlineRelay = useCallback(
+    (payload: Record<string, unknown>, from: "w" | "b") => {
+      if (payload.t === "race-input" && from === "b") {
+        setRelayControl("b", payload);
+        return;
+      }
+      if (payload.t === "race-snapshot" && from === "w") {
+        const next = parseRaceSnapshot(payload.snapshot);
+        if (next) setSnapshot(next);
+        return;
+      }
+      if (payload.t === "race-rematch-request" && from === "b") {
+        setSnapshot(null);
+        setRaceKey((value) => value + 1);
+        onlineSendRef.current({ t: "race-rematch" });
+        return;
+      }
+      if (payload.t === "race-rematch" && from === "w") {
+        setSnapshot(null);
+        setRaceKey((value) => value + 1);
+      }
+    },
+    [setRelayControl],
+  );
+
+  const online = useMultiplayer({
+    localStream: null,
+    onReady: () => {
+      setLobbyOpen(false);
+      setSnapshot(null);
+      setScreen("online");
+      setRaceKey((value) => value + 1);
+    },
+    onRelay: handleOnlineRelay,
+  });
+  const {
+    phase,
+    roomCode,
+    color,
+    peerName,
+    peerConnected,
+    error: multiplayerError,
+    createRoom,
+    joinRoom,
+    leaveRoom,
+    sendRelay,
+  } = online;
+  const createSplitRoomA = splitA.createRoom;
+  const createSplitRoomB = splitB.createRoom;
+
+  useEffect(() => {
+    onlineSendRef.current = sendRelay;
+  }, [sendRelay]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/race-host")
+      .then((response) => response.json())
+      .then((data: { origin?: string }) => {
+        if (!cancelled) {
+          const origin =
+            data.origin ??
+            window.location.origin.replace("localhost", "127.0.0.1");
+          setHostOrigin(origin);
+          setOriginDraft(origin);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setHostOrigin(window.location.origin);
+          setOriginDraft(window.location.origin);
+        }
+      })
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (screen !== "split" || splitStarted || splitCreatedRef.current) return;
+    if (!hostOrigin) return;
+    splitCreatedRef.current = true;
+    createSplitRoomA("Wheel 1");
+    createSplitRoomB("Wheel 2");
+  }, [
+    createSplitRoomA,
+    createSplitRoomB,
+    hostOrigin,
+    screen,
+    splitStarted,
+  ]);
+
+  useEffect(() => {
+    if (screen !== "split" || splitStarted) return;
+    const codeW = splitA.roomCode;
+    const codeB = splitB.roomCode;
+    if (!codeW || !codeB || !hostOrigin) return;
+    let cancelled = false;
+    async function build() {
+      try {
+        const QRCode = (await import("qrcode")).default;
+        const options = {
+          margin: 1,
+          width: 360,
+          errorCorrectionLevel: "M" as const,
+          color: { dark: "#05070f", light: "#f8fafc" },
+        };
+        const [w, b] = await Promise.all([
+          QRCode.toDataURL(
+            `${hostOrigin}/race/wheel?room=${codeW}&player=1`,
+            options,
+          ),
+          QRCode.toDataURL(
+            `${hostOrigin}/race/wheel?room=${codeB}&player=2`,
+            options,
+          ),
+        ]);
+        if (!cancelled) {
+          setQrCodes({ w, b });
+          setQrError(null);
+        }
+      } catch {
+        if (!cancelled) setQrError("Could not generate the QR codes.");
+      }
+    }
+    void build();
+    return () => {
+      cancelled = true;
+    };
+  }, [hostOrigin, screen, splitA.roomCode, splitB.roomCode, splitStarted]);
+
+  useEffect(() => {
+    if (
+      screen === "menu" ||
+      (screen === "split" && !splitStarted) ||
+      (screen === "online" && !color)
+    ) {
+      return;
+    }
+    const active = true;
+    const keys = keysRef.current;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        [
+          "ArrowUp",
+          "ArrowDown",
+          "ArrowLeft",
+          "ArrowRight",
+          "Space",
+        ].includes(event.code)
+      ) {
+        event.preventDefault();
+      }
+      keys.add(event.code);
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      keys.delete(event.code);
+    };
+    const onBlur = () => keys.clear();
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+
+    const timer = window.setInterval(() => {
+      if (!active) return;
+      const now = performance.now();
+      const update = (
+        target: RaceColor,
+        up: string[],
+        down: string[],
+        left: string[],
+        right: string[],
+      ) => {
+        const hasUp = up.some((key) => keys.has(key));
+        const hasDown = down.some((key) => keys.has(key));
+        const hasLeft = left.some((key) => keys.has(key));
+        const hasRight = right.some((key) => keys.has(key));
+        const hasAny = hasUp || hasDown || hasLeft || hasRight;
+        if (screenRef.current === "split") {
+          if (!hasAny && sourceRef.current[target] === "relay") return;
+          if (hasAny) sourceRef.current[target] = "keyboard";
+        }
+        const current = controlsRef.current[target];
+        const desiredSteer = (hasRight ? 1 : 0) - (hasLeft ? 1 : 0);
+        const steer =
+          desiredSteer === 0
+            ? current.steer * 0.62
+            : current.steer + clamp(desiredSteer - current.steer, -0.34, 0.34);
+        controlsRef.current[target] = {
+          steer,
+          throttle: hasUp ? 1 : 0,
+          brake: hasDown,
+          at: now,
+        };
+      };
+
+      if (screenRef.current === "split") {
+        update("w", ["KeyW"], ["KeyS"], ["KeyA"], ["KeyD"]);
+        update(
+          "b",
+          ["ArrowUp"],
+          ["ArrowDown"],
+          ["ArrowLeft"],
+          ["ArrowRight"],
+        );
+      } else {
+        const local =
+          screenRef.current === "online" && color ? color : ("w" as const);
+        update(
+          local,
+          ["KeyW", "ArrowUp"],
+          ["KeyS", "ArrowDown"],
+          ["KeyA", "ArrowLeft"],
+          ["KeyD", "ArrowRight"],
+        );
+        if (screenRef.current === "online" && color === "b" && peerConnected) {
+          const control = controlsRef.current[local];
+          sendRelay({
+            t: "race-input",
+            steer: control.steer,
+            throttle: control.throttle,
+            brake: control.brake,
+          });
+        }
+      }
+    }, 33);
+
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+      window.clearInterval(timer);
+      keys.clear();
+    };
+  }, [color, peerConnected, screen, sendRelay, splitStarted]);
+
+  function resetControls(): void {
+    controlsRef.current = neutralControls();
+    sourceRef.current = { w: "none", b: "none" };
+    setSnapshot(null);
+  }
+
+  function resetRace(): void {
+    resetControls();
+    setRaceKey((value) => value + 1);
+  }
+
+  function startPractice(): void {
+    setScreen("practice");
+    resetRace();
+  }
+
+  function startSplit(): void {
+    setScreen("split");
+    setSplitStarted(false);
+    splitCreatedRef.current = false;
+    setQrCodes({ w: null, b: null });
+    setQrError(null);
+    resetRace();
+  }
+
+  function beginSplitRace(): void {
+    setSplitStarted(true);
+    resetRace();
+  }
+
+  function startOnline(): void {
+    setLobbyOpen(true);
+    setScreen("menu");
+  }
+
+  function closeLobby(): void {
+    leaveRoom();
+    setLobbyOpen(false);
+    setScreen("menu");
+  }
+
+  function leaveSplit(): void {
+    splitA.leaveRoom();
+    splitB.leaveRoom();
+    splitCreatedRef.current = false;
+    setSplitStarted(false);
+    setScreen("menu");
+    resetControls();
+  }
+
+  function handleExit(): void {
+    splitA.leaveRoom();
+    splitB.leaveRoom();
+    leaveRoom();
+    onExit();
+  }
+
+  function rematch(): void {
+    if (screen === "online") {
+      if (color === "w") {
+        resetRace();
+        sendRelay({ t: "race-rematch" });
+      } else {
+        sendRelay({ t: "race-rematch-request" });
+      }
+      return;
+    }
+    resetRace();
+  }
+
+  const onlineRole = color === "w" ? "host" : "guest";
+  const onlinePlayer: RaceColor = color ?? "w";
+  const onlineActive = screen === "online" && Boolean(color);
+  const splitReady = splitA.peerConnected && splitB.peerConnected;
+
+  if (onlineActive) {
+    return (
+      <RacingArena
+        key={`online-${raceKey}`}
+        mode="online"
+        role={onlineRole}
+        playerColor={onlinePlayer}
+        controlsRef={controlsRef}
+        snapshot={snapshot}
+        onSnapshot={
+          onlineRole === "host"
+            ? (next) => sendRelay({ t: "race-snapshot", snapshot: next })
+            : undefined
+        }
+        raceKey={raceKey}
+        opponentName={peerName ?? "Opponent"}
+        onExit={handleExit}
+        onRematch={rematch}
+        online={{
+          roomCode,
+          connected: peerConnected,
+          onLeave: handleExit,
+        }}
+      />
+    );
+  }
+
+  if (screen === "split" && splitStarted) {
+    return (
+      <RacingArena
+        key={`split-${raceKey}`}
+        mode="split"
+        role="host"
+        playerColor="w"
+        controlsRef={controlsRef}
+        raceKey={raceKey}
+        opponentName="Player 2"
+        onExit={handleExit}
+        onRematch={rematch}
+      />
+    );
+  }
+
+  if (screen === "practice") {
+    return (
+      <RacingArena
+        key={`practice-${raceKey}`}
+        mode="practice"
+        role="practice"
+        playerColor="w"
+        controlsRef={controlsRef}
+        raceKey={raceKey}
+        opponentName="AI"
+        onExit={handleExit}
+        onRematch={rematch}
+      />
+    );
+  }
+
+  if (screen === "split") {
+    return (
+      <div className="min-h-full sentio-bg px-4 py-6 text-zinc-100 light:text-foreground sm:px-8">
+        <div className="mx-auto max-w-5xl">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" onClick={handleExit}>
+                ← All Games
+              </Button>
+              <Button variant="ghost" size="sm" onClick={leaveSplit}>
+                Modes
+              </Button>
+            </div>
+            <Badge variant="accent" className="font-mono text-[10px]">
+              Split screen · 2 QR wheels
+            </Badge>
+          </div>
+
+          <div className="mt-6 text-center">
+            <p className="font-mono text-[10px] uppercase tracking-[0.35em] text-cyan-300/70">
+              Two phones · one screen
+            </p>
+            <h1 className="mt-2 text-4xl font-black tracking-tight text-white lg:text-5xl light:text-stone-900">
+              Scan to drive
+            </h1>
+            <p className="mx-auto mt-3 max-w-2xl text-sm leading-relaxed text-white/55 light:text-stone-600">
+              Each phone becomes a steering wheel with gas and brake. Both
+              devices must be on the same Wi-Fi as this screen. You can also
+              start with the keyboard — W/S/A/D for P1, arrow keys for P2.
+            </p>
+          </div>
+
+          <div className="mt-6 grid gap-4 md:grid-cols-2">
+            {(["w", "b"] as const).map((side) => {
+              const hook = side === "w" ? splitA : splitB;
+              const connected = hook.peerConnected;
+              const code = hook.roomCode;
+              const qr = qrCodes[side];
+              return (
+                <div
+                  key={side}
+                  className={`rounded-2xl border p-4 ${
+                    connected
+                      ? side === "w"
+                        ? "border-cyan-400/50 bg-cyan-400/5"
+                        : "border-rose-400/50 bg-rose-400/5"
+                      : "border-white/12 bg-white/[0.03]"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="font-mono text-[10px] uppercase tracking-[0.24em] text-white/45">
+                        {side === "w" ? "Player 1" : "Player 2"}
+                      </div>
+                      <div className="text-lg font-bold text-white">
+                        {side === "w" ? "Cyan car" : "Rose car"}
+                      </div>
+                    </div>
+                    <Badge variant={connected ? "success" : "warning"}>
+                      {connected ? hook.peerName ?? "Connected" : "Waiting for phone"}
+                    </Badge>
+                  </div>
+
+                  <div className="mt-4 flex flex-col items-center gap-3">
+                    {qr ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={qr}
+                        alt={`QR code for Player ${side === "w" ? 1 : 2}`}
+                        className="h-52 w-52 rounded-xl border border-white/20 bg-white p-2 shadow-2xl"
+                      />
+                    ) : (
+                      <div className="flex h-52 w-52 items-center justify-center rounded-xl border border-dashed border-white/20 bg-black/30 text-center font-mono text-[10px] uppercase tracking-[0.2em] text-white/40">
+                        {code ? "Building QR…" : "Creating room…"}
+                      </div>
+                    )}
+                    <div className="text-center">
+                      <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/40">
+                        Room code
+                      </div>
+                      <div className="font-mono text-2xl font-black tracking-[0.28em] text-white">
+                        {code ?? "—"}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {qrError && (
+            <p className="mt-3 text-center text-xs text-rose-300">{qrError}</p>
+          )}
+          {(splitA.error || splitB.error) && (
+            <div className="mt-3 text-center text-xs text-rose-300">
+              {splitA.error ?? splitB.error}
+              <button
+                type="button"
+                className="ml-2 underline decoration-dotted"
+                onClick={() => {
+                  splitCreatedRef.current = true;
+                  splitA.createRoom("Wheel 1");
+                  splitB.createRoom("Wheel 2");
+                }}
+              >
+                Retry rooms
+              </button>
+            </div>
+          )}
+
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+            <Button
+              variant="accent"
+              disabled={!splitReady}
+              onClick={beginSplitRace}
+              className="min-w-44"
+            >
+              Start race
+            </Button>
+            <Button variant="outline" onClick={beginSplitRace}>
+              Start with keyboard only
+            </Button>
+          </div>
+          <p className="mt-3 text-center font-mono text-[10px] uppercase tracking-[0.2em] text-white/35">
+            {splitReady
+              ? "Both wheels connected — ready to race"
+              : "Start becomes available when both phones connect"}
+          </p>
+          <div className="mx-auto mt-4 flex max-w-xl flex-col items-center gap-1">
+            <label className="flex w-full items-center gap-2 rounded-lg border border-white/10 bg-black/30 px-3 py-2">
+              <span className="shrink-0 font-mono text-[9px] uppercase tracking-[0.18em] text-white/35">
+                Controller host
+              </span>
+              <input
+                value={originDraft}
+                onChange={(event) => setOriginDraft(event.target.value)}
+                onBlur={() => {
+                  const next = originDraft.trim().replace(/\/+$/, "");
+                  if (next) setHostOrigin(next);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    const next = originDraft.trim().replace(/\/+$/, "");
+                    if (next) setHostOrigin(next);
+                  }
+                }}
+                spellCheck={false}
+                className="min-w-0 flex-1 bg-transparent text-right font-mono text-[10px] text-white/60 outline-none"
+                aria-label="Controller host URL"
+              />
+            </label>
+            <p className="text-center font-mono text-[9px] uppercase tracking-[0.16em] text-white/25">
+              Wrong address? Use your Mac&apos;s LAN IP, then scan again.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative min-h-full overflow-hidden sentio-bg px-4 py-8 text-zinc-100 sm:px-8 light:text-foreground">
+      <div
+        className="pointer-events-none absolute inset-0 bg-cover bg-center opacity-20"
+        style={{ backgroundImage: "url(/minigames/racing.svg)" }}
+      />
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_20%_20%,rgba(34,211,238,0.12),transparent_40%),linear-gradient(90deg,rgba(5,7,15,0.96),rgba(5,7,15,0.55))]" />
+
+      <div className="relative mx-auto max-w-4xl">
+        <Button variant="outline" size="sm" onClick={onExit}>
+          ← All Games
+        </Button>
+        <div className="mt-5 flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="font-mono text-[10px] uppercase tracking-[0.35em] text-cyan-300/70">
+              1v1 · Arcade racing
+            </p>
+            <h1 className="mt-2 text-5xl font-black tracking-tight text-white lg:text-6xl light:text-stone-900">
+              Neon Grand Prix
+            </h1>
+            <p className="mt-3 max-w-2xl text-sm leading-relaxed text-white/60 light:text-stone-600">
+              Three laps, two cars, one checkered flag. Drive with a phone
+              steering wheel on split screen, race a friend on two devices, or
+              take on the AI. The host owns the physics.
+            </p>
+          </div>
+          <Badge variant="accent" className="font-mono text-[10px]">
+            {RACE_LAPS} laps · 2 players
+          </Badge>
+        </div>
+
+        <div className="mt-7 grid gap-3 md:grid-cols-3">
+          <button
+            type="button"
+            onClick={startSplit}
+            className="group rounded-2xl border border-cyan-400/30 bg-cyan-400/[0.07] p-5 text-left transition hover:-translate-y-0.5 hover:border-cyan-300/60 hover:bg-cyan-400/10"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-3xl">📱</span>
+              <span className="rounded-full border border-cyan-300/25 px-2 py-0.5 text-[9px] uppercase tracking-[0.18em] text-cyan-200">
+                Local
+              </span>
+            </div>
+            <div className="mt-4 text-lg font-bold text-white">
+              Split Screen + QR Wheels
+            </div>
+            <p className="mt-1.5 text-xs leading-relaxed text-white/55">
+              Two phone steering wheels, two camera views on this screen. Scan
+              one QR with each phone.
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={startOnline}
+            className="group rounded-2xl border border-rose-400/30 bg-rose-400/[0.06] p-5 text-left transition hover:-translate-y-0.5 hover:border-rose-300/60 hover:bg-rose-400/10"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-3xl">🌐</span>
+              <span className="rounded-full border border-rose-300/25 px-2 py-0.5 text-[9px] uppercase tracking-[0.18em] text-rose-200">
+                Online
+              </span>
+            </div>
+            <div className="mt-4 text-lg font-bold text-white">
+              Two Devices
+            </div>
+            <p className="mt-1.5 text-xs leading-relaxed text-white/55">
+              Create a room, share the code, and each player gets a full-screen
+              chase camera and keyboard or touch controls.
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={startPractice}
+            className="group rounded-2xl border border-white/12 bg-white/[0.03] p-5 text-left transition hover:-translate-y-0.5 hover:border-amber-300/40 hover:bg-amber-400/[0.06]"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-3xl">🤖</span>
+              <span className="rounded-full border border-white/15 px-2 py-0.5 text-[9px] uppercase tracking-[0.18em] text-white/50">
+                Solo
+              </span>
+            </div>
+            <div className="mt-4 text-lg font-bold text-white">
+              Practice vs AI
+            </div>
+            <p className="mt-1.5 text-xs leading-relaxed text-white/55">
+              Learn the racing line against a clean AI driver. W/S/A/D or arrow
+              keys.
+            </p>
+          </button>
+        </div>
+
+        <div className="mt-6 rounded-xl border border-white/10 bg-black/30 p-4 text-xs leading-relaxed text-white/45">
+          <span className="font-semibold text-white/65">Controls:</span> W or ↑
+          accelerates, S or ↓ brakes, A/D or ←/→ steer. On the phone wheel,
+          drag the rim to steer and hold GAS/BRAKE with your other thumb.
+        </div>
+      </div>
+
+      <MultiplayerLobby
+        open={lobbyOpen}
+        initialCode={null}
+        phase={phase}
+        roomCode={roomCode}
+        color={color}
+        peerName={peerName}
+        error={multiplayerError}
+        defaultName=""
+        onCreate={createRoom}
+        onJoin={joinRoom}
+        onLeave={closeLobby}
+        onClose={closeLobby}
+      />
+    </div>
+  );
+}

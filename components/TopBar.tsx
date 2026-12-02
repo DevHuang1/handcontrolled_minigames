@@ -15,8 +15,11 @@ import type { PuzzleProgress } from "@/lib/puzzleProgress";
 import { progressLevel, tierForLevel } from "@/lib/puzzleProgress";
 
 export interface TopBarProps {
-  workspaceTab: "board" | "aiLab" | "train";
-  setWorkspaceTab: (tab: "board" | "aiLab" | "train") => void;
+  workspaceTab: "games" | "learning";
+  setWorkspaceTab: (tab: "games" | "learning") => void;
+  activeGameLabel?: string | null;
+  onSwitchGame?: () => void;
+  showChessControls?: boolean;
   emotionMode: "auto" | "manual";
   setEmotionMode: (mode: "auto" | "manual") => void;
   emotion: EmotionLabel;
@@ -34,6 +37,9 @@ export interface TopBarProps {
 export default function TopBar({
   workspaceTab,
   setWorkspaceTab,
+  activeGameLabel = null,
+  onSwitchGame,
+  showChessControls = true,
   emotionMode,
   setEmotionMode,
   emotion,
@@ -65,109 +71,117 @@ export default function TopBar({
           aria-label="Workspace navigation"
         >
           <Button
-            variant={workspaceTab === "board" ? "accent" : "ghost"}
+            variant={workspaceTab === "games" ? "accent" : "ghost"}
             size="sm"
-            aria-current={workspaceTab === "board" ? "page" : undefined}
-            onClick={() => setWorkspaceTab("board")}
+            aria-current={workspaceTab === "games" ? "page" : undefined}
+            onClick={() => setWorkspaceTab("games")}
           >
-            Board
+            🎮 Games
           </Button>
           <Button
             variant="ghost"
             size="sm"
-            aria-current={workspaceTab === "aiLab" ? "page" : undefined}
-            onClick={() => setWorkspaceTab("aiLab")}
+            aria-current={workspaceTab === "learning" ? "page" : undefined}
+            onClick={() => setWorkspaceTab("learning")}
             className={
-              workspaceTab === "aiLab"
+              workspaceTab === "learning"
                 ? "bg-cyan-500/20 text-cyan-100 ring-1 ring-inset ring-cyan-400/30 hover:bg-cyan-500/25 light:bg-teal-600/10 light:text-teal-800 light:ring-teal-600/30 light:hover:bg-teal-600/15"
                 : ""
             }
           >
-            AI Lab
-          </Button>
-          <Button
-            variant={workspaceTab === "train" ? "accent" : "ghost"}
-            size="sm"
-            aria-current={workspaceTab === "train" ? "page" : undefined}
-            onClick={() => setWorkspaceTab("train")}
-            className={`train-accent-ring ${
-              workspaceTab === "train"
-                ? "light:bg-train light:text-white light:hover:bg-train/90"
-                : ""
-            }`}
-          >
-            🧩 Train
+            🧪 Learning &amp; AI Lab
           </Button>
         </nav>
 
+        {workspaceTab === "games" && activeGameLabel && onSwitchGame && (
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 border-amber-500/35 text-xs text-amber-300 hover:bg-amber-500/10 light:border-amber-700/35 light:text-amber-900 light:hover:bg-amber-600/10"
+              onClick={onSwitchGame}
+            >
+              ← Switch game
+            </Button>
+            <Badge variant="accent" className="hidden font-mono text-[10px] sm:inline-flex">
+              {activeGameLabel}
+            </Badge>
+          </div>
+        )}
+
         {/* Settings clusters: full-width second row on phones, inline from xl up. */}
         <div className="order-3 flex w-full flex-wrap items-center gap-2 xl:order-none xl:w-auto xl:flex-1">
-          <div className="flex items-center gap-1.5">
-            <Select
-              value={emotionMode}
-              onValueChange={(v) => setEmotionMode(v as "auto" | "manual")}
-            >
-              <SelectTrigger
-                aria-label="Emotion source"
-                className={`${selectTriggerClass} w-[132px] sm:w-[140px]`}
-              />
-              <SelectContent>
-                <SelectItem value="auto">Auto (Webcam)</SelectItem>
-                <SelectItem value="manual">Manual</SelectItem>
-              </SelectContent>
-            </Select>
-            {emotionMode === "manual" && (
-              <Select
-                value={emotion}
-                onValueChange={(v) => setEmotion(v as EmotionLabel)}
-              >
-                <SelectTrigger
-                  aria-label="Manual emotion"
-                  className={`${selectTriggerClass} w-[112px] sm:w-[120px]`}
-                />
-                <SelectContent>
-                  <SelectItem value="calm">Calm</SelectItem>
-                  <SelectItem value="focused">Focused</SelectItem>
-                  <SelectItem value="neutral">Neutral</SelectItem>
-                  <SelectItem value="frustrated">Frustrated</SelectItem>
-                  <SelectItem value="stressed">Stressed</SelectItem>
-                  <SelectItem value="confident">Confident</SelectItem>
-                </SelectContent>
-              </Select>
-            )}
-          </div>
+          {showChessControls && (
+            <>
+              <div className="flex items-center gap-1.5">
+                <Select
+                  value={emotionMode}
+                  onValueChange={(v) => setEmotionMode(v as "auto" | "manual")}
+                >
+                  <SelectTrigger
+                    aria-label="Emotion source"
+                    className={`${selectTriggerClass} w-[132px] sm:w-[140px]`}
+                  />
+                  <SelectContent>
+                    <SelectItem value="auto">Auto (Webcam)</SelectItem>
+                    <SelectItem value="manual">Manual</SelectItem>
+                  </SelectContent>
+                </Select>
+                {emotionMode === "manual" && (
+                  <Select
+                    value={emotion}
+                    onValueChange={(v) => setEmotion(v as EmotionLabel)}
+                  >
+                    <SelectTrigger
+                      aria-label="Manual emotion"
+                      className={`${selectTriggerClass} w-[112px] sm:w-[120px]`}
+                    />
+                    <SelectContent>
+                      <SelectItem value="calm">Calm</SelectItem>
+                      <SelectItem value="focused">Focused</SelectItem>
+                      <SelectItem value="neutral">Neutral</SelectItem>
+                      <SelectItem value="frustrated">Frustrated</SelectItem>
+                      <SelectItem value="stressed">Stressed</SelectItem>
+                      <SelectItem value="confident">Confident</SelectItem>
+                    </SelectContent>
+                  </Select>
+                )}
+              </div>
 
-          <div className="flex items-center gap-1.5">
-            <Badge
-              variant={emotion}
-              className="capitalize"
-              title={`Live detected emotion: ${emotion}. Engine strength updates when Sentio moves.`}
-            >
-              {EMOTION_EMOJI[emotion]} {emotion}
-            </Badge>
-            {progressLoaded && (
-              <Badge
-                variant="outline"
-                className="hidden font-mono text-[10px] sm:inline-flex xl:hidden 2xl:inline-flex"
-                style={{ color: tierForLevel(progressLevel(trainProgress)).color }}
-                title={`Training level ${progressLevel(trainProgress)} · ${trainProgress.xp} XP`}
-              >
-                🏅 Lv {progressLevel(trainProgress)}
-              </Badge>
-            )}
-            <Badge variant="muted" className="font-mono font-semibold">
-              {engineProfile.elo} ELO
-            </Badge>
-            <span className="hidden text-zinc-500 2xl:inline light:text-stone-600">
-              d:{engineProfile.depth}
-            </span>
-            {isBotThinking && (
-              <span className="animate-pulse font-medium text-amber-500 light:text-amber-800">
-                Thinking...
-              </span>
-            )}
-          </div>
-
+              <div className="flex items-center gap-1.5">
+                <Badge
+                  variant={emotion}
+                  className="capitalize"
+                  title={`Live detected emotion: ${emotion}. Engine strength updates when Sentio moves.`}
+                >
+                  {EMOTION_EMOJI[emotion]} {emotion}
+                </Badge>
+                {progressLoaded && (
+                  <Badge
+                    variant="outline"
+                    className="hidden font-mono text-[10px] sm:inline-flex xl:hidden 2xl:inline-flex"
+                    style={{
+                      color: tierForLevel(progressLevel(trainProgress)).color,
+                    }}
+                    title={`Training level ${progressLevel(trainProgress)} · ${trainProgress.xp} XP`}
+                  >
+                    🏅 Lv {progressLevel(trainProgress)}
+                  </Badge>
+                )}
+                <Badge variant="muted" className="font-mono font-semibold">
+                  {engineProfile.elo} ELO
+                </Badge>
+                <span className="hidden text-zinc-500 2xl:inline light:text-stone-600">
+                  d:{engineProfile.depth}
+                </span>
+                {isBotThinking && (
+                  <span className="animate-pulse font-medium text-amber-500 light:text-amber-800">
+                    Thinking...
+                  </span>
+                )}
+              </div>
+            </>
+          )}
         </div>
 
         <div className="order-2 ml-auto flex shrink-0 items-center gap-1 xl:order-none xl:ml-0">

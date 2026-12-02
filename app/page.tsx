@@ -91,6 +91,18 @@ import type { GameSignals } from "@/lib/emotionFusion";
 import { Chess, type Square } from "chess.js";
 import TopBar from "@/components/TopBar";
 import BoardWorkspace from "@/components/BoardWorkspace";
+import GameHub, { type PlayableGameId } from "@/components/GameHub";
+
+const GAME_LABELS: Record<PlayableGameId, string> = {
+  chess3d: "3D Hand Chess",
+  chess2d: "2D Chess",
+  checkers: "Checkers",
+  wand: "Wand Duel",
+  pong: "Ping Pong",
+  airHockey: "Air Hockey",
+  badminton: "Badminton",
+  racing: "Neon GP",
+};
 
 // Three.js, MediaPipe GestureRecognizer, and the arena scene are heavy; keep
 // them out of the initial board bundle and load them only when the 3D/replay
@@ -104,30 +116,83 @@ const Simulation3D = dynamic(() => import("@/components/Simulation3D"), {
   ),
 });
 
-// Training (puzzle rush, lessons, progress) is a separate workspace; don't
-// ship it in the initial board bundle.
-const TrainingWorkspace = dynamic(
-  () => import("@/components/train/TrainingWorkspace"),
+// Non-game learning workspace (Prolog Rules, AI Lab, Train & Puzzles).
+const LearningLabWorkspace = dynamic(
+  () => import("@/components/LearningLabWorkspace"),
   {
     ssr: false,
     loading: () => (
       <div className="grid flex-1 place-items-center p-6 text-sm text-text-muted">
-        Loading training arena…
+        Loading Learning & AI Lab…
       </div>
     ),
   },
 );
 
-// AI Lab (trace visualizer + four-agent 3D graph) is analysis-only and heavy;
-// load it on demand when the workspace is opened.
-const AILabWorkspace = dynamic(() => import("@/components/AILabWorkspace"), {
+// Hand-controlled minigame arenas loaded on demand when chosen from GameHub.
+const CheckersPage = dynamic(
+  () => import("@/components/minigames/CheckersPage"),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="grid flex-1 place-items-center p-6 text-sm text-text-muted">
+        Loading Checkers…
+      </div>
+    ),
+  },
+);
+const WandPage = dynamic(() => import("@/components/minigames/WandPage"), {
   ssr: false,
   loading: () => (
     <div className="grid flex-1 place-items-center p-6 text-sm text-text-muted">
-      Loading AI Lab…
+      Loading Wand Duel…
     </div>
   ),
 });
+const PingPongPage = dynamic(
+  () => import("@/components/minigames/PingPongPage"),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="grid flex-1 place-items-center p-6 text-sm text-text-muted">
+        Loading Ping Pong…
+      </div>
+    ),
+  },
+);
+const AirHockeyPage = dynamic(
+  () => import("@/components/minigames/AirHockeyPage"),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="grid flex-1 place-items-center p-6 text-sm text-text-muted">
+        Loading Air Hockey…
+      </div>
+    ),
+  },
+);
+const BadmintonPage = dynamic(
+  () => import("@/components/minigames/BadmintonPage"),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="grid flex-1 place-items-center p-6 text-sm text-text-muted">
+        Loading Badminton…
+      </div>
+    ),
+  },
+);
+const RacingPage = dynamic(
+  () => import("@/components/minigames/RacingPage"),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="grid flex-1 place-items-center p-6 text-sm text-text-muted">
+        Loading Neon GP…
+      </div>
+    ),
+  },
+);
 
 const COACH_API_URL = "/api/coach";
 const ACTIVE_SIDEBAR_TAB_KEY = "sentio-active-sidebar-tab-v1";
@@ -166,7 +231,8 @@ function serializeReplayMoves(
 
 export default function ChessPage() {
   const [emotionMode, setEmotionMode] = useState<"auto" | "manual">("auto");
-  const [workspaceTab, setWorkspaceTab] = useState<"board" | "aiLab" | "train">("board");
+  const [workspaceTab, setWorkspaceTab] = useState<"games" | "learning">("games");
+  const [activeGame, setActiveGame] = useState<PlayableGameId | null>(null);
   const [activeTab, setActiveTab] = useState<SidebarTab>("coach");
   const [activeTabReady, setActiveTabReady] = useState(false);
 
@@ -264,7 +330,7 @@ export default function ChessPage() {
         const raw = window.localStorage.getItem(UI_PREFERENCES_KEY);
         if (raw) {
           const saved = JSON.parse(raw) as Partial<{
-            workspaceTab: "board" | "aiLab" | "train";
+            workspaceTab: "games" | "learning" | "board" | "aiLab" | "train";
             theme: "dark" | "light";
             soundMuted: boolean;
             showAnnotations: boolean;
@@ -272,12 +338,14 @@ export default function ChessPage() {
             gameOverDismissed: boolean;
             gameXpGained: number | null;
           }>;
-          if (
-            saved.workspaceTab === "board" ||
+          if (saved.workspaceTab === "games" || saved.workspaceTab === "board") {
+            setWorkspaceTab("games");
+          } else if (
+            saved.workspaceTab === "learning" ||
             saved.workspaceTab === "aiLab" ||
             saved.workspaceTab === "train"
           ) {
-            setWorkspaceTab(saved.workspaceTab);
+            setWorkspaceTab("learning");
           }
           if (saved.theme === "dark" || saved.theme === "light") {
             setTheme(saved.theme);
@@ -477,7 +545,9 @@ export default function ChessPage() {
     faceCount,
   } = useEmotionDetection({
     activeTab,
-    workspaceActive: workspaceTab === "board",
+    workspaceActive:
+      workspaceTab === "games" &&
+      (activeGame === "chess2d" || activeGame === "chess3d"),
     auto: emotionMode === "auto",
     onStatus: setCameraNotice,
     getGameSignals,
@@ -691,7 +761,8 @@ export default function ChessPage() {
     setMultiplayerLobbyOpen(false);
     setMultiplayerInviteCode(null);
     setLiveAiMode("off");
-    setWorkspaceTab("board");
+    setWorkspaceTab("games");
+    setActiveGame("chess3d");
     setActiveTab("3d");
     setMultiplayerResignedBy(null);
     setRemoteEmote(null);
@@ -1472,56 +1543,129 @@ export default function ChessPage() {
     setStatusMessage("PGN downloaded.");
   }
 
+  function handleStartGame(game: PlayableGameId) {
+    setWorkspaceTab("games");
+    setActiveGame(game);
+    if (game === "chess3d") {
+      setActiveTab("3d");
+    } else if (game === "chess2d" && (activeTab === "3d" || activeTab === "replay")) {
+      setActiveTab("coach");
+    }
+  }
+
+  function handleSwitchGame() {
+    if (multiplayerActive) handleExitMultiplayerMatch();
+    liveAiTurnInFlightRef.current = false;
+    setLiveAiMode("off");
+    setLiveAiAnimating(false);
+    setReplayPlaying(false);
+    setReplayBusy(false);
+    if (activeTab === "3d" || activeTab === "replay") {
+      setActiveTab("coach");
+    }
+    setActiveGame(null);
+    setWorkspaceTab("games");
+  }
+
+  const isChessActive =
+    workspaceTab === "games" &&
+    (activeGame === "chess2d" || activeGame === "chess3d");
+  // The game library and the five hand-controlled minigames are full-bleed
+  // console experiences with their own top bars. Chess and the Learning Lab
+  // keep the shared app chrome (emotion/engine controls).
+  const isFullBleed = workspaceTab === "games" && !isChessActive;
+
   return (
     <main
       className={`flex h-[100dvh] min-h-0 w-full flex-col overflow-y-auto sentio-bg transition-colors duration-300 lg:flex-row lg:overflow-hidden ${theme === "light" ? "light text-foreground" : "text-zinc-100"}`}
     >
-      <section className="flex min-w-0 flex-col lg:min-h-0 lg:flex-1">
-        <TopBar
-          workspaceTab={workspaceTab}
-          setWorkspaceTab={setWorkspaceTab}
-          emotionMode={emotionMode}
-          setEmotionMode={setEmotionMode}
-          emotion={emotion}
-          setEmotion={setEmotion}
-          engineProfile={engineProfile}
-          soundMuted={soundMutedState}
-          setSoundMuted={(muted: boolean) => {
-            setSoundMutedState(muted);
-            setSoundMuted(muted);
-          }}
-          theme={theme}
-          setTheme={setTheme}
-          isBotThinking={isBotThinking}
-          trainProgress={trainProgress}
-          progressLoaded={progressLoaded}
-        />
+      <section
+        className={`flex min-w-0 flex-col ${
+          isFullBleed ? "min-h-0 flex-1" : "lg:min-h-0 lg:flex-1"
+        }`}
+      >
+        {!isFullBleed && (
+          <TopBar
+            workspaceTab={workspaceTab}
+            setWorkspaceTab={setWorkspaceTab}
+            activeGameLabel={activeGame ? GAME_LABELS[activeGame] : null}
+            onSwitchGame={activeGame ? handleSwitchGame : undefined}
+            showChessControls
+            emotionMode={emotionMode}
+            setEmotionMode={setEmotionMode}
+            emotion={emotion}
+            setEmotion={setEmotion}
+            engineProfile={engineProfile}
+            soundMuted={soundMutedState}
+            setSoundMuted={(muted: boolean) => {
+              setSoundMutedState(muted);
+              setSoundMuted(muted);
+            }}
+            theme={theme}
+            setTheme={setTheme}
+            isBotThinking={isBotThinking}
+            trainProgress={trainProgress}
+            progressLoaded={progressLoaded}
+          />
+        )}
 
-        {workspaceTab === "train" ? (
-          <section
-            className="flex min-h-0 flex-col overflow-hidden lg:flex-1"
-            aria-label="Training Arena"
-          >
-            <TrainingWorkspace
-              progress={trainProgress}
-              emotion={emotion}
-              onProgressUpdate={setTrainProgress}
-              onPlayFromPosition={(fen) => {
-                startTrainingGame(fen);
-                // Resign / draw live in the Game section, so open it as the
-                // training game starts.
-                setActiveTab("game");
-              }}
-            />
-          </section>
-        ) : workspaceTab === "aiLab" ? (
-          <AILabWorkspace
+        {workspaceTab === "learning" ? (
+          <LearningLabWorkspace
             gamePosition={gamePosition}
             isBotThinking={isBotThinking}
             lastBotMove={lastBotMove}
             emotion={emotion}
             theme={theme}
+            trainProgress={trainProgress}
+            onProgressUpdate={setTrainProgress}
+            onPlayFromPosition={(fen) => {
+              startTrainingGame(fen);
+              setActiveGame("chess2d");
+              setActiveTab("game");
+            }}
+            onPlayPrologMove={playLogicianMove}
+            canPlayPrologMove={
+              gameOutcome === "active" &&
+              !isBotThinking &&
+              gamePosition.split(" ")[1] === "w"
+            }
           />
+        ) : activeGame === null ? (
+          <GameHub
+            onStartGame={handleStartGame}
+            onOpenLearningLab={() => setWorkspaceTab("learning")}
+            theme={theme}
+            setTheme={setTheme}
+            soundMuted={soundMutedState}
+            setSoundMuted={(muted: boolean) => {
+              setSoundMutedState(muted);
+              setSoundMuted(muted);
+            }}
+          />
+        ) : activeGame === "checkers" ? (
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <CheckersPage onExit={() => setActiveGame(null)} />
+          </div>
+        ) : activeGame === "wand" ? (
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <WandPage onExit={() => setActiveGame(null)} />
+          </div>
+        ) : activeGame === "pong" ? (
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <PingPongPage onExit={() => setActiveGame(null)} />
+          </div>
+        ) : activeGame === "airHockey" ? (
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <AirHockeyPage onExit={() => setActiveGame(null)} />
+          </div>
+        ) : activeGame === "badminton" ? (
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <BadmintonPage onExit={() => setActiveGame(null)} />
+          </div>
+        ) : activeGame === "racing" ? (
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <RacingPage onExit={() => setActiveGame(null)} />
+          </div>
         ) : (
           <BoardWorkspace
             evaluation={evaluation}
@@ -1549,7 +1693,7 @@ export default function ChessPage() {
         )}
       </section>
 
-      {workspaceTab === "board" ? (
+      {isChessActive ? (
         <ControllerPanel
           activeTab={activeTab}
           setActiveTab={setActiveTab}
@@ -1611,7 +1755,7 @@ export default function ChessPage() {
         />
       ) : null}
 
-      {gameResultText && !gameOverDismissed && (
+      {isChessActive && gameResultText && !gameOverDismissed && (
         <GameOverOverlay
           resultText={gameResultText}
           xpGained={gameXpGained}
@@ -1623,7 +1767,7 @@ export default function ChessPage() {
           onTrain={() => {
             if (multiplayerActive) handleExitMultiplayerMatch();
             setGameOverDismissed(true);
-            setWorkspaceTab("train");
+            setWorkspaceTab("learning");
           }}
         />
       )}
@@ -1643,7 +1787,7 @@ export default function ChessPage() {
         />
       )}
 
-      {workspaceTab === "board" &&
+      {isChessActive &&
         (activeTab === "3d" || activeTab === "replay") && (
           <div className="fixed inset-0 z-50">
             <Simulation3D
@@ -1725,6 +1869,9 @@ export default function ChessPage() {
                 setReplayPlaying(false);
                 setReplayBusy(false);
                 setReplayGameId("current");
+                if (activeGame === "chess3d" && activeTab === "3d") {
+                  setActiveGame(null);
+                }
                 setActiveTab("coach");
               }}
             />

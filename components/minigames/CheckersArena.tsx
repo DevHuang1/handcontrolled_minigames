@@ -4,8 +4,14 @@ import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import HandCamPreview from "@/components/HandCamPreview";
 import OpponentCam from "@/components/OpponentCam";
 import { useHandTracker } from "@/hooks/useHandTracker";
+import {
+  createArenaEnvironment,
+  createStudioFloorTexture,
+  createWoodGrainTexture,
+} from "@/lib/arenaEnvironment3D";
 import {
   countPieces,
   findMoveForDrop,
@@ -118,13 +124,23 @@ export default function CheckersArena({
     if (!width || !height) return;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x070b12);
-    scene.fog = new THREE.Fog(0x070b12, 18, 38);
 
     const camera = new THREE.PerspectiveCamera(38, width / height, 0.1, 100);
     const blackView = playerColor === "b";
-    camera.position.set(0, 9.2, blackView ? -9.4 : 9.4);
-    camera.lookAt(0, 0, 0);
+    const placeCamera = () => {
+      const aspect = container.clientWidth / Math.max(1, container.clientHeight);
+      const framing = Math.min(
+        2,
+        Math.max(1, 1.28 / Math.max(0.45, aspect)),
+      );
+      camera.position.set(
+        0,
+        10.2 * framing,
+        (blackView ? -10.8 : 10.8) * framing,
+      );
+      camera.lookAt(0, 0, 0.25);
+    };
+    placeCamera();
 
     let renderer: THREE.WebGLRenderer;
     try {
@@ -145,8 +161,17 @@ export default function CheckersArena({
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(renderer.domElement);
 
-    scene.add(new THREE.AmbientLight(0xbfd4ff, 0.55));
-    const key = new THREE.DirectionalLight(0xfff1d6, 2.4);
+    const arenaEnv = createArenaEnvironment(scene, "checkers", {
+      renderer,
+      floorY: -0.22,
+    });
+    const floorTex = createStudioFloorTexture("#0b111d", "#1e293b");
+    const lightWoodTex = createWoodGrainTexture("#e2d2b0", "#b59a6a", 1);
+    const darkWoodTex = createWoodGrainTexture("#6b482f", "#3c2414", 1);
+    const frameWoodTex = createWoodGrainTexture("#2f2118", "#160e0a", 2);
+
+    scene.add(new THREE.AmbientLight(0xbfd4ff, 0.4));
+    const key = new THREE.DirectionalLight(0xfff1d6, 2.3);
     key.position.set(5, 12, 6);
     key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
@@ -155,16 +180,20 @@ export default function CheckersArena({
     key.shadow.camera.top = 8;
     key.shadow.camera.bottom = -8;
     scene.add(key);
-    const rim = new THREE.PointLight(0x38bdf8, 18, 24, 2);
+    const rim = new THREE.PointLight(0x38bdf8, 16, 26, 2);
     rim.position.set(-6, 5, -5);
     scene.add(rim);
+    const warmRim = new THREE.PointLight(0xf59e0b, 12, 22, 2);
+    warmRim.position.set(6, 4.5, 5);
+    scene.add(warmRim);
 
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(60, 60),
       new THREE.MeshStandardMaterial({
-        color: 0x0b1220,
-        roughness: 0.92,
-        metalness: 0.05,
+        color: floorTex ? 0xffffff : 0x0b1220,
+        ...(floorTex ? { map: floorTex } : {}),
+        roughness: 0.86,
+        metalness: 0.1,
       }),
     );
     floor.rotation.x = -Math.PI / 2;
@@ -174,10 +203,13 @@ export default function CheckersArena({
 
     const frame = new THREE.Mesh(
       new THREE.BoxGeometry(9.1, 0.36, 9.1),
-      new THREE.MeshStandardMaterial({
-        color: 0x2b2019,
-        roughness: 0.55,
-        metalness: 0.25,
+      new THREE.MeshPhysicalMaterial({
+        color: frameWoodTex ? 0xffffff : 0x2b2019,
+        ...(frameWoodTex ? { map: frameWoodTex } : {}),
+        roughness: 0.42,
+        metalness: 0.15,
+        clearcoat: 0.35,
+        clearcoatRoughness: 0.35,
       }),
     );
     frame.position.y = -0.18;
@@ -185,15 +217,21 @@ export default function CheckersArena({
     frame.castShadow = true;
     scene.add(frame);
 
-    const lightSquare = new THREE.MeshStandardMaterial({
-      color: 0xd8c7a5,
-      roughness: 0.62,
-      metalness: 0.03,
+    const lightSquare = new THREE.MeshPhysicalMaterial({
+      color: lightWoodTex ? 0xffffff : 0xd8c7a5,
+      ...(lightWoodTex ? { map: lightWoodTex } : {}),
+      roughness: 0.48,
+      metalness: 0.04,
+      clearcoat: 0.18,
+      clearcoatRoughness: 0.42,
     });
-    const darkSquareMat = new THREE.MeshStandardMaterial({
-      color: 0x6b4a32,
-      roughness: 0.72,
-      metalness: 0.02,
+    const darkSquareMat = new THREE.MeshPhysicalMaterial({
+      color: darkWoodTex ? 0xffffff : 0x6b4a32,
+      ...(darkWoodTex ? { map: darkWoodTex } : {}),
+      roughness: 0.54,
+      metalness: 0.04,
+      clearcoat: 0.22,
+      clearcoatRoughness: 0.38,
     });
     const tileGeo = new THREE.BoxGeometry(SQUARE, 0.1, SQUARE);
     for (let r = 0; r < 8; r += 1) {
@@ -237,7 +275,45 @@ export default function CheckersArena({
 
     const pieces = new THREE.Group();
     scene.add(pieces);
+    const hintGroup = new THREE.Group();
+    scene.add(hintGroup);
+    const hintGeo = new THREE.RingGeometry(0.38, 0.44, 32);
+    const hintMatCyan = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.75,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const hintMatGold = new THREE.MeshBasicMaterial({
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
     let lastState: CheckersState | null = null;
+
+    function rebuildHints() {
+      for (const child of [...hintGroup.children]) hintGroup.remove(child);
+      if (!canMoveRef.current || stateRef.current.winner) return;
+      const movable = new Map<string, boolean>();
+      for (const move of getLegalMoves(stateRef.current)) {
+        const key = `${move.from.r},${move.from.c}`;
+        movable.set(key, (movable.get(key) ?? false) || move.captures.length > 0);
+      }
+      for (const [key, capture] of movable) {
+        const [r, c] = key.split(",").map(Number);
+        const ring = new THREE.Mesh(
+          hintGeo,
+          capture ? hintMatGold : hintMatCyan,
+        );
+        ring.rotation.x = -Math.PI / 2;
+        const pos = squarePos({ r, c });
+        ring.position.set(pos.x, 0.035, pos.z);
+        hintGroup.add(ring);
+      }
+    }
 
     function rebuildPieces() {
       const current = stateRef.current;
@@ -275,6 +351,7 @@ export default function CheckersArena({
           pieces.add(group);
         }
       }
+      rebuildHints();
     }
 
     const cursor = new THREE.Mesh(
@@ -307,9 +384,18 @@ export default function CheckersArena({
     scene.add(selectionRing);
 
     const destDots: THREE.Mesh[] = [];
-    const dotGeo = new THREE.CircleGeometry(0.12, 18);
+    const destRings: THREE.Mesh[] = [];
+    const dotGeo = new THREE.CircleGeometry(0.16, 18);
+    const dotRingGeo = new THREE.RingGeometry(0.26, 0.31, 24);
     const dotMat = new THREE.MeshBasicMaterial({
       color: 0x34d399,
+      transparent: true,
+      opacity: 0.55,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const dotRingMat = new THREE.MeshBasicMaterial({
+      color: 0x6ee7b7,
       transparent: true,
       opacity: 0.85,
       side: THREE.DoubleSide,
@@ -317,6 +403,7 @@ export default function CheckersArena({
     });
     function showDots(squares: CheckersSquare[]) {
       for (const dot of destDots) dot.visible = false;
+      for (const ring of destRings) ring.visible = false;
       squares.forEach((square, index) => {
         let dot = destDots[index];
         if (!dot) {
@@ -326,9 +413,19 @@ export default function CheckersArena({
           scene.add(dot);
           destDots.push(dot);
         }
+        let ring = destRings[index];
+        if (!ring) {
+          ring = new THREE.Mesh(dotRingGeo, dotRingMat);
+          ring.rotation.x = -Math.PI / 2;
+          ring.position.y = 0.2;
+          scene.add(ring);
+          destRings.push(ring);
+        }
         const pos = squarePos(square);
         dot.position.set(pos.x, 0.2, pos.z);
         dot.visible = true;
+        ring.position.set(pos.x, 0.202, pos.z);
+        ring.visible = true;
       });
     }
 
@@ -451,6 +548,7 @@ export default function CheckersArena({
       if (!w || !h) return;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      placeCamera();
       renderer.setSize(w, h);
     };
     const observer = new ResizeObserver(resize);
@@ -458,10 +556,15 @@ export default function CheckersArena({
 
     let animationFrame = 0;
     let disposed = false;
+    let lastFrameAt = performance.now();
 
     function animate() {
       if (disposed) return;
       animationFrame = requestAnimationFrame(animate);
+      const now = performance.now();
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameAt) / 1000));
+      lastFrameAt = now;
+      arenaEnv.update(dt, now * 0.001);
 
       rebuildPieces();
 
@@ -509,8 +612,22 @@ export default function CheckersArena({
         }
 
         if (frame.gesture !== lastGesture) {
-          if (frame.gesture === "fist" && square) {
-            grab(square);
+          if (frame.gesture === "fist") {
+            let grabTarget = square;
+            if (!grabTarget || !pieceCanMove(grabTarget)) {
+              // Snap to the nearest movable piece within ~0.95 squares so
+              // slight drift while closing a fist still grabs reliably.
+              let bestDist = 0.95;
+              for (const move of getLegalMoves(stateRef.current)) {
+                const p = squarePos(move.from);
+                const d = Math.hypot(p.x - hit.x, p.z - hit.z);
+                if (d < bestDist) {
+                  bestDist = d;
+                  grabTarget = move.from;
+                }
+              }
+            }
+            if (grabTarget) grab(grabTarget);
           } else if (frame.gesture === "palm") {
             drop(square);
           }
@@ -555,6 +672,11 @@ export default function CheckersArena({
       disposed = true;
       cancelAnimationFrame(animationFrame);
       observer.disconnect();
+      arenaEnv.dispose();
+      floorTex?.dispose();
+      lightWoodTex?.dispose();
+      darkWoodTex?.dispose();
+      frameWoodTex?.dispose();
       renderer.domElement.remove();
       renderer.dispose();
       for (const material of [
@@ -574,6 +696,12 @@ export default function CheckersArena({
       crownGeo.dispose();
       pipGeo.dispose();
       dotGeo.dispose();
+      dotRingGeo.dispose();
+      dotMat.dispose();
+      dotRingMat.dispose();
+      hintGeo.dispose();
+      hintMatCyan.dispose();
+      hintMatGold.dispose();
       scene.clear();
     };
     // The scene is mounted once per colour; state and callbacks flow through
@@ -600,7 +728,7 @@ export default function CheckersArena({
 
       <div className="absolute left-4 top-4 z-20 flex flex-wrap items-center gap-2">
         <Button variant="outline" onClick={onExit}>
-          ← Minigames
+          ← All Games
         </Button>
         <Badge variant="info">Checkers · 3D hand arena</Badge>
         <Badge variant={state.winner ? "warning" : "success"}>
@@ -611,7 +739,7 @@ export default function CheckersArena({
               : "Black to move"}
         </Badge>
         <Badge variant="outline">
-          {score.w} · {score.b}
+          White {score.w} · Black {score.b}
         </Badge>
         <Button
           variant="outline"
@@ -622,31 +750,15 @@ export default function CheckersArena({
         </Button>
       </div>
 
-      <div className="absolute right-4 top-4 z-20 w-40">
-        <div className="rounded-xl border border-zinc-700/60 bg-black/55 p-1.5 backdrop-blur-sm light:border-stone-300 light:bg-[#fffdf8]/90">
-          <video
-            ref={videoRef}
-            muted
-            playsInline
-            className="h-28 w-full scale-x-[-1] rounded-md object-cover"
-          />
-          <div className="flex items-center justify-between px-1 pt-1 text-[10px] text-zinc-400 light:text-stone-600">
-            <span className="uppercase tracking-wider">Camera</span>
-            <span>
-              {hand.status === "ready"
-                ? hand.handActive
-                  ? hand.gesture === "fist"
-                    ? "fist"
-                    : hand.gesture === "palm"
-                      ? "palm"
-                      : "hand"
-                  : "no hand"
-                : hand.status === "unavailable"
-                  ? "off"
-                  : "loading"}
-            </span>
-          </div>
-        </div>
+      <div className="absolute right-4 top-4 z-20 w-44">
+        <HandCamPreview
+          videoRef={videoRef}
+          frameRef={hand.frameRef}
+          status={hand.status}
+          handActive={hand.handActive}
+          gesture={hand.gesture}
+          heightClass="h-28"
+        />
       </div>
 
       {online && (

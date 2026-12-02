@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" role="img" aria-label="Ping Pong cover art">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#031b2e"/>
+      <stop offset="0.6" stop-color="#073b4c"/>
+      <stop offset="1" stop-color="#02070d"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="45%" r="55%">
+      <stop offset="0" stop-color="#22d3ee" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#22d3ee" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="table" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0e7490"/>
+      <stop offset="1" stop-color="#083344"/>
+    </linearGradient>
+    <linearGradient id="paddle" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fb7185"/>
+      <stop offset="1" stop-color="#9f1239"/>
+    </linearGradient>
+    <filter id="blur"><feGaussianBlur stdDeviation="22"/></filter>
+  </defs>
+  <rect width="600" height="800" fill="url(#bg)"/>
+  <rect width="600" height="800" fill="url(#glow)"/>
+  <g stroke="#67e8f9" stroke-width="1" opacity="0.14">
+    <path d="M0 160h600M0 320h600M0 480h600M0 640h600"/>
+    <path d="M150 0v800M300 0v800M450 0v800"/>
+  </g>
+  <ellipse cx="300" cy="520" rx="250" ry="90" fill="#22d3ee" opacity="0.16" filter="url(#blur)"/>
+  <g transform="translate(300 500)">
+    <path d="M-220 110L-130 -150H130L220 110Z" fill="url(#table)" stroke="#155e75" stroke-width="3"/>
+    <path d="M-130 -150H130" stroke="#e0f2fe" stroke-width="4"/>
+    <path d="M-160 -40L160 -40" stroke="#bae6fd" stroke-width="2" opacity="0.75"/>
+    <path d="M0 -150v260" stroke="#e0f2fe" stroke-width="4" opacity="0.9"/>
+    <path d="M-150 -150v-40h300v40" fill="none" stroke="#cbd5e1" stroke-width="3"/>
+    <g opacity="0.8">
+      <path d="M-210 110L-250 140M210 110L250 140M-130 -150L-150 -190M130 -150L150 -190" stroke="#22d3ee" stroke-width="3"/>
+    </g>
+  </g>
+  <g transform="translate(430 470) rotate(-24)">
+    <circle r="78" fill="url(#paddle)" stroke="#fecdd3" stroke-width="4"/>
+    <rect x="-16" y="62" width="32" height="160" rx="14" fill="#7f1d1d"/>
+    <circle cx="0" cy="0" r="52" fill="none" stroke="#fda4af" stroke-width="2" opacity="0.5"/>
+  </g>
+  <g>
+    <circle cx="250" cy="410" r="20" fill="#f8fafc"/>
+    <path d="M180 470l40-18M150 510l52-22M120 550l44-18" stroke="#a5f3fc" stroke-width="4" stroke-linecap="round" opacity="0.7"/>
+  </g>
+
+  <text x="42" y="58" fill="#67e8f9" font-family="ui-monospace, monospace" font-size="14" letter-spacing="4">SENTIO GAME LIBRARY</text>
+  <text x="40" y="690" fill="#ecfeff" font-family="ui-sans-serif, system-ui, sans-serif" font-size="68" font-weight="800" letter-spacing="-2">PING PONG</text>
+  <text x="42" y="726" fill="#a5f3fc" font-family="ui-monospace, monospace" font-size="14" letter-spacing="2">RALLY · SPIN · FIRST TO 7</text>
+  <circle cx="542" cy="704" r="18" fill="#22d3ee" opacity="0.25"/>
+  <circle cx="542" cy="704" r="7" fill="#a5f3fc"/>
+</svg>

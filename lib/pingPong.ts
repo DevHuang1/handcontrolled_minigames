@@ -23,7 +23,7 @@ export const PONG_WIN_SCORE = 7;
 export const PONG_TABLE_HALF_WIDTH = 1.2;
 export const PONG_TABLE_HALF_LENGTH = 2.1;
 export const PONG_PADDLE_Z = 2.15;
-export const PONG_PADDLE_HALF_WIDTH = 0.38;
+export const PONG_PADDLE_HALF_WIDTH = 0.5;
 export const PONG_BALL_RADIUS = 0.06;
 export const PONG_TABLE_Y = 0.75;
 

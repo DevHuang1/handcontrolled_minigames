@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" role="img" aria-label="Badminton cover art">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#04212a"/>
+      <stop offset="0.55" stop-color="#0f4c5c"/>
+      <stop offset="1" stop-color="#020809"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="45%" r="55%">
+      <stop offset="0" stop-color="#5eead4" stop-opacity="0.3"/>
+      <stop offset="1" stop-color="#5eead4" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="court" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0f766e"/>
+      <stop offset="1" stop-color="#062e2e"/>
+    </linearGradient>
+    <linearGradient id="racket" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fbbf24"/>
+      <stop offset="1" stop-color="#b45309"/>
+    </linearGradient>
+    <filter id="blur"><feGaussianBlur stdDeviation="20"/></filter>
+  </defs>
+  <rect width="600" height="800" fill="url(#bg)"/>
+  <rect width="600" height="800" fill="url(#glow)"/>
+  <g stroke="#99f6e4" stroke-width="1" opacity="0.12">
+    <path d="M0 160h600M0 320h600M0 480h600M0 640h600"/>
+    <path d="M150 0v800M300 0v800M450 0v800"/>
+  </g>
+  <ellipse cx="300" cy="520" rx="270" ry="100" fill="#2dd4bf" opacity="0.16" filter="url(#blur)"/>
+  <g transform="translate(300 520)">
+    <path d="M-230 120L-150 -160H150L230 120Z" fill="url(#court)" stroke="#115e59" stroke-width="4"/>
+    <path d="M-150 -160H150" stroke="#f0fdfa" stroke-width="4"/>
+    <path d="M-180 -30H180" stroke="#99f6e4" stroke-width="3" opacity="0.65"/>
+    <path d="M0 -160v280" stroke="#f0fdfa" stroke-width="4" opacity="0.9"/>
+    <path d="M-150 -160v-70h300v70" fill="none" stroke="#cbd5e1" stroke-width="4"/>
+    <g stroke="#94a3b8" stroke-width="2" opacity="0.55">
+      <path d="M-140 -170v-60M-110 -170v-60M-80 -170v-60M-50 -170v-60M-20 -170v-60M10 -170v-60M40 -170v-60M70 -170v-60M100 -170v-60M130 -170v-60"/>
+      <path d="M-150 -220h300M-150 -195h300"/>
+    </g>
+  </g>
+  <g transform="translate(430 470) rotate(-24)">
+    <ellipse rx="66" ry="78" fill="none" stroke="url(#racket)" stroke-width="9"/>
+    <g stroke="#fde68a" stroke-width="1.4" opacity="0.55">
+      <path d="M-50 -45v90M-30 -60v120M-10 -64v128M10 -64v128M30 -60v120M50 -45v90"/>
+      <path d="M-55 -30h110M-62 -10h124M-62 10h124M-55 30h110"/>
+    </g>
+    <rect x="-9" y="72" width="18" height="120" rx="8" fill="#7c2d12"/>
+  </g>
+  <g transform="translate(230 390)">
+    <ellipse rx="18" ry="22" fill="#f8fafc"/>
+    <path d="M-14 12L14 12L28 74L-28 74Z" fill="#e2e8f0" opacity="0.92"/>
+    <path d="M-14 12L14 12L22 44L-22 44Z" fill="#94a3b8" opacity="0.55"/>
+    <path d="M-120 100c40-80 130-110 220-50" fill="none" stroke="#5eead4" stroke-width="5" stroke-linecap="round" stroke-dasharray="2 14" opacity="0.7"/>
+  </g>
+
+  <text x="42" y="58" fill="#5eead4" font-family="ui-monospace, monospace" font-size="14" letter-spacing="4">SENTIO GAME LIBRARY</text>
+  <text x="40" y="690" fill="#f0fdfa" font-family="ui-sans-serif, system-ui, sans-serif" font-size="66" font-weight="800" letter-spacing="-2">BADMINTON</text>
+  <text x="42" y="726" fill="#99f6e4" font-family="ui-monospace, monospace" font-size="14" letter-spacing="2">LIFT · SMASH · FIRST TO 7</text>
+  <circle cx="542" cy="704" r="18" fill="#14b8a6" opacity="0.25"/>
+  <circle cx="542" cy="704" r="7" fill="#99f6e4"/>
+</svg>

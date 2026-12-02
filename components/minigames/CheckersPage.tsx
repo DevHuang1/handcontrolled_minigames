@@ -321,22 +321,26 @@ export default function CheckersPage({ onExit }: CheckersPageProps) {
   }
 
   return (
-    <main className="min-h-screen bg-[#070b12] px-4 py-8 text-zinc-100 light:bg-[#efe7d7] light:text-stone-900">
+    <div className="min-h-full sentio-bg px-4 py-8 text-zinc-100 sm:px-8 light:text-foreground">
       <div className="mx-auto max-w-2xl">
-        <Button variant="outline" onClick={onExit}>
-          ← Minigames
+        <Button variant="outline" size="sm" onClick={onExit}>
+          ← All Games
         </Button>
-        <Card className="mt-4 border-zinc-700/70 bg-[#0b0d14]/95 light:border-stone-300 light:bg-[#fffdf8]">
+        <Card className="sentio-card mt-4 rounded-2xl border-zinc-700/50 light:border-stone-300">
           <CardContent className="p-6">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <h1 className="text-2xl font-semibold">Checkers</h1>
-                <p className="mt-1 text-sm text-zinc-400 light:text-stone-600">
+                <h1 className="font-mono text-2xl font-bold text-amber-400 light:text-amber-800">
+                  ⚫ Checkers
+                </h1>
+                <p className="mt-1 text-sm text-zinc-300 light:text-stone-700">
                   Grab with a fist, drop with an open palm. Captures are
                   mandatory; kings can move backwards.
                 </p>
               </div>
-              <Badge variant="info">3D hand game</Badge>
+              <Badge variant="accent" className="font-mono text-[10px]">
+                3D hand game
+              </Badge>
             </div>
 
             <div className="mt-6 grid gap-3 sm:grid-cols-2">
@@ -348,7 +352,7 @@ export default function CheckersPage({ onExit }: CheckersPageProps) {
               </Button>
             </div>
 
-            <p className="mt-4 text-xs leading-relaxed text-zinc-500 light:text-stone-600">
+            <p className="mt-4 text-xs leading-relaxed text-zinc-400 light:text-stone-600">
               Local mode is pass-and-play on one screen and camera. Online
               mode uses the same rooms and face cameras as the chess arena:
               White hosts the authoritative board, Black sends moves for
@@ -356,7 +360,9 @@ export default function CheckersPage({ onExit }: CheckersPageProps) {
             </p>
           </CardContent>
         </Card>
-        <p className="mt-3 text-xs text-zinc-500">{status}</p>
+        <p className="mt-3 font-mono text-xs text-zinc-400 light:text-stone-600">
+          {status}
+        </p>
       </div>
 
       <MultiplayerLobby
@@ -373,6 +379,6 @@ export default function CheckersPage({ onExit }: CheckersPageProps) {
         onLeave={closeLobby}
         onClose={closeLobby}
       />
-    </main>
+    </div>
   );
 }

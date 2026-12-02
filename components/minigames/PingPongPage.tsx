@@ -251,23 +251,26 @@ export default function PingPongPage({ onExit }: PingPongPageProps) {
   }
 
   return (
-    <main className="min-h-screen bg-[#070b12] px-4 py-8 text-zinc-100 light:bg-[#efe7d7] light:text-stone-900">
+    <div className="min-h-full sentio-bg px-4 py-8 text-zinc-100 sm:px-8 light:text-foreground">
       <div className="mx-auto max-w-2xl">
-        <Button variant="outline" onClick={onExit}>
-          ← Minigames
+        <Button variant="outline" size="sm" onClick={onExit}>
+          ← All Games
         </Button>
-        <Card className="mt-4 border-cyan-500/30 bg-[#0b0d14]/95 light:border-teal-300 light:bg-[#fffdf8]">
+        <Card className="sentio-card mt-4 rounded-2xl border-zinc-700/50 light:border-stone-300">
           <CardContent className="p-6">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <h1 className="text-2xl font-semibold">Ping Pong</h1>
-                <p className="mt-1 text-sm text-zinc-400 light:text-stone-600">
-                  Move your hand left and right to cover the table. The ball
-                  bounces automatically off your paddle; first to{" "}
-                  {PONG_WIN_SCORE} wins.
+                <h1 className="font-mono text-2xl font-bold text-amber-400 light:text-amber-800">
+                  🏓 Ping Pong
+                </h1>
+                <p className="mt-1 text-sm text-zinc-300 light:text-stone-700">
+                  Move your hand left and right to cover the table, and push
+                  forward for extra speed. First to {PONG_WIN_SCORE} wins.
                 </p>
               </div>
-              <Badge variant="info">3D hand game</Badge>
+              <Badge variant="accent" className="font-mono text-[10px]">
+                3D hand game
+              </Badge>
             </div>
 
             <div className="mt-6 grid gap-3 sm:grid-cols-2">
@@ -279,7 +282,7 @@ export default function PingPongPage({ onExit }: PingPongPageProps) {
               </Button>
             </div>
 
-            <p className="mt-4 text-xs leading-relaxed text-zinc-500 light:text-stone-600">
+            <p className="mt-4 text-xs leading-relaxed text-zinc-400 light:text-stone-600">
               Online matches are host-authoritative: White simulates the ball
               and serves; Black sends paddle movement and renders interpolated
               snapshots. Rooms, reconnect and face cameras are shared with the
@@ -287,7 +290,9 @@ export default function PingPongPage({ onExit }: PingPongPageProps) {
             </p>
           </CardContent>
         </Card>
-        <p className="mt-3 text-xs text-zinc-500">{status}</p>
+        <p className="mt-3 font-mono text-xs text-zinc-400 light:text-stone-600">
+          {status}
+        </p>
       </div>
 
       <MultiplayerLobby
@@ -304,6 +309,6 @@ export default function PingPongPage({ onExit }: PingPongPageProps) {
         onLeave={closeLobby}
         onClose={closeLobby}
       />
-    </main>
+    </div>
   );
 }

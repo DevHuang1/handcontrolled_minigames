@@ -20,6 +20,13 @@ import {
   type HumanEmoteKind,
   type HumanEmotePose,
 } from "@/lib/humanEmotes";
+import { createHandDepthTracker } from "@/lib/handDepth";
+import {
+  classifyHandGesture,
+  mapCameraToNdc,
+  type CannedGestureCategory,
+  type LandmarkPoint,
+} from "@/lib/handGesture";
 import {
   MEDIAPIPE_WASM_PATH,
   installMediaPipeConsoleFilter,
@@ -33,6 +40,10 @@ import {
 import { OneEuroFilter } from "@/lib/oneEuroFilter";
 import type { MoveProvenance } from "@/lib/provenance";
 import { createHuman, createRobot } from "@/lib/avatarModels3D";
+import {
+  createArenaEnvironment,
+  createWoodGrainTexture,
+} from "@/lib/arenaEnvironment3D";
 import { createArenaVfx } from "@/lib/arenaVfx3D";
 import {
   computeNaturalWristOrientation,
@@ -148,29 +159,29 @@ const DEFAULT_ORBIT = { theta: Math.PI / 2, phi: 0.84, radius: 19 };
 // of identical frames. Votes carry the classifier's confidence so a string of
 // weak guesses cannot outweigh a few decisive ones. The minimum span keeps the
 // confirmation time stable as the detection rate adapts to the CPU.
-const GESTURE_WINDOW_MS = 620;
+const GESTURE_WINDOW_MS = 520;
 const GESTURE_WINDOW_SIZE = 16;
-const GESTURE_MIN_WEIGHT = 3.0;
-const GESTURE_DOMINANCE = 1.3;
-const GESTURE_MIN_SPAN_MS = 150;
-const GESTURE_MIN_SCORE = 0.55;
+const GESTURE_MIN_WEIGHT = 1.9;
+const GESTURE_DOMINANCE = 1.25;
+const GESTURE_MIN_SPAN_MS = 95;
+const GESTURE_MIN_SCORE = 0.35;
 // MediaPipe occasionally drops a hand for a frame or two; keep the grab and
 // cursor alive briefly instead of resetting the interaction.
-const HAND_LOST_GRACE_MS = 350;
+const HAND_LOST_GRACE_MS = 380;
 
 // Hand aiming precision. The One Euro filter suppresses landmark jitter at
 // rest but opens up for fast moves, so the cursor is both steadier and less
 // laggy than the old fixed-alpha EMA. Beta is tuned for normalized camera
 // coordinates sampled at 8–20 Hz.
-const HAND_FILTER_MIN_CUTOFF = 0.65;
-const HAND_FILTER_BETA = 2.6;
-const HAND_FILTER_D_CUTOFF = 1.1;
+const HAND_FILTER_MIN_CUTOFF = 0.85;
+const HAND_FILTER_BETA = 3.2;
+const HAND_FILTER_D_CUTOFF = 1.2;
 // A palm spans a stable fraction of the camera frame. A frame whose span
 // suddenly changes is almost always a bad detection, so reject it before it
 // can yank the cursor across the board.
-const HAND_MIN_SPAN = 0.035;
-const HAND_SPAN_MIN_RATIO = 0.55;
-const HAND_SPAN_MAX_RATIO = 1.85;
+const HAND_MIN_SPAN = 0.025;
+const HAND_SPAN_MIN_RATIO = 0.45;
+const HAND_SPAN_MAX_RATIO = 2.1;
 const HAND_SPAN_MAX_REJECTS = 2;
 // MediaPipe's hand model consumes a small square input (224 px), so a 720p
 // camera buys no landmark accuracy while costing a full-resolution decode,
@@ -1373,15 +1384,23 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
 
 // Board tiles are merged into two draw calls (light + dark) instead of 64
     // individual boxes — 32 fewer draw calls, zero visual change.
-    const lightTileMat = new THREE.MeshStandardMaterial({
-      color: 0xeedec5,
-      roughness: 0.35,
-      metalness: 0.05,
+    const lightWoodTex = createWoodGrainTexture("#efe0c6", "#c5ad85", 4);
+    const darkWoodTex = createWoodGrainTexture("#755439", "#422916", 4);
+    const lightTileMat = new THREE.MeshPhysicalMaterial({
+      color: lightWoodTex ? 0xffffff : 0xeedec5,
+      ...(lightWoodTex ? { map: lightWoodTex } : {}),
+      roughness: 0.34,
+      metalness: 0.04,
+      clearcoat: 0.22,
+      clearcoatRoughness: 0.36,
     });
-    const darkTileMat = new THREE.MeshStandardMaterial({
-      color: 0x75563b,
-      roughness: 0.45,
+    const darkTileMat = new THREE.MeshPhysicalMaterial({
+      color: darkWoodTex ? 0xffffff : 0x75563b,
+      ...(darkWoodTex ? { map: darkWoodTex } : {}),
+      roughness: 0.4,
       metalness: 0.05,
+      clearcoat: 0.28,
+      clearcoatRoughness: 0.32,
     });
     const lightTileGeos: THREE.BufferGeometry[] = [];
     const darkTileGeos: THREE.BufferGeometry[] = [];
@@ -1439,6 +1458,11 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
     const tileMeshes: THREE.Mesh[] = [mergedLightTiles, mergedDarkTiles];
 
     const pieces = new Map<string, THREE.Group>();
+    const arenaEnv = createArenaEnvironment(scene, "chess", {
+      backdropOnly: true,
+      floorY: -0.52,
+    });
+    arenaEnv.group.visible = !isE2ETest;
     const arenaVfx = createArenaVfx(scene, isLowPowerDevice);
     arenaVfx.root.visible = !isE2ETest;
     const particleField = createParticleField(
@@ -2098,15 +2122,39 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
 
     async function startCamera() {
       if (disposed) return;
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
+      const constraintLadder: MediaStreamConstraints[] = [
+        {
           video: {
             width: { ideal: HAND_VIDEO_WIDTH },
             height: { ideal: HAND_VIDEO_HEIGHT },
-            frameRate: { ideal: HAND_VIDEO_FPS, max: 30 },
+            frameRate: { ideal: HAND_VIDEO_FPS },
             facingMode: "user",
           },
-        });
+          audio: false,
+        },
+        { video: { facingMode: "user" }, audio: false },
+        { video: true, audio: false },
+      ];
+      try {
+        let stream: MediaStream | null = null;
+        let lastErr: unknown;
+        for (const constraints of constraintLadder) {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia(constraints);
+            break;
+          } catch (err) {
+            lastErr = err;
+            if (
+              err instanceof DOMException &&
+              (err.name === "NotAllowedError" ||
+                err.name === "PermissionDeniedError" ||
+                err.name === "NotReadableError")
+            ) {
+              throw err;
+            }
+          }
+        }
+        if (!stream) throw lastErr ?? new Error("Camera unavailable");
         if (disposed) {
           stream.getTracks().forEach((track) => track.stop());
           return;
@@ -2120,7 +2168,8 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
         vid.srcObject = stream;
         vid.playsInline = true;
         vid.muted = true;
-        void vid.play().catch(() => {});
+        vid.autoplay = true;
+        await vid.play().catch(() => {});
         // Hand the same stream to face sharing / WebRTC instead of opening a
         // second camera. The page clears it when this arena unmounts.
         onCameraStreamRef.current?.(stream);
@@ -2163,24 +2212,29 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
           },
           runningMode: "VIDEO" as const,
           numHands: HAND_MAX_HANDS,
-          minHandDetectionConfidence: 0.55,
-          minHandPresenceConfidence: 0.55,
-          minTrackingConfidence: 0.55,
-          cannedGesturesClassifierOptions: { scoreThreshold: 0.55 },
+          minHandDetectionConfidence: 0.35,
+          minHandPresenceConfidence: 0.35,
+          minTrackingConfidence: 0.35,
+          cannedGesturesClassifierOptions: { scoreThreshold: 0.35 },
         });
 
         // The GPU delegate offloads the WASM inference to WebGL and is far
-        // cheaper on the CPU. Fall back to CPU only when it cannot start.
+        // cheaper on the CPU. Fall back to CPU only when it cannot start or
+        // fails repeatedly at runtime.
+        let activeDelegate: "GPU" | "CPU" = "CPU";
         let recognizer: GestureRecognizer;
         if (supportsWebGl2()) {
           try {
             recognizer = await GestureRecognizer.createFromOptions(fileset, options("GPU"));
+            activeDelegate = "GPU";
           } catch {
             if (disposed) return;
             recognizer = await GestureRecognizer.createFromOptions(fileset, options("CPU"));
+            activeDelegate = "CPU";
           }
         } else {
           recognizer = await GestureRecognizer.createFromOptions(fileset, options("CPU"));
+          activeDelegate = "CPU";
         }
         if (disposed) {
           recognizer.close();
@@ -2190,7 +2244,10 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
         const handSelector = createPrimaryHandSelector();
 
         let lastDetectError = 0;
+        let consecutiveErrors = 0;
+        let switchingDelegate = false;
         let lastVideoTime = -1;
+        let lastTimestampMs = 0;
         let detectInterval = DETECT_MIN_INTERVAL_MS;
         let pausedAt = 0;
 
@@ -2200,8 +2257,34 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
           detectTimer = window.setTimeout(detect, Math.max(16, delayMs));
         }
 
+        async function fallbackToCpu() {
+          if (disposed || switchingDelegate || activeDelegate === "CPU") return;
+          switchingDelegate = true;
+          try {
+            gestureRecognizer?.close();
+            gestureRecognizer = null;
+            const cpuRecognizer = await GestureRecognizer.createFromOptions(
+              fileset,
+              options("CPU"),
+            );
+            if (disposed) {
+              cpuRecognizer.close();
+              return;
+            }
+            gestureRecognizer = cpuRecognizer;
+            activeDelegate = "CPU";
+            consecutiveErrors = 0;
+            lastTimestampMs = 0;
+          } catch {
+            if (!disposed) setStatusMessage("Hand tracking model failed to recover");
+          } finally {
+            switchingDelegate = false;
+            if (!disposed && gestureRecognizer) scheduleNext(DETECT_MIN_INTERVAL_MS);
+          }
+        }
+
         function detect() {
-          if (disposed || !gestureRecognizer) return;
+          if (disposed || !gestureRecognizer || switchingDelegate) return;
           if (document.visibilityState === "hidden") {
             scheduleNext(PAUSED_DETECT_INTERVAL_MS);
             return;
@@ -2229,7 +2312,10 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
             try {
               const frameTime = video.currentTime;
               const detectionAt = performance.now();
-              const result = gestureRecognizer.recognizeForVideo(video, detectionAt);
+              const timestampMs = Math.max(lastTimestampMs + 1, Math.round(detectionAt));
+              lastTimestampMs = timestampMs;
+              const result = gestureRecognizer.recognizeForVideo(video, timestampMs);
+              consecutiveErrors = 0;
               const inferenceMs = performance.now() - detectionAt;
               lastVideoTime = frameTime;
               // Keep the model's share of the main thread bounded. With the
@@ -2253,25 +2339,41 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
 
               if (pick.index >= 0) {
                 const landmarks = hands[pick.index];
-                const category = result.gestures?.[pick.index]?.[0];
+                const categories = result.gestures?.[pick.index] as
+                  | CannedGestureCategory[]
+                  | undefined;
 
                 // A different hand must not inherit the old filter, dwell
                 // timer or gesture votes.
                 if (pick.changed) resetHandTracking();
 
                 lastHandSeenAt = detectionAt;
+                const aspectRatio =
+                  video.videoWidth > 0 && video.videoHeight > 0
+                    ? video.videoWidth / video.videoHeight
+                    : 4 / 3;
+                const worldHand = result.worldLandmarks?.[pick.index];
+                const classified = classifyHandGesture(landmarks, categories, {
+                  worldLandmarks: worldHand,
+                  aspectRatio,
+                });
                 const rawGesture: Gesture =
-                  category?.categoryName === "Open_Palm"
-                    ? "palm"
-                    : category?.categoryName === "Closed_Fist"
-                      ? "fist"
-                      : "none";
+                  classified.gesture === "palm" || classified.gesture === "fist"
+                    ? classified.gesture
+                    : "none";
                 const lm = landmarks.map((l) => [
                   l.x,
                   l.y,
                   l.z,
                 ]) as HandLandmark[];
-                processHand(lm, rawGesture, category?.score ?? 0, detectionAt);
+                processHand(
+                  lm,
+                  rawGesture,
+                  classified.score,
+                  detectionAt,
+                  worldHand,
+                  aspectRatio,
+                );
               } else if (
                 lastHandSeenAt > 0 &&
                 detectionAt - lastHandSeenAt > HAND_LOST_GRACE_MS
@@ -2283,6 +2385,11 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
               }
               publishHandCount(pick.handCount);
             } catch (e) {
+              consecutiveErrors += 1;
+              if (consecutiveErrors >= 3 && activeDelegate === "GPU") {
+                void fallbackToCpu();
+                return;
+              }
               const now = performance.now();
               if (now - lastDetectError > 2000) {
                 lastDetectError = now;
@@ -2383,6 +2490,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
       beta: HAND_FILTER_BETA,
       dCutoff: HAND_FILTER_D_CUTOFF,
     });
+    const handDepthTracker = createHandDepthTracker();
     // Palm span (wrist → middle knuckle) changes slowly in reality, so sudden
     // jumps identify bad detections that would otherwise throw the cursor.
     const handSpan = { value: 0, ready: false, rejects: 0 };
@@ -2419,6 +2527,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
       stickyCursorSq = null;
       handFilterX.reset();
       handFilterY.reset();
+      handDepthTracker.reset();
       handSpan.ready = false;
       handSpan.rejects = 0;
       recentHandSamples.length = 0;
@@ -2712,6 +2821,8 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
       rawGesture: Gesture,
       gestureScore: number,
       sampleAt: number,
+      worldLandmarks?: ReadonlyArray<LandmarkPoint>,
+      aspectRatio = 4 / 3,
     ) {
       if (robotAnimatingRef.current || liveAiModeRef.current !== "off" || replayActiveRef.current) return;
       if (inputLockedRef.current || gameResultRef.current) {
@@ -2771,9 +2882,14 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
       const gesture = confirmedGesture(rawGesture, gestureScore, sampleAt);
       activeGesture = gesture;
 
-      // One Euro per axis: steady at rest, responsive during deliberate moves.
+      // One Euro per axis + tilt-compensated 3D depth estimation.
       const handX = handFilterX.filter(rawX, sampleAt);
       const handY = handFilterY.filter(rawY, sampleAt);
+      const depthSample = handDepthTracker.update(
+        lm.map(([x, y, z]) => ({ x, y, z })),
+        sampleAt,
+        { worldLandmarks, aspectRatio },
+      );
       const handSpeed = Math.hypot(handFilterX.velocity, handFilterY.velocity);
       lastHandPosRef.current = { x: handX, y: handY };
       recentHandSamples.push({ x: handX, y: handY, at: sampleAt });
@@ -2791,6 +2907,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
       // difference between a precise hover and a twitchy one.
       const bounds = boardNdcBounds(camera);
       const cal = calibRef.current;
+      const uncalibrated = mapCameraToNdc(handX, handY);
       let ndcX: number;
       if (
         cal.leftX !== null &&
@@ -2804,16 +2921,14 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
         );
         ndcX = bounds.left + t * (bounds.right - bounds.left);
       } else {
-        // Mirror X so the hand icon follows the same direction as the real
-        // hand (matches the mirrored webcam view).
-        ndcX = 1 - handX * 2;
+        ndcX = uncalibrated.ndcX;
       }
       let ndcY: number;
       if (cal.topY !== null && cal.bottomY !== null && cal.bottomY > cal.topY + 0.05) {
         const t = THREE.MathUtils.clamp((handY - cal.topY) / (cal.bottomY - cal.topY), 0, 1);
         ndcY = bounds.top + t * (bounds.bottom - bounds.top);
       } else {
-        ndcY = 1 - handY * 2;
+        ndcY = uncalibrated.ndcY;
       }
       pointer.set(ndcX, ndcY);
       raycaster.setFromCamera(pointer, camera);
@@ -2937,11 +3052,13 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
             ? cursorSq
             : lastLegalSq ?? grabbedPieceSquare;
         const snap = squareToPosition(snapSq!);
-        pieceFollowTarget.set(snap.x, 0.85, snap.z);
-        fingerFollowTarget.set(snap.x, 1.25, snap.z);
+        const liftOffset = (1 - depthSample.depth) * 0.28;
+        pieceFollowTarget.set(snap.x, 0.76 + liftOffset, snap.z);
+        fingerFollowTarget.set(snap.x, 1.16 + liftOffset, snap.z);
         humanHandFollowTarget.copy(fingerFollowTarget);
       } else if (cursorSq) {
-        humanHandFollowTarget.set(aimX, 1.15, aimZ);
+        const hoverY = 0.96 + (1 - depthSample.depth) * 0.42;
+        humanHandFollowTarget.set(aimX, hoverY, aimZ);
       } else {
         humanHandFollowTarget.copy(HUMAN_HAND_REST);
       }
@@ -4116,6 +4233,7 @@ robotDir.subVectors(robotHand.position, robotShoulder.position);
       }
 
       particleField.update(deltaSeconds);
+      arenaEnv.update(deltaSeconds, now * 0.001);
       arenaVfx.update(deltaSeconds, now * 0.001);
       renderer.render(scene, camera);
     }
@@ -4133,7 +4251,10 @@ robotDir.subVectors(robotHand.position, robotShoulder.position);
       gestureRecognizer?.close();
       gestureRecognizer = null;
       resizeObserver.disconnect();
+      arenaEnv.dispose();
       arenaVfx.dispose();
+      lightWoodTex?.dispose();
+      darkWoodTex?.dispose();
       disposeThreeResources([scene, ...pieceAssets.values()]);
       bgTex.dispose();
       legalDotGeometry.dispose();
@@ -4360,6 +4481,7 @@ robotDir.subVectors(robotHand.position, robotShoulder.position);
           <CardContent className="p-1">
           <video
             ref={videoRef}
+            autoPlay
             muted
             playsInline
             className="h-28 w-full scale-x-[-1] rounded-md object-cover"

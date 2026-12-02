@@ -26,7 +26,7 @@ export const BAD_COURT_HALF_WIDTH = 1.4;
 export const BAD_COURT_HALF_LENGTH = 3.0;
 export const BAD_NET_HEIGHT = 1.35;
 export const BAD_RACKET_Z = 2.2;
-export const BAD_RACKET_HALF = 0.48;
+export const BAD_RACKET_HALF = 0.6;
 export const BAD_SHUTTLE_FLOOR = 0.12;
 
 export function initialBadScores(): BadScores {

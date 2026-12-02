@@ -2,9 +2,9 @@
  * American/English draughts rules for the 3D checkers minigame.
  *
  * Dark squares only, men move one diagonal step forward, kings move one step
- * in every diagonal, captures are mandatory, chains are resolved into complete
- * multi-jump sequences, and a man that reaches the far row is crowned (and may
- * continue jumping as a king in the same sequence).
+ * in every diagonal, captures are mandatory, and a man that reaches the far
+ * row is crowned. In American/English draughts, crowning by a jump ends the
+ * turn immediately (no continuation as a king in the same move).
  */
 
 export type CheckersColor = "w" | "b";
@@ -143,6 +143,18 @@ function collectCaptureSequences(
       const nextPromoted =
         promoted ||
         (!originalKing && landR === promotionRow(piece.color));
+      if (nextPromoted) {
+        // American checkers: promotion ends the turn even if another jump
+        // would be available from the crowning square.
+        results.push({
+          from,
+          to: landing,
+          path: nextPath,
+          captures: nextCaptures,
+          promotion: true,
+        });
+        continue;
+      }
       const further = collectCaptureSequences(
         next,
         from,

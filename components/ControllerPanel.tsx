@@ -54,8 +54,8 @@ export interface ControllerPanelProps {
   // Shared tab state
   activeTab: SidebarTab;
   setActiveTab: (tab: SidebarTab) => void;
-  workspaceTab: "board" | "aiLab" | "train";
-  setWorkspaceTab: (tab: "board" | "aiLab" | "train") => void;
+  workspaceTab: "games" | "learning";
+  setWorkspaceTab: (tab: "games" | "learning") => void;
 
   // Game state
   chessRef: React.MutableRefObject<Chess>;
@@ -243,7 +243,7 @@ export default function ControllerPanel({
     if (railStatusRef.current) controllerStatusPulse(railStatusRef.current);
   }, []);
   useEffect(() => {
-    if (workspaceTab === "board" && controllerWide && contentRef.current) {
+    if (workspaceTab === "games" && controllerWide && contentRef.current) {
       controllerWideIn(contentRef.current);
     }
   }, [workspaceTab, controllerWide]);

@@ -11,6 +11,7 @@ import {
   SPELL_COOLDOWNS_MS,
   applySpell,
   initialWandState,
+  isSpell,
   parseWandEvent,
   parseWandState,
   type Spell,
@@ -28,8 +29,8 @@ type CooldownMap = Record<WandColor, Record<Spell, number>>;
 
 function emptyCooldowns(): CooldownMap {
   return {
-    w: { shield: 0, bolt: 0, lightning: 0 },
-    b: { shield: 0, bolt: 0, lightning: 0 },
+    w: { shield: 0, bolt: 0, frost: 0, lightning: 0, heal: 0, meteor: 0 },
+    b: { shield: 0, bolt: 0, frost: 0, lightning: 0, heal: 0, meteor: 0 },
   };
 }
 
@@ -131,9 +132,8 @@ export default function WandPage({ onExit }: WandPageProps) {
     }
     if (modeRef.current !== "online") return;
     if (payload.t === "wand-cast" && from === "b" && color === "w") {
-      const spell = payload.spell;
-      if (spell === "shield" || spell === "bolt" || spell === "lightning") {
-        hostSpell("b", spell);
+      if (isSpell(payload.spell)) {
+        hostSpell("b", payload.spell);
       }
       return;
     }
@@ -223,7 +223,6 @@ export default function WandPage({ onExit }: WandPageProps) {
   const myColor: WandColor | null = online ? color : mode === "practice" ? "w" : null;
   const showArena =
     mode === "practice" || (online && Boolean(color) && phase !== "idle");
-  const opponentColor: WandColor = myColor === "b" ? "w" : "b";
   const gameResult: GameResult | null = duel.winner
     ? duel.winner === myColor
       ? "win"
@@ -292,23 +291,28 @@ export default function WandPage({ onExit }: WandPageProps) {
   }
 
   return (
-    <main className="min-h-screen bg-[#05040c] px-4 py-8 text-zinc-100 light:bg-[#efe7d7] light:text-stone-900">
+    <div className="min-h-full sentio-bg px-4 py-8 text-zinc-100 sm:px-8 light:text-foreground">
       <div className="mx-auto max-w-2xl">
-        <Button variant="outline" onClick={onExit}>
-          ← Minigames
+        <Button variant="outline" size="sm" onClick={onExit}>
+          ← All Games
         </Button>
-        <Card className="mt-4 border-violet-500/30 bg-[#0b0d14]/95 light:border-violet-300 light:bg-[#fffdf8]">
+        <Card className="sentio-card mt-4 rounded-2xl border-zinc-700/50 light:border-stone-300">
           <CardContent className="p-6">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <h1 className="text-2xl font-semibold">Wand Duel</h1>
-                <p className="mt-1 text-sm text-zinc-400 light:text-stone-600">
-                  Draw glyphs in the air with your index finger. Circle raises
-                  a shield, triangle hurls a bolt, zigzag calls lightning. Mouse
-                  drawing works too.
+                <h1 className="font-mono text-2xl font-bold text-amber-400 light:text-amber-800">
+                  🪄 Wand Duel
+                </h1>
+                <p className="mt-1 text-sm text-zinc-300 light:text-stone-700">
+                  Draw 6 arcane glyphs in the air with your index finger:
+                  Circle (Shield), Triangle (Fire Bolt), Square (Frost Nova),
+                  Zigzag (Lightning), Figure-8 (Arcane Heal), or Spiral
+                  (Meteor). Mouse drawing works too.
                 </p>
               </div>
-              <Badge variant="info">3D hand duel</Badge>
+              <Badge variant="accent" className="font-mono text-[10px]">
+                3D hand duel
+              </Badge>
             </div>
 
             <div className="mt-6 grid gap-3 sm:grid-cols-2">
@@ -320,7 +324,7 @@ export default function WandPage({ onExit }: WandPageProps) {
               </Button>
             </div>
 
-            <p className="mt-4 text-xs leading-relaxed text-zinc-500 light:text-stone-600">
+            <p className="mt-4 text-xs leading-relaxed text-zinc-400 light:text-stone-600">
               Online duels are host-authoritative: White owns health, shields
               and cooldowns; Black sends recognized spells for confirmation.
               The same room codes, reconnect, face cameras and emotes are used
@@ -328,7 +332,9 @@ export default function WandPage({ onExit }: WandPageProps) {
             </p>
           </CardContent>
         </Card>
-        <p className="mt-3 text-xs text-zinc-500">{status}</p>
+        <p className="mt-3 font-mono text-xs text-zinc-400 light:text-stone-600">
+          {status}
+        </p>
       </div>
 
       <MultiplayerLobby
@@ -345,6 +351,6 @@ export default function WandPage({ onExit }: WandPageProps) {
         onLeave={closeLobby}
         onClose={closeLobby}
       />
-    </main>
+    </div>
   );
 }

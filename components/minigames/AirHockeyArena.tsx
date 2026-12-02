@@ -4,8 +4,14 @@ import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import HandCamPreview from "@/components/HandCamPreview";
 import OpponentCam from "@/components/OpponentCam";
 import { useHandTracker } from "@/hooks/useHandTracker";
+import {
+  createArenaEnvironment,
+  createStudioFloorTexture,
+} from "@/lib/arenaEnvironment3D";
+import { createHuman, createRobot } from "@/lib/avatarModels3D";
 import {
   AIR_GOAL_HALF_WIDTH,
   AIR_MALLET_MAX_Z,
@@ -136,8 +142,6 @@ export default function AirHockeyArena({
     if (!width || !height) return;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x060a12);
-    scene.fog = new THREE.Fog(0x060a12, 16, 34);
     const localSign = playerColor === "w" ? 1 : -1;
     const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 100);
     camera.position.set(0, 6.2, localSign * 7.4);
@@ -156,10 +160,17 @@ export default function AirHockeyArena({
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(width, height);
     renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     host.appendChild(renderer.domElement);
 
-    scene.add(new THREE.AmbientLight(0xdbeafe, 0.6));
-    const key = new THREE.DirectionalLight(0xfff4e0, 2.4);
+    const arenaEnv = createArenaEnvironment(scene, "airHockey", {
+      renderer,
+      floorY: -0.05,
+    });
+    const floorTex = createStudioFloorTexture("#081020", "#1e3a5f");
+
+    scene.add(new THREE.AmbientLight(0xdbeafe, 0.45));
+    const key = new THREE.DirectionalLight(0xfff4e0, 2.3);
     key.position.set(4, 9, 6);
     key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
@@ -168,13 +179,21 @@ export default function AirHockeyArena({
     key.shadow.camera.top = 7;
     key.shadow.camera.bottom = -7;
     scene.add(key);
-    const rim = new THREE.PointLight(0x38bdf8, 20, 24, 2);
+    const rim = new THREE.PointLight(0x38bdf8, 18, 26, 2);
     rim.position.set(-5, 4, -4);
     scene.add(rim);
+    const neonRim = new THREE.PointLight(0xf43f5e, 14, 24, 2);
+    neonRim.position.set(5, 4, 4);
+    scene.add(neonRim);
 
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(50, 50),
-      new THREE.MeshStandardMaterial({ color: 0x0b1220, roughness: 0.9 }),
+      new THREE.MeshStandardMaterial({
+        color: floorTex ? 0xffffff : 0x0b1220,
+        ...(floorTex ? { map: floorTex } : {}),
+        roughness: 0.84,
+        metalness: 0.12,
+      }),
     );
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -0.05;
@@ -274,6 +293,32 @@ export default function AirHockeyArena({
     opponentMallet.position.set(0, tableY + 0.1, -localSign * 1.4);
     scene.add(localMallet, opponentMallet);
 
+    // Animated 3D opponent avatar standing behind the far goal
+    const opponentAvatar =
+      role === "practice" ? createRobot("sentio") : createHuman("cyber");
+    const avatarScale = role === "practice" ? 0.7 : 0.82;
+    opponentAvatar.scale.setScalar(avatarScale);
+    opponentAvatar.position.set(0, 0, -localSign * (AIR_TABLE_HALF_LENGTH + 1.2));
+    opponentAvatar.rotation.y =
+      role === "practice"
+        ? localSign > 0
+          ? 0
+          : Math.PI
+        : localSign > 0
+          ? Math.PI
+          : 0;
+    scene.add(opponentAvatar);
+    const oppShoulder = opponentAvatar.userData.shoulder as THREE.Object3D;
+    const oppHand = opponentAvatar.userData.hand as THREE.Group;
+    const oppArm = opponentAvatar.userData.armMesh as THREE.Mesh;
+    const oppIdle = opponentAvatar.userData.idle as {
+      head: THREE.Object3D;
+      torso: THREE.Object3D;
+    };
+    const oppArmUp = new THREE.Vector3(0, 1, 0);
+    const oppArmDir = new THREE.Vector3();
+    const oppHandLocal = new THREE.Vector3();
+
     const puck = new THREE.Mesh(
       new THREE.CylinderGeometry(AIR_PUCK_RADIUS, AIR_PUCK_RADIUS, 0.06, 28),
       new THREE.MeshStandardMaterial({
@@ -302,7 +347,6 @@ export default function AirHockeyArena({
     let phase: "serve" | "rally" | "over" = "serve";
     let serveAt = performance.now() + 900;
     let puckState = { x: 0, z: 0, vx: 0, vz: 0 };
-    const ai = { x: 0, z: -1.4 };
     let aiX = 0;
     let aiZ = -1.4;
 
@@ -332,7 +376,7 @@ export default function AirHockeyArena({
       let dx = puckState.x - mx;
       let dz = puckState.z - mz;
       let dist = Math.hypot(dx, dz);
-      const minDist = AIR_MALLET_RADIUS + AIR_PUCK_RADIUS;
+      const minDist = AIR_MALLET_RADIUS + AIR_PUCK_RADIUS + 0.06;
       if (dist >= minDist) return;
       if (dist < 0.0001) {
         dx = 0;
@@ -441,7 +485,11 @@ export default function AirHockeyArena({
       let targetZ = localPos.z;
       if (frame.active) {
         targetX = clamp(frame.ndcX * localSign, -0.96, 0.96) * 1.0;
-        const depth = clamp((1 - frame.ndcY) / 2, 0, 1);
+        // Blend real tilt-compensated hand push/pull depth (primary) with
+        // gentle vertical screen Y assist so pushing toward the camera drives
+        // the mallet forward toward the center line.
+        const yDepth = clamp((1 - frame.ndcY) / 2, 0, 1);
+        const depth = clamp((1 - frame.depth) * 0.72 + yDepth * 0.28, 0, 1);
         targetZ =
           localSign * (AIR_MALLET_MIN_Z + depth * (AIR_MALLET_MAX_Z - AIR_MALLET_MIN_Z));
       } else if (manual) {
@@ -450,18 +498,32 @@ export default function AirHockeyArena({
         targetZ =
           localSign * (AIR_MALLET_MIN_Z + depth * (AIR_MALLET_MAX_Z - AIR_MALLET_MIN_Z));
       }
-      localPos.x += (targetX - localPos.x) * 0.45;
-      localPos.z += (targetZ - localPos.z) * 0.45;
+      const follow = 1 - Math.exp(-16 * dt);
+      localPos.x += (targetX - localPos.x) * follow;
+      localPos.z += (targetZ - localPos.z) * follow;
       localVel.x = (localPos.x - previousLocal.x) / Math.max(0.016, dt);
       localVel.z = (localPos.z - previousLocal.z) / Math.max(0.016, dt);
       previousLocal = { ...localPos };
 
       if (role === "practice") {
-        const targetAiX = puckState.z < 0 ? clamp(puckState.x, -0.9, 0.9) : 0;
+        let targetAiX = 0;
+        if (puckState.z < 0) {
+          if (puckState.vz < 0) {
+            const travel = Math.max(
+              0,
+              (aiZ - puckState.z) / Math.min(-0.01, puckState.vz),
+            );
+            const predicted = puckState.x + puckState.vx * travel;
+            targetAiX = clamp(predicted * 0.95, -0.9, 0.9);
+          } else {
+            targetAiX = clamp(puckState.x * 0.4, -0.7, 0.7);
+          }
+        }
         const targetAiZ =
-          puckState.z < 0 ? clamp(puckState.z, -1.85, -0.5) : -1.4;
-        aiX += clamp(targetAiX - aiX, -1.7 * dt, 1.7 * dt);
-        aiZ += clamp(targetAiZ - aiZ, -1.7 * dt, 1.7 * dt);
+          puckState.z < 0 ? clamp(puckState.z, -1.8, -0.6) : -1.4;
+        const aiSpeed = 2.3;
+        aiX += clamp(targetAiX - aiX, -aiSpeed * dt, aiSpeed * dt);
+        aiZ += clamp(targetAiZ - aiZ, -aiSpeed * dt, aiSpeed * dt);
         remotePos = { x: aiX, z: aiZ };
       } else {
         remotePos = {
@@ -489,7 +551,12 @@ export default function AirHockeyArena({
       }
 
       if (role === "host" || role === "practice") {
-        step(dt);
+        let remaining = dt;
+        while (remaining > 1e-6) {
+          const slice = Math.min(remaining, 1 / 120);
+          step(slice);
+          remaining -= slice;
+        }
         if (now - lastSnapshotAt > 45) {
           lastSnapshotAt = now;
           onSnapshotRef.current({
@@ -512,22 +579,37 @@ export default function AirHockeyArena({
         }
       } else if (snapshotRef.current) {
         const snap = snapshotRef.current;
-        puckState.x += (snap.puck.x - puckState.x) * 0.35;
-        puckState.z += (snap.puck.z - puckState.z) * 0.35;
+        const follow = 1 - Math.exp(-18 * dt);
+        puckState.x += (snap.puck.x - puckState.x) * follow;
+        puckState.z += (snap.puck.z - puckState.z) * follow;
         puck.position.set(puckState.x, tableY + 0.07, puckState.z);
         puck.visible = !snap.winner;
         remotePos.x +=
-          (snap.mallets[airOpponent(playerColor)].x - remotePos.x) * 0.35;
+          (snap.mallets[airOpponent(playerColor)].x - remotePos.x) * follow;
         remotePos.z +=
-          (snap.mallets[airOpponent(playerColor)].z - remotePos.z) * 0.35;
+          (snap.mallets[airOpponent(playerColor)].z - remotePos.z) * follow;
         if (snap.winner) phase = "over";
       }
 
+      arenaEnv.update(dt, now * 0.001);
       localMallet.position.x = localPos.x;
       localMallet.position.z = localPos.z;
       opponentMallet.position.x = remotePos.x;
       opponentMallet.position.z = remotePos.z;
       puck.visible = phase !== "over";
+
+      // Drive the 3D opponent avatar's stance, gaze, and mallet arm
+      opponentAvatar.position.x += (remotePos.x * 0.55 - opponentAvatar.position.x) * (1 - Math.exp(-8 * dt));
+      oppIdle.head.rotation.y = clamp((puckState.x - opponentAvatar.position.x) * 0.3 * localSign, -0.45, 0.45);
+      oppIdle.torso.rotation.z = Math.sin(now * 0.002) * 0.018;
+      oppHandLocal.set(remotePos.x, tableY + 0.24, remotePos.z);
+      opponentAvatar.worldToLocal(oppHandLocal);
+      oppHand.position.lerp(oppHandLocal, 1 - Math.exp(-14 * dt));
+      oppArmDir.subVectors(oppHand.position, oppShoulder.position);
+      const oppLen = oppArmDir.length();
+      oppArm.position.copy(oppShoulder.position).add(oppHand.position).multiplyScalar(0.5);
+      oppArm.scale.set(1, Math.max(oppLen, 0.01), 1);
+      if (oppLen > 0.001) oppArm.quaternion.setFromUnitVectors(oppArmUp, oppArmDir.normalize());
 
       renderer.render(scene, camera);
     }
@@ -551,6 +633,17 @@ export default function AirHockeyArena({
           rallyKey: rallyKeyRef.current,
         }),
         forcePoint: (color: "w" | "b") => pointTo(color),
+        setPuck: (next: {
+          x: number;
+          z: number;
+          vx: number;
+          vz: number;
+        }) => {
+          puckState = { ...puckState, ...next };
+          phase = "rally";
+          serveAt = 0;
+          puck.visible = true;
+        },
       };
       (window as unknown as { __airDebug?: typeof debug }).__airDebug = debug;
     }
@@ -573,6 +666,8 @@ export default function AirHockeyArena({
       }
       cancelAnimationFrame(animationFrame);
       observer.disconnect();
+      arenaEnv.dispose();
+      floorTex?.dispose();
       renderer.domElement.remove();
       renderer.dispose();
       scene.traverse((object) => {
@@ -598,7 +693,7 @@ export default function AirHockeyArena({
     <div className="relative h-screen w-screen overflow-hidden bg-[#060a12] text-zinc-100 light:bg-[#e9e1d1] light:text-stone-900">
       <div ref={containerRef} className="absolute inset-0" />
       <div className="absolute left-4 top-4 z-20 flex flex-wrap items-center gap-2">
-        <Button variant="outline" onClick={onExit}>← Minigames</Button>
+        <Button variant="outline" onClick={onExit}>← All Games</Button>
         <Badge variant="info">Air Hockey · 3D hand arena</Badge>
         <Button variant="outline" size="sm" onClick={onRematch}>Rematch</Button>
       </div>
@@ -614,14 +709,14 @@ export default function AirHockeyArena({
         </div>
       </div>
 
-      <div className="absolute right-4 top-4 z-20 w-40">
-        <div className="rounded-xl border border-zinc-700/60 bg-black/55 p-1.5 backdrop-blur-sm light:border-stone-300 light:bg-[#fffdf8]/90">
-          <video ref={videoRef} muted playsInline className="h-24 w-full scale-x-[-1] rounded-md object-cover" />
-          <div className="flex items-center justify-between px-1 pt-1 text-[10px] text-zinc-400 light:text-stone-600">
-            <span className="uppercase tracking-wider">Camera</span>
-            <span>{hand.status === "ready" ? (hand.handActive ? "hand" : "no hand") : hand.status === "unavailable" ? "off" : "loading"}</span>
-          </div>
-        </div>
+      <div className="absolute right-4 top-4 z-20 w-44">
+        <HandCamPreview
+          videoRef={videoRef}
+          frameRef={hand.frameRef}
+          status={hand.status}
+          handActive={hand.handActive}
+          gesture={hand.gesture}
+        />
       </div>
 
       {online && (

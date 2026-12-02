@@ -4,8 +4,11 @@ import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import HandCamPreview from "@/components/HandCamPreview";
 import OpponentCam from "@/components/OpponentCam";
 import { useHandTracker } from "@/hooks/useHandTracker";
+import { createArenaEnvironment } from "@/lib/arenaEnvironment3D";
+import { createHuman, createRobot } from "@/lib/avatarModels3D";
 import {
   BAD_COURT_HALF_LENGTH,
   BAD_COURT_HALF_WIDTH,
@@ -151,12 +154,18 @@ export default function BadmintonArena({
     if (!width || !height) return;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x050b14);
-    scene.fog = new THREE.Fog(0x050b14, 18, 40);
     const localSign = playerColor === "w" ? 1 : -1;
     const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 100);
-    camera.position.set(0, 4.8, localSign * 8.6);
-    camera.lookAt(0, 1.2, 0);
+    const placeCamera = () => {
+      const aspect = host.clientWidth / Math.max(1, host.clientHeight);
+      const framing = Math.min(
+        1.7,
+        Math.max(1, 1.22 / Math.max(0.45, aspect)),
+      );
+      camera.position.set(0, 5.3 * framing, localSign * 9.5 * framing);
+      camera.lookAt(0, 1.25, 0.25);
+    };
+    placeCamera();
 
     let renderer: THREE.WebGLRenderer;
     try {
@@ -171,9 +180,15 @@ export default function BadmintonArena({
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(width, height);
     renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     host.appendChild(renderer.domElement);
 
-    scene.add(new THREE.AmbientLight(0xdbeafe, 0.62));
+    const arenaEnv = createArenaEnvironment(scene, "badminton", {
+      renderer,
+      floorY: -0.05,
+    });
+
+    scene.add(new THREE.AmbientLight(0xdbeafe, 0.45));
     const key = new THREE.DirectionalLight(0xfff4e0, 2.3);
     key.position.set(5, 10, 6);
     key.castShadow = true;
@@ -248,6 +263,32 @@ export default function BadmintonArena({
     opponentRacket.rotation.y = Math.PI;
     scene.add(localRacket, opponentRacket);
 
+    // Animated 3D opponent avatar standing behind the far service line
+    const opponentAvatar =
+      role === "practice" ? createRobot("oracle") : createHuman("knight");
+    const avatarScale = role === "practice" ? 0.76 : 0.88;
+    opponentAvatar.scale.setScalar(avatarScale);
+    opponentAvatar.position.set(0, 0, -localSign * (BAD_RACKET_Z + 1.15));
+    opponentAvatar.rotation.y =
+      role === "practice"
+        ? localSign > 0
+          ? 0
+          : Math.PI
+        : localSign > 0
+          ? Math.PI
+          : 0;
+    scene.add(opponentAvatar);
+    const oppShoulder = opponentAvatar.userData.shoulder as THREE.Object3D;
+    const oppHand = opponentAvatar.userData.hand as THREE.Group;
+    const oppArm = opponentAvatar.userData.armMesh as THREE.Mesh;
+    const oppIdle = opponentAvatar.userData.idle as {
+      head: THREE.Object3D;
+      torso: THREE.Object3D;
+    };
+    const oppArmUp = new THREE.Vector3(0, 1, 0);
+    const oppArmDir = new THREE.Vector3();
+    const oppHandLocal = new THREE.Vector3();
+
     const shuttle = new THREE.Group();
     const cork = new THREE.Mesh(
       new THREE.SphereGeometry(0.075, 14, 10),
@@ -266,6 +307,19 @@ export default function BadmintonArena({
     shuttle.add(cork, skirt);
     shuttle.visible = false;
     scene.add(shuttle);
+    const shuttleShadow = new THREE.Mesh(
+      new THREE.CircleGeometry(0.1, 18),
+      new THREE.MeshBasicMaterial({
+        color: 0x000000,
+        transparent: true,
+        opacity: 0.32,
+        depthWrite: false,
+      }),
+    );
+    shuttleShadow.rotation.x = -Math.PI / 2;
+    shuttleShadow.position.y = 0.012;
+    shuttleShadow.visible = false;
+    scene.add(shuttleShadow);
 
     const localRacketPos: BadRacket = { x: 0, y: 1.5 };
     let remoteRacketPos: BadRacket = { x: 0, y: 1.5 };
@@ -276,8 +330,9 @@ export default function BadmintonArena({
     let lastRallyKey = rallyKeyRef.current;
     let previousLocal = { ...localRacketPos };
     let previousRemote = { ...remoteRacketPos };
-    const localVel = { x: 0, y: 0 };
-    const remoteVel = { x: 0, y: 0 };
+    const localVel = { x: 0, y: 0, z: 0 };
+    const remoteVel = { x: 0, y: 0, z: 0 };
+    let localDepthZ = 0;
     let manual: { x: number; y: number } | null = null;
     let lastSendAt = 0;
     let lastSent = { ...localRacketPos };
@@ -311,29 +366,35 @@ export default function BadmintonArena({
 
     function hitRacket(
       racket: BadRacket,
-      vel: { x: number; y: number },
+      vel: { x: number; y: number; z?: number },
       side: 1 | -1,
+      plane: number,
     ) {
       if (side === 1 && currentShuttle.vz <= 0) return;
       if (side === -1 && currentShuttle.vz >= 0) return;
-      const plane = side * BAD_RACKET_Z;
-      if (Math.abs(currentShuttle.z - plane) > 0.22) return;
+      if (Math.abs(currentShuttle.z - plane) > 0.3) return;
       if (
         Math.abs(currentShuttle.x - racket.x) > BAD_RACKET_HALF ||
         Math.abs(currentShuttle.y - racket.y) > BAD_RACKET_HALF
       ) {
         return;
       }
+      const smashBoost = clamp((vel.z ?? 0) * 0.45, 0, 1.8);
       currentShuttle.z = plane - side * 0.12;
-      currentShuttle.vz = -side * (Math.abs(currentShuttle.vz) * 1.05 + 0.35);
-      currentShuttle.vy = clamp(1.5 + vel.y * 0.35, 1.2, 4.4);
-      currentShuttle.vx = clamp(
+      currentShuttle.vz = -side * (Math.abs(currentShuttle.vz) * 1.05 + 0.35 + smashBoost);
+      currentShuttle.vy = clamp(1.5 + vel.y * 0.35 - smashBoost * 0.18, 1.15, 4.4);
+      const lateral =
         currentShuttle.vx * 0.3 +
-          (currentShuttle.x - racket.x) * 1.4 +
-          vel.x * 0.45,
+        (currentShuttle.x - racket.x) * 1.4 +
+        vel.x * 0.45;
+      currentShuttle.vx = clamp(
+        side === -1 ? lateral * 0.7 : lateral,
         -2.6,
         2.6,
       );
+      if (side === -1) {
+        currentShuttle.vx = clamp(currentShuttle.vx, -1.35, 1.35);
+      }
       lastHitter = side === 1 ? "w" : "b";
     }
 
@@ -380,8 +441,12 @@ export default function BadmintonArena({
       const whiteVel = playerColor === "w" ? localVel : remoteVel;
       const blackRacket = playerColor === "w" ? remoteRacketPos : localRacketPos;
       const blackVel = playerColor === "w" ? remoteVel : localVel;
-      hitRacket(whiteRacket, whiteVel, 1);
-      hitRacket(blackRacket, blackVel, -1);
+      const whitePlane =
+        BAD_RACKET_Z - (playerColor === "w" ? localDepthZ : 0);
+      const blackPlane =
+        -(BAD_RACKET_Z - (playerColor === "b" ? localDepthZ : 0));
+      hitRacket(whiteRacket, whiteVel, 1, whitePlane);
+      hitRacket(blackRacket, blackVel, -1, blackPlane);
 
       if (currentShuttle.y <= BAD_SHUTTLE_FLOOR) {
         if (
@@ -408,6 +473,12 @@ export default function BadmintonArena({
         shuttle.position.y + currentShuttle.vy,
         shuttle.position.z + currentShuttle.vz,
       );
+      shuttleShadow.position.set(currentShuttle.x, 0.012, currentShuttle.z);
+      shuttleShadow.visible = shuttle.visible;
+      const height = Math.max(0, currentShuttle.y - 1);
+      shuttleShadow.scale.setScalar(1 + height * 0.28);
+      (shuttleShadow.material as THREE.MeshBasicMaterial).opacity =
+        0.32 * Math.max(0.2, 1 - height * 0.25);
     }
 
     function pointerNdc(event: PointerEvent) {
@@ -438,22 +509,48 @@ export default function BadmintonArena({
       if (frame.active) {
         tx = clamp(frame.ndcX * localSign, -0.92, 0.92);
         ty = clamp(1.6 + frame.ndcY * 1.0, 0.7, 2.6);
+        const targetDepthZ = clamp((frame.depth - 0.5) * 0.55, -0.26, 0.3);
+        localDepthZ +=
+          (targetDepthZ - localDepthZ) * (1 - Math.exp(-12 * dt));
+        localVel.z = frame.depthVelocity;
       } else if (manual) {
         tx = clamp(manual.x * localSign, -0.92, 0.92);
         ty = clamp(1.6 + manual.y * 1.0, 0.7, 2.6);
+        localDepthZ *= Math.exp(-8 * dt);
+        localVel.z = 0;
       }
-      localRacketPos.x += (tx - localRacketPos.x) * 0.5;
-      localRacketPos.y += (ty - localRacketPos.y) * 0.5;
+      const follow = 1 - Math.exp(-16 * dt);
+      localRacketPos.x += (tx - localRacketPos.x) * follow;
+      localRacketPos.y += (ty - localRacketPos.y) * follow;
       localVel.x = (localRacketPos.x - previousLocal.x) / Math.max(0.016, dt);
       localVel.y = (localRacketPos.y - previousLocal.y) / Math.max(0.016, dt);
       previousLocal = { ...localRacketPos };
 
       if (role === "practice") {
         const onBlack = currentShuttle.z < 0;
-        const targetX = onBlack ? clamp(currentShuttle.x, -0.85, 0.85) : 0;
-        const targetY = onBlack ? clamp(currentShuttle.y, 0.8, 2.5) : 1.5;
-        ai.x += clamp(targetX - ai.x, -2.2 * dt, 2.2 * dt);
-        ai.y += clamp(targetY - ai.y, -2.2 * dt, 2.2 * dt);
+        let targetX = 0;
+        let targetY = 1.5;
+        if (onBlack) {
+          if (currentShuttle.vz < 0) {
+            const travel = Math.max(
+              0,
+              (-BAD_RACKET_Z - currentShuttle.z) /
+                Math.min(-0.01, currentShuttle.vz),
+            );
+            const predictedX = currentShuttle.x + currentShuttle.vx * travel;
+            const predictedY =
+              currentShuttle.y +
+              currentShuttle.vy * travel -
+              0.5 * 7.2 * travel * travel;
+            targetX = clamp(predictedX * 0.95, -0.9, 0.9);
+            targetY = clamp(predictedY, 0.8, 2.5);
+          } else {
+            targetX = clamp(currentShuttle.x * 0.4, -0.7, 0.7);
+          }
+        }
+        const aiSpeed = 2.6;
+        ai.x += clamp(targetX - ai.x, -aiSpeed * dt, aiSpeed * dt);
+        ai.y += clamp(targetY - ai.y, -aiSpeed * dt, aiSpeed * dt);
         remoteRacketPos = { ...ai };
       } else {
         remoteRacketPos = {
@@ -477,7 +574,12 @@ export default function BadmintonArena({
       }
 
       if (role === "host" || role === "practice") {
-        step(dt);
+        let remaining = dt;
+        while (remaining > 1e-6) {
+          const slice = Math.min(remaining, 1 / 120);
+          step(slice);
+          remaining -= slice;
+        }
         if (now - lastSnapshotAt > 45) {
           lastSnapshotAt = now;
           onSnapshotRef.current({
@@ -500,23 +602,46 @@ export default function BadmintonArena({
         }
       } else if (snapshotRef.current) {
         const snap = snapshotRef.current;
-        currentShuttle.x += (snap.shuttle.x - currentShuttle.x) * 0.35;
-        currentShuttle.y += (snap.shuttle.y - currentShuttle.y) * 0.35;
-        currentShuttle.z += (snap.shuttle.z - currentShuttle.z) * 0.35;
+        const follow = 1 - Math.exp(-18 * dt);
+        currentShuttle.x += (snap.shuttle.x - currentShuttle.x) * follow;
+        currentShuttle.y += (snap.shuttle.y - currentShuttle.y) * follow;
+        currentShuttle.z += (snap.shuttle.z - currentShuttle.z) * follow;
         shuttle.visible = !snap.winner;
         shuttle.position.set(currentShuttle.x, currentShuttle.y, currentShuttle.z);
+        shuttleShadow.position.set(currentShuttle.x, 0.012, currentShuttle.z);
+        shuttleShadow.visible = shuttle.visible;
+        const guestHeight = Math.max(0, currentShuttle.y - 1);
+        shuttleShadow.scale.setScalar(1 + guestHeight * 0.28);
+        (shuttleShadow.material as THREE.MeshBasicMaterial).opacity =
+          0.32 * Math.max(0.2, 1 - guestHeight * 0.25);
         remoteRacketPos.x +=
-          (snap.rackets[badOpponent(playerColor)].x - remoteRacketPos.x) * 0.35;
+          (snap.rackets[badOpponent(playerColor)].x - remoteRacketPos.x) * follow;
         remoteRacketPos.y +=
-          (snap.rackets[badOpponent(playerColor)].y - remoteRacketPos.y) * 0.35;
+          (snap.rackets[badOpponent(playerColor)].y - remoteRacketPos.y) * follow;
         if (snap.winner) phase = "over";
       }
 
+      arenaEnv.update(dt, now * 0.001);
       localRacket.position.x = localRacketPos.x;
       localRacket.position.y = localRacketPos.y;
+      localRacket.position.z = localSign * (BAD_RACKET_Z - localDepthZ);
+      localRacket.rotation.x = clamp(-localVel.z * 0.16 * localSign, -0.4, 0.4);
       opponentRacket.position.x = remoteRacketPos.x;
       opponentRacket.position.y = remoteRacketPos.y;
       if (phase === "over") shuttle.visible = false;
+
+      // Drive the 3D opponent avatar's stance, gaze, and racket arm
+      opponentAvatar.position.x += (remoteRacketPos.x * 0.65 - opponentAvatar.position.x) * (1 - Math.exp(-8 * dt));
+      oppIdle.head.rotation.y = clamp((currentShuttle.x - opponentAvatar.position.x) * 0.25 * localSign, -0.45, 0.45);
+      oppIdle.torso.rotation.z = Math.sin(now * 0.0024) * 0.02;
+      oppHandLocal.set(remoteRacketPos.x, remoteRacketPos.y - 0.55, -localSign * BAD_RACKET_Z);
+      opponentAvatar.worldToLocal(oppHandLocal);
+      oppHand.position.lerp(oppHandLocal, 1 - Math.exp(-14 * dt));
+      oppArmDir.subVectors(oppHand.position, oppShoulder.position);
+      const oppLen = oppArmDir.length();
+      oppArm.position.copy(oppShoulder.position).add(oppHand.position).multiplyScalar(0.5);
+      oppArm.scale.set(1, Math.max(oppLen, 0.01), 1);
+      if (oppLen > 0.001) oppArm.quaternion.setFromUnitVectors(oppArmUp, oppArmDir.normalize());
 
       renderer.render(scene, camera);
     }
@@ -540,6 +665,19 @@ export default function BadmintonArena({
           rallyKey: rallyKeyRef.current,
         }),
         forcePoint: (color: "w" | "b") => pointTo(color),
+        setShuttle: (next: {
+          x: number;
+          y: number;
+          z: number;
+          vx: number;
+          vy: number;
+          vz: number;
+        }) => {
+          currentShuttle = { ...currentShuttle, ...next };
+          phase = "rally";
+          serveAt = 0;
+          shuttle.visible = true;
+        },
       };
       (window as unknown as { __badDebug?: typeof debug }).__badDebug = debug;
     }
@@ -550,6 +688,7 @@ export default function BadmintonArena({
       if (!w || !h) return;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      placeCamera();
       renderer.setSize(w, h);
     };
     const observer = new ResizeObserver(resize);
@@ -562,8 +701,11 @@ export default function BadmintonArena({
       }
       cancelAnimationFrame(animationFrame);
       observer.disconnect();
+      arenaEnv.dispose();
       renderer.domElement.remove();
       renderer.dispose();
+      shuttleShadow.geometry.dispose();
+      (shuttleShadow.material as THREE.Material).dispose();
       scene.traverse((object) => {
         if (object instanceof THREE.Mesh) {
           object.geometry.dispose();
@@ -587,7 +729,7 @@ export default function BadmintonArena({
     <div className="relative h-screen w-screen overflow-hidden bg-[#050b14] text-zinc-100 light:bg-[#e9e1d1] light:text-stone-900">
       <div ref={containerRef} className="absolute inset-0" />
       <div className="absolute left-4 top-4 z-20 flex flex-wrap items-center gap-2">
-        <Button variant="outline" onClick={onExit}>← Minigames</Button>
+        <Button variant="outline" onClick={onExit}>← All Games</Button>
         <Badge variant="info">Badminton · 3D hand arena</Badge>
         <Button variant="outline" size="sm" onClick={onRematch}>Rematch</Button>
       </div>
@@ -603,14 +745,14 @@ export default function BadmintonArena({
         </div>
       </div>
 
-      <div className="absolute right-4 top-4 z-20 w-40">
-        <div className="rounded-xl border border-zinc-700/60 bg-black/55 p-1.5 backdrop-blur-sm light:border-stone-300 light:bg-[#fffdf8]/90">
-          <video ref={videoRef} muted playsInline className="h-24 w-full scale-x-[-1] rounded-md object-cover" />
-          <div className="flex items-center justify-between px-1 pt-1 text-[10px] text-zinc-400 light:text-stone-600">
-            <span className="uppercase tracking-wider">Camera</span>
-            <span>{hand.status === "ready" ? (hand.handActive ? "hand" : "no hand") : hand.status === "unavailable" ? "off" : "loading"}</span>
-          </div>
-        </div>
+      <div className="absolute right-4 top-4 z-20 w-44">
+        <HandCamPreview
+          videoRef={videoRef}
+          frameRef={hand.frameRef}
+          status={hand.status}
+          handActive={hand.handActive}
+          gesture={hand.gesture}
+        />
       </div>
 
       {online && (

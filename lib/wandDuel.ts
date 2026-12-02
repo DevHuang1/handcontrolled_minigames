@@ -1,16 +1,39 @@
 /**
  * Wand Duel rules (host-authoritative).
  *
- * A circle raises a one-hit shield, a triangle hurls a bolt, and a zigzag
- * calls lightning. The host owns health/shields; clients only send recognized
- * spell IDs and render the resulting events.
+ * Six drawable arcane glyphs:
+ *   - circle   -> Shield (one-hit barrier)
+ *   - triangle -> Fire Bolt (12 dmg)
+ *   - square   -> Frost Nova (15 dmg, shatters shields for 6 chip dmg)
+ *   - zigzag   -> Lightning (20 dmg)
+ *   - infinity -> Arcane Heal (+16 HP)
+ *   - spiral   -> Meteor Storm (26 dmg)
+ *
+ * The host owns health/shields; clients only send recognized spell IDs and
+ * render the resulting events.
  */
 
-import type { GlyphKind } from "./glyphs";
+import type { GlyphKind, SpellKind } from "./glyphs";
 
 export type WandColor = "w" | "b";
 
-export type Spell = "shield" | "bolt" | "lightning";
+export type Spell = SpellKind;
+
+export const ALL_SPELLS: readonly Spell[] = [
+  "shield",
+  "bolt",
+  "frost",
+  "lightning",
+  "heal",
+  "meteor",
+];
+
+export function isSpell(value: unknown): value is Spell {
+  return (
+    typeof value === "string" &&
+    (ALL_SPELLS as readonly string[]).includes(value)
+  );
+}
 
 export type WandState = {
   health: Record<WandColor, number>;
@@ -24,6 +47,7 @@ export type WandEvent = {
   spell: Spell;
   target: WandColor | null;
   damage: number;
+  healed?: number;
   blocked: boolean;
   health: Record<WandColor, number>;
   shield: Record<WandColor, boolean>;
@@ -36,22 +60,49 @@ export const WAND_MAX_HEALTH = 100;
 export const SPELL_COOLDOWNS_MS: Record<Spell, number> = {
   shield: 6000,
   bolt: 1200,
+  frost: 3200,
   lightning: 3500,
+  heal: 5500,
+  meteor: 5000,
 };
 
 export const SPELL_DAMAGE: Record<Spell, number> = {
   shield: 0,
   bolt: 12,
+  frost: 15,
   lightning: 20,
+  heal: 0,
+  meteor: 26,
 };
+
+export const SPELL_HEAL_AMOUNT = 16;
+export const FROST_SHIELD_CHIP_DAMAGE = 6;
 
 export const SPELL_META: Record<
   Spell,
-  { label: string; emoji: string; glyph: GlyphKind }
+  { label: string; emoji: string; glyph: GlyphKind; color: string }
 > = {
-  shield: { label: "Shield", emoji: "🛡️", glyph: "circle" },
-  bolt: { label: "Bolt", emoji: "🔥", glyph: "triangle" },
-  lightning: { label: "Lightning", emoji: "🌩️", glyph: "zigzag" },
+  shield: { label: "Shield", emoji: "🛡️", glyph: "circle", color: "#38bdf8" },
+  bolt: { label: "Fire Bolt", emoji: "🔥", glyph: "triangle", color: "#f59e0b" },
+  frost: { label: "Frost Nova", emoji: "❄️", glyph: "square", color: "#67e8f9" },
+  lightning: {
+    label: "Lightning",
+    emoji: "🌩️",
+    glyph: "zigzag",
+    color: "#a78bfa",
+  },
+  heal: {
+    label: "Arcane Heal",
+    emoji: "✨",
+    glyph: "infinity",
+    color: "#34d399",
+  },
+  meteor: {
+    label: "Meteor",
+    emoji: "☄️",
+    glyph: "spiral",
+    color: "#fb7185",
+  },
 };
 
 export function initialWandState(): WandState {
@@ -67,11 +118,20 @@ export function opponentColor(color: WandColor): WandColor {
 }
 
 export function spellForGlyph(glyph: GlyphKind): Spell {
-  return glyph === "circle"
-    ? "shield"
-    : glyph === "triangle"
-      ? "bolt"
-      : "lightning";
+  switch (glyph) {
+    case "circle":
+      return "shield";
+    case "triangle":
+      return "bolt";
+    case "square":
+      return "frost";
+    case "zigzag":
+      return "lightning";
+    case "infinity":
+      return "heal";
+    case "spiral":
+      return "meteor";
+  }
 }
 
 export function applySpell(
@@ -106,9 +166,41 @@ export function applySpell(
     };
   }
 
+  if (spell === "heal") {
+    const currentHp = state.health[by];
+    if (currentHp >= WAND_MAX_HEALTH) return { state, event: null };
+    const nextHp = Math.min(WAND_MAX_HEALTH, currentHp + SPELL_HEAL_AMOUNT);
+    const healed = nextHp - currentHp;
+    const next: WandState = {
+      ...state,
+      health: { ...state.health, [by]: nextHp },
+    };
+    return {
+      state: next,
+      event: {
+        id,
+        by,
+        spell,
+        target: by,
+        damage: 0,
+        healed,
+        blocked: false,
+        health: { ...next.health },
+        shield: { ...next.shield },
+        winner: next.winner,
+        at,
+      },
+    };
+  }
+
   const target = opponentColor(by);
   const blocked = state.shield[target];
-  const damage = blocked ? 0 : SPELL_DAMAGE[spell];
+  // Frost Nova shatters shields while still dealing chip damage.
+  const damage = blocked
+    ? spell === "frost"
+      ? FROST_SHIELD_CHIP_DAMAGE
+      : 0
+    : SPELL_DAMAGE[spell];
   const health = {
     ...state.health,
     [target]: Math.max(0, state.health[target] - damage),
@@ -116,7 +208,10 @@ export function applySpell(
   const winner = health[target] <= 0 ? by : state.winner;
   const next: WandState = {
     health,
-    shield: { ...state.shield, [target]: blocked ? false : state.shield[target] },
+    shield: {
+      ...state.shield,
+      [target]: blocked ? false : state.shield[target],
+    },
     winner,
   };
   return {
@@ -172,9 +267,7 @@ export function parseWandEvent(raw: unknown): WandEvent | null {
   if (
     typeof value.id !== "number" ||
     (value.by !== "w" && value.by !== "b") ||
-    (value.spell !== "shield" &&
-      value.spell !== "bolt" &&
-      value.spell !== "lightning") ||
+    !isSpell(value.spell) ||
     (value.target !== null && value.target !== "w" && value.target !== "b") ||
     typeof value.damage !== "number" ||
     typeof value.blocked !== "boolean" ||
@@ -202,6 +295,7 @@ export function parseWandEvent(raw: unknown): WandEvent | null {
     spell: value.spell,
     target: value.target,
     damage: value.damage,
+    ...(typeof value.healed === "number" ? { healed: value.healed } : {}),
     blocked: value.blocked,
     health: { w: health.w, b: health.b },
     shield: { w: shield.w, b: shield.b },
