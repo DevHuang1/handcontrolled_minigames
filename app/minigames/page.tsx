@@ -39,6 +39,18 @@ const PingPongPage = dynamic(
   },
 );
 
+const AirHockeyPage = dynamic(
+  () => import("@/components/minigames/AirHockeyPage"),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="grid min-h-screen place-items-center bg-[#060a12] text-sm text-zinc-400">
+        Loading air hockey…
+      </div>
+    ),
+  },
+);
+
 type GameId = "checkers" | "wand" | "pong" | "airHockey" | "badminton";
 
 const GAMES: {
@@ -78,7 +90,7 @@ const GAMES: {
     emoji: "🥅",
     blurb:
       "Defend the goal and slap the puck with your palm. Host-authoritative physics.",
-    status: "Next",
+    status: "Playable",
   },
   {
     id: "badminton",
@@ -102,6 +114,9 @@ export default function MinigamesPage() {
   if (game === "pong") {
     return <PingPongPage onExit={() => setGame(null)} />;
   }
+  if (game === "airHockey") {
+    return <AirHockeyPage onExit={() => setGame(null)} />;
+  }
 
   return (
     <main className="min-h-screen bg-[#070b12] px-4 py-10 text-zinc-100 light:bg-[#efe7d7] light:text-stone-900">
@@ -115,8 +130,8 @@ export default function MinigamesPage() {
               Minigames
             </h1>
             <p className="mt-2 max-w-2xl text-sm text-zinc-400 light:text-stone-600">
-              Camera-tracked 3D games for two people. Checkers, the Wand Duel and
-              Ping Pong are live; air hockey and badminton land on the same
+              Camera-tracked 3D games for two people. Checkers, the Wand Duel,
+              Ping Pong and Air Hockey are live; badminton lands on the same
               room, emote and face-sharing layer.
             </p>
           </div>

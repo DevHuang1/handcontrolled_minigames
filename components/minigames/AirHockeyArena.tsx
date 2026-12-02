@@ -1,0 +1,663 @@
+"use client";
+
+import { useEffect, useRef } from "react";
+import * as THREE from "three";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import OpponentCam from "@/components/OpponentCam";
+import { useHandTracker } from "@/hooks/useHandTracker";
+import {
+  AIR_GOAL_HALF_WIDTH,
+  AIR_MALLET_MAX_Z,
+  AIR_MALLET_MIN_Z,
+  AIR_MALLET_RADIUS,
+  AIR_PUCK_RADIUS,
+  AIR_TABLE_HALF_LENGTH,
+  AIR_TABLE_HALF_WIDTH,
+  AIR_WIN_SCORE,
+  airOpponent,
+  type AirColor,
+  type AirMallet,
+  type AirScores,
+  type AirSnapshot,
+} from "@/lib/airHockey";
+import type { GameResult } from "@/lib/puzzleProgress";
+
+type OnlineInfo = {
+  roomCode: string | null;
+  color: AirColor | null;
+  peerName: string | null;
+  connected: boolean;
+  remoteStream: MediaStream | null;
+  gameResult: GameResult | null;
+  onLeave: () => void;
+  onRematch: () => void;
+  onStream: (stream: MediaStream | null) => void;
+};
+
+type AirHockeyArenaProps = {
+  role: "host" | "guest" | "practice";
+  playerColor: AirColor;
+  scores: AirScores;
+  server: AirColor;
+  winner: AirColor | null;
+  rallyKey: number;
+  remoteMallet: AirMallet;
+  snapshot: AirSnapshot | null;
+  onPoint: (winner: AirColor) => void;
+  onLocalMallet: (mallet: AirMallet) => void;
+  onSnapshot: (snapshot: AirSnapshot) => void;
+  onExit: () => void;
+  onRematch: () => void;
+  statusMessage: string;
+  opponentName: string;
+  online?: OnlineInfo;
+};
+
+const clamp = (v: number, min: number, max: number) =>
+  Math.max(min, Math.min(max, v));
+
+function makeMallet(color: number) {
+  const group = new THREE.Group();
+  const body = new THREE.Mesh(
+    new THREE.CylinderGeometry(AIR_MALLET_RADIUS, AIR_MALLET_RADIUS * 0.96, 0.12, 32),
+    new THREE.MeshStandardMaterial({ color, roughness: 0.45, metalness: 0.15 }),
+  );
+  body.castShadow = true;
+  const knob = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.1, 0.13, 0.16, 20),
+    new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.5 }),
+  );
+  knob.position.y = 0.14;
+  knob.castShadow = true;
+  group.add(body, knob);
+  return group;
+}
+
+/**
+ * 3D hand-controlled air hockey.
+ *
+ * Host-authoritative: White simulates the puck at 60 Hz and streams snapshots
+ * at ~25 Hz; Black sends its mallet position and renders interpolated state.
+ * The local mallet is always nearest the camera, with the opponent across the
+ * table. Practice mode uses a simple puck-chasing AI.
+ */
+export default function AirHockeyArena({
+  role,
+  playerColor,
+  scores,
+  server,
+  winner,
+  rallyKey,
+  remoteMallet,
+  snapshot,
+  onPoint,
+  onLocalMallet,
+  onSnapshot,
+  onExit,
+  onRematch,
+  statusMessage,
+  opponentName,
+  online,
+}: AirHockeyArenaProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const scoresRef = useRef(scores);
+  const serverRef = useRef(server);
+  const winnerRef = useRef(winner);
+  const rallyKeyRef = useRef(rallyKey);
+  const remoteMalletRef = useRef(remoteMallet);
+  const snapshotRef = useRef(snapshot);
+  const onPointRef = useRef(onPoint);
+  const onLocalMalletRef = useRef(onLocalMallet);
+  const onSnapshotRef = useRef(onSnapshot);
+
+  useEffect(() => { scoresRef.current = scores; }, [scores]);
+  useEffect(() => { serverRef.current = server; }, [server]);
+  useEffect(() => { winnerRef.current = winner; }, [winner]);
+  useEffect(() => { rallyKeyRef.current = rallyKey; }, [rallyKey]);
+  useEffect(() => { remoteMalletRef.current = remoteMallet; }, [remoteMallet]);
+  useEffect(() => { snapshotRef.current = snapshot; }, [snapshot]);
+  useEffect(() => { onPointRef.current = onPoint; }, [onPoint]);
+  useEffect(() => { onLocalMalletRef.current = onLocalMallet; }, [onLocalMallet]);
+  useEffect(() => { onSnapshotRef.current = onSnapshot; }, [onSnapshot]);
+
+  const hand = useHandTracker({
+    videoRef,
+    enabled: true,
+    onStream: online?.onStream,
+  });
+
+  useEffect(() => {
+    if (!containerRef.current) return;
+    const host = containerRef.current as HTMLDivElement;
+    const width = host.clientWidth;
+    const height = host.clientHeight;
+    if (!width || !height) return;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x060a12);
+    scene.fog = new THREE.Fog(0x060a12, 16, 34);
+    const localSign = playerColor === "w" ? 1 : -1;
+    const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 100);
+    camera.position.set(0, 6.2, localSign * 7.4);
+    camera.lookAt(0, 0.4, 0);
+
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true });
+    } catch {
+      try {
+        renderer = new THREE.WebGLRenderer({ antialias: false });
+      } catch {
+        return;
+      }
+    }
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(width, height);
+    renderer.shadowMap.enabled = true;
+    host.appendChild(renderer.domElement);
+
+    scene.add(new THREE.AmbientLight(0xdbeafe, 0.6));
+    const key = new THREE.DirectionalLight(0xfff4e0, 2.4);
+    key.position.set(4, 9, 6);
+    key.castShadow = true;
+    key.shadow.mapSize.set(1024, 1024);
+    key.shadow.camera.left = -7;
+    key.shadow.camera.right = 7;
+    key.shadow.camera.top = 7;
+    key.shadow.camera.bottom = -7;
+    scene.add(key);
+    const rim = new THREE.PointLight(0x38bdf8, 20, 24, 2);
+    rim.position.set(-5, 4, -4);
+    scene.add(rim);
+
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(50, 50),
+      new THREE.MeshStandardMaterial({ color: 0x0b1220, roughness: 0.9 }),
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -0.05;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    const tableY = 0.72;
+    const table = new THREE.Mesh(
+      new THREE.BoxGeometry(
+        AIR_TABLE_HALF_WIDTH * 2 + 0.16,
+        0.14,
+        AIR_TABLE_HALF_LENGTH * 2 + 0.16,
+      ),
+      new THREE.MeshStandardMaterial({
+        color: 0x17324a,
+        roughness: 0.48,
+        metalness: 0.1,
+      }),
+    );
+    table.position.y = tableY - 0.07;
+    table.receiveShadow = true;
+    table.castShadow = true;
+    scene.add(table);
+
+    const lineMat = new THREE.MeshBasicMaterial({ color: 0xcfe8ff });
+    const centerLine = new THREE.Mesh(
+      new THREE.BoxGeometry(0.02, 0.008, AIR_TABLE_HALF_LENGTH * 2),
+      lineMat,
+    );
+    centerLine.position.set(0, tableY + 0.008, 0);
+    scene.add(centerLine);
+    const centerCircle = new THREE.Mesh(
+      new THREE.RingGeometry(0.4, 0.44, 48),
+      lineMat,
+    );
+    centerCircle.rotation.x = -Math.PI / 2;
+    centerCircle.position.y = tableY + 0.009;
+    scene.add(centerCircle);
+    for (const sign of [-1, 1]) {
+      const goalLine = new THREE.Mesh(
+        new THREE.BoxGeometry(AIR_TABLE_HALF_WIDTH * 2, 0.008, 0.02),
+        lineMat,
+      );
+      goalLine.position.set(0, tableY + 0.008, sign * (AIR_TABLE_HALF_LENGTH - 0.25));
+      scene.add(goalLine);
+    }
+
+    // Rails with a gap for each goal.
+    const railMat = new THREE.MeshStandardMaterial({
+      color: 0x94a3b8,
+      roughness: 0.35,
+      metalness: 0.65,
+    });
+    const railHeight = 0.16;
+    for (const sign of [-1, 1]) {
+      const sideRail = new THREE.Mesh(
+        new THREE.BoxGeometry(0.06, railHeight, AIR_TABLE_HALF_LENGTH * 2),
+        railMat,
+      );
+      sideRail.position.set(sign * AIR_TABLE_HALF_WIDTH, tableY + 0.08, 0);
+      sideRail.castShadow = true;
+      scene.add(sideRail);
+      for (const zsign of [-1, 1]) {
+        const railWidth = AIR_TABLE_HALF_WIDTH - AIR_GOAL_HALF_WIDTH;
+        const endRail = new THREE.Mesh(
+          new THREE.BoxGeometry(railWidth, railHeight, 0.06),
+          railMat,
+        );
+        endRail.position.set(
+          zsign * (AIR_GOAL_HALF_WIDTH + railWidth / 2),
+          tableY + 0.08,
+          sign * AIR_TABLE_HALF_LENGTH,
+        );
+        endRail.castShadow = true;
+        scene.add(endRail);
+        const goalBack = new THREE.Mesh(
+          new THREE.BoxGeometry(AIR_GOAL_HALF_WIDTH * 2, 0.22, 0.05),
+          new THREE.MeshStandardMaterial({
+            color: 0x0f172a,
+            emissive: 0x1d4ed8,
+            emissiveIntensity: 0.35,
+            roughness: 0.5,
+          }),
+        );
+        goalBack.position.set(0, tableY + 0.11, sign * (AIR_TABLE_HALF_LENGTH + 0.12));
+        scene.add(goalBack);
+      }
+    }
+
+    const localMallet = makeMallet(
+      playerColor === "w" ? 0xef4444 : 0x18181b,
+    );
+    const opponentMallet = makeMallet(
+      playerColor === "w" ? 0x18181b : 0xef4444,
+    );
+    localMallet.position.set(0, tableY + 0.1, localSign * 1.4);
+    opponentMallet.position.set(0, tableY + 0.1, -localSign * 1.4);
+    scene.add(localMallet, opponentMallet);
+
+    const puck = new THREE.Mesh(
+      new THREE.CylinderGeometry(AIR_PUCK_RADIUS, AIR_PUCK_RADIUS, 0.06, 28),
+      new THREE.MeshStandardMaterial({
+        color: 0x111827,
+        roughness: 0.3,
+        metalness: 0.55,
+        emissive: 0x1d4ed8,
+        emissiveIntensity: 0.25,
+      }),
+    );
+    puck.position.set(0, tableY + 0.07, 0);
+    puck.castShadow = true;
+    scene.add(puck);
+
+    const localPos: AirMallet = { x: 0, z: localSign * 1.4 };
+    let remotePos: AirMallet = { x: 0, z: -localSign * 1.4 };
+    let previousLocal = { ...localPos };
+    let previousRemote = { ...remotePos };
+    let manual: { x: number; y: number } | null = null;
+    const localVel = { x: 0, z: 0 };
+    const remoteVel = { x: 0, z: 0 };
+    let lastSendAt = 0;
+    let lastSent = { ...localPos };
+    let lastSnapshotAt = 0;
+    let lastRallyKey = rallyKeyRef.current;
+    let phase: "serve" | "rally" | "over" = "serve";
+    let serveAt = performance.now() + 900;
+    let puckState = { x: 0, z: 0, vx: 0, vz: 0 };
+    const ai = { x: 0, z: -1.4 };
+    let aiX = 0;
+    let aiZ = -1.4;
+
+    function resetRally() {
+      phase = "serve";
+      serveAt = performance.now() + 900;
+      puckState = { x: 0, z: 0, vx: 0, vz: 0 };
+      puck.visible = true;
+      puck.position.set(0, tableY + 0.07, 0);
+      // Launch toward the player who conceded after the pause.
+    }
+    resetRally();
+
+    function pointTo(color: AirColor) {
+      if (phase === "over") return;
+      phase = "over";
+      puck.visible = false;
+      onPointRef.current(color);
+    }
+
+    function collideMallet(
+      mx: number,
+      mz: number,
+      velX: number,
+      velZ: number,
+    ) {
+      let dx = puckState.x - mx;
+      let dz = puckState.z - mz;
+      let dist = Math.hypot(dx, dz);
+      const minDist = AIR_MALLET_RADIUS + AIR_PUCK_RADIUS;
+      if (dist >= minDist) return;
+      if (dist < 0.0001) {
+        dx = 0;
+        dz = Math.sign(puckState.z - mz) || 1;
+        dist = 1;
+      }
+      const nx = dx / dist;
+      const nz = dz / dist;
+      const overlap = minDist - dist;
+      puckState.x += nx * overlap;
+      puckState.z += nz * overlap;
+      const approach = puckState.vx * nx + puckState.vz * nz;
+      const speed = Math.min(
+        5,
+        2.2 + Math.hypot(velX, velZ) * 0.35,
+      );
+      if (approach < 0.4) {
+        puckState.vx = nx * speed + velX * 0.4;
+        puckState.vz = nz * speed + velZ * 0.4;
+      }
+    }
+
+    function step(dt: number) {
+      if (rallyKeyRef.current !== lastRallyKey) {
+        lastRallyKey = rallyKeyRef.current;
+        resetRally();
+      }
+      if (phase === "over" || winnerRef.current) return;
+      if (phase === "serve") {
+        if (performance.now() < serveAt) return;
+        phase = "rally";
+        const dir = serverRef.current === "w" ? 1 : -1;
+        puckState.vx = (Math.random() - 0.5) * 0.4;
+        puckState.vz = dir * 1.25;
+      }
+
+      puckState.x += puckState.vx * dt;
+      puckState.z += puckState.vz * dt;
+      puckState.vx *= Math.pow(0.986, dt * 60);
+      puckState.vz *= Math.pow(0.986, dt * 60);
+      if (Math.hypot(puckState.vx, puckState.vz) < 0.015) {
+        puckState.vx = 0;
+        puckState.vz = 0;
+      }
+
+      const sideLimit = AIR_TABLE_HALF_WIDTH - AIR_PUCK_RADIUS;
+      if (puckState.x > sideLimit) {
+        puckState.x = sideLimit;
+        puckState.vx = -Math.abs(puckState.vx) * 0.88;
+      } else if (puckState.x < -sideLimit) {
+        puckState.x = -sideLimit;
+        puckState.vx = Math.abs(puckState.vx) * 0.88;
+      }
+
+      const backLimit = AIR_TABLE_HALF_LENGTH - AIR_PUCK_RADIUS;
+      if (Math.abs(puckState.z) > backLimit) {
+        if (Math.abs(puckState.x) <= AIR_GOAL_HALF_WIDTH) {
+          if (puckState.z > 0) pointTo("b");
+          else pointTo("w");
+          return;
+        }
+        puckState.z = Math.sign(puckState.z) * backLimit;
+        puckState.vz = -puckState.vz * 0.88;
+      }
+
+      collideMallet(
+        localPos.x,
+        localPos.z,
+        localVel.x,
+        localVel.z,
+      );
+      collideMallet(
+        remotePos.x,
+        remotePos.z,
+        remoteVel.x,
+        remoteVel.z,
+      );
+
+      puck.position.set(puckState.x, tableY + 0.07, puckState.z);
+    }
+
+    function pointerToTable(event: PointerEvent) {
+      const rect = renderer.domElement.getBoundingClientRect();
+      const nx = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+      const ny = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+      return { x: nx, y: ny };
+    }
+
+    renderer.domElement.addEventListener("pointermove", (event) => {
+      manual = pointerToTable(event);
+    });
+
+    let animationFrame = 0;
+    let disposed = false;
+    let lastFrame = performance.now();
+
+    function animate() {
+      if (disposed) return;
+      animationFrame = requestAnimationFrame(animate);
+      const now = performance.now();
+      const dt = Math.min(0.04, Math.max(0.001, (now - lastFrame) / 1000));
+      lastFrame = now;
+
+      const frame = hand.frameRef.current;
+      let targetX = localPos.x;
+      let targetZ = localPos.z;
+      if (frame.active) {
+        targetX = clamp(frame.ndcX * localSign, -0.96, 0.96) * 1.0;
+        const depth = clamp((1 - frame.ndcY) / 2, 0, 1);
+        targetZ =
+          localSign * (AIR_MALLET_MIN_Z + depth * (AIR_MALLET_MAX_Z - AIR_MALLET_MIN_Z));
+      } else if (manual) {
+        targetX = clamp(manual.x * localSign, -0.96, 0.96);
+        const depth = clamp((1 - manual.y) / 2, 0, 1);
+        targetZ =
+          localSign * (AIR_MALLET_MIN_Z + depth * (AIR_MALLET_MAX_Z - AIR_MALLET_MIN_Z));
+      }
+      localPos.x += (targetX - localPos.x) * 0.45;
+      localPos.z += (targetZ - localPos.z) * 0.45;
+      localVel.x = (localPos.x - previousLocal.x) / Math.max(0.016, dt);
+      localVel.z = (localPos.z - previousLocal.z) / Math.max(0.016, dt);
+      previousLocal = { ...localPos };
+
+      if (role === "practice") {
+        const targetAiX = puckState.z < 0 ? clamp(puckState.x, -0.9, 0.9) : 0;
+        const targetAiZ =
+          puckState.z < 0 ? clamp(puckState.z, -1.85, -0.5) : -1.4;
+        aiX += clamp(targetAiX - aiX, -1.7 * dt, 1.7 * dt);
+        aiZ += clamp(targetAiZ - aiZ, -1.7 * dt, 1.7 * dt);
+        remotePos = { x: aiX, z: aiZ };
+      } else {
+        remotePos = {
+          x: clamp(remoteMalletRef.current.x, -0.96, 0.96),
+          z: clamp(
+            remoteMalletRef.current.z,
+            -AIR_MALLET_MAX_Z,
+            -AIR_MALLET_MIN_Z,
+          ),
+        };
+      }
+      remoteVel.x = (remotePos.x - previousRemote.x) / Math.max(0.016, dt);
+      remoteVel.z = (remotePos.z - previousRemote.z) / Math.max(0.016, dt);
+      previousRemote = { ...remotePos };
+
+      if (
+        role === "guest" &&
+        now - lastSendAt > 45 &&
+        (Math.abs(localPos.x - lastSent.x) > 0.002 ||
+          Math.abs(localPos.z - lastSent.z) > 0.002)
+      ) {
+        lastSendAt = now;
+        lastSent = { ...localPos };
+        onLocalMalletRef.current({ ...localPos });
+      }
+
+      if (role === "host" || role === "practice") {
+        step(dt);
+        if (now - lastSnapshotAt > 45) {
+          lastSnapshotAt = now;
+          onSnapshotRef.current({
+            puck: { ...puckState },
+            mallets: {
+              w:
+                playerColor === "w"
+                  ? { ...localPos }
+                  : { ...remotePos },
+              b:
+                playerColor === "w"
+                  ? { ...remotePos }
+                  : { ...localPos },
+            },
+            scores: { ...scoresRef.current },
+            server: serverRef.current,
+            winner: winnerRef.current,
+            rallyKey: rallyKeyRef.current,
+          });
+        }
+      } else if (snapshotRef.current) {
+        const snap = snapshotRef.current;
+        puckState.x += (snap.puck.x - puckState.x) * 0.35;
+        puckState.z += (snap.puck.z - puckState.z) * 0.35;
+        puck.position.set(puckState.x, tableY + 0.07, puckState.z);
+        puck.visible = !snap.winner;
+        remotePos.x +=
+          (snap.mallets[airOpponent(playerColor)].x - remotePos.x) * 0.35;
+        remotePos.z +=
+          (snap.mallets[airOpponent(playerColor)].z - remotePos.z) * 0.35;
+        if (snap.winner) phase = "over";
+      }
+
+      localMallet.position.x = localPos.x;
+      localMallet.position.z = localPos.z;
+      opponentMallet.position.x = remotePos.x;
+      opponentMallet.position.z = remotePos.z;
+      puck.visible = phase !== "over";
+
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    if (
+      typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).has("e2e")
+    ) {
+      const debug = {
+        getState: () => ({
+          role,
+          puck: { ...puckState },
+          mallets: {
+            w: playerColor === "w" ? { ...localPos } : { ...remotePos },
+            b: playerColor === "w" ? { ...remotePos } : { ...localPos },
+          },
+          scores: { ...scoresRef.current },
+          server: serverRef.current,
+          winner: winnerRef.current,
+          rallyKey: rallyKeyRef.current,
+        }),
+        forcePoint: (color: "w" | "b") => pointTo(color),
+      };
+      (window as unknown as { __airDebug?: typeof debug }).__airDebug = debug;
+    }
+
+    const resize = () => {
+      const w = host.clientWidth;
+      const h = host.clientHeight;
+      if (!w || !h) return;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(host);
+
+    return () => {
+      disposed = true;
+      if (typeof window !== "undefined") {
+        delete (window as unknown as { __airDebug?: unknown }).__airDebug;
+      }
+      cancelAnimationFrame(animationFrame);
+      observer.disconnect();
+      renderer.domElement.remove();
+      renderer.dispose();
+      scene.traverse((object) => {
+        if (object instanceof THREE.Mesh) {
+          object.geometry.dispose();
+          const materials = Array.isArray(object.material)
+            ? object.material
+            : [object.material];
+          for (const material of materials) material.dispose();
+        }
+      });
+      scene.clear();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playerColor, role]);
+
+  const myScore = scores[playerColor];
+  const otherScore = scores[airOpponent(playerColor)];
+  const winnerLabel =
+    winner === null ? null : winner === playerColor ? "You win" : "You lose";
+
+  return (
+    <div className="relative h-screen w-screen overflow-hidden bg-[#060a12] text-zinc-100 light:bg-[#e9e1d1] light:text-stone-900">
+      <div ref={containerRef} className="absolute inset-0" />
+      <div className="absolute left-4 top-4 z-20 flex flex-wrap items-center gap-2">
+        <Button variant="outline" onClick={onExit}>← Minigames</Button>
+        <Badge variant="info">Air Hockey · 3D hand arena</Badge>
+        <Button variant="outline" size="sm" onClick={onRematch}>Rematch</Button>
+      </div>
+
+      <div className="pointer-events-none absolute left-1/2 top-4 z-20 -translate-x-1/2 rounded-xl border border-cyan-500/25 bg-black/55 px-5 py-2 backdrop-blur-md light:border-teal-300 light:bg-[#fffdf8]/90">
+        <div className="flex items-center gap-4 text-lg font-semibold">
+          <span className="text-cyan-300 light:text-teal-700">You {myScore}</span>
+          <span className="text-xs text-zinc-500">—</span>
+          <span className="text-rose-300 light:text-rose-700">{otherScore} {opponentName}</span>
+        </div>
+        <div className="text-center text-[10px] uppercase tracking-[0.16em] text-zinc-500">
+          {winner ? "match over" : `First to ${AIR_WIN_SCORE}`}
+        </div>
+      </div>
+
+      <div className="absolute right-4 top-4 z-20 w-40">
+        <div className="rounded-xl border border-zinc-700/60 bg-black/55 p-1.5 backdrop-blur-sm light:border-stone-300 light:bg-[#fffdf8]/90">
+          <video ref={videoRef} muted playsInline className="h-24 w-full scale-x-[-1] rounded-md object-cover" />
+          <div className="flex items-center justify-between px-1 pt-1 text-[10px] text-zinc-400 light:text-stone-600">
+            <span className="uppercase tracking-wider">Camera</span>
+            <span>{hand.status === "ready" ? (hand.handActive ? "hand" : "no hand") : hand.status === "unavailable" ? "off" : "loading"}</span>
+          </div>
+        </div>
+      </div>
+
+      {online && (
+        <OpponentCam
+          roomCode={online.roomCode}
+          color={online.color}
+          peerName={online.peerName}
+          connected={online.connected}
+          remoteStream={online.remoteStream}
+          emotion={null}
+          mediaState={online.remoteStream ? "connected" : "connecting"}
+          gameResult={online.gameResult}
+          emote={null}
+          onLeave={online.onLeave}
+          onRematch={online.onRematch}
+        />
+      )}
+
+      {winnerLabel && (
+        <div className="pointer-events-none absolute left-1/2 top-28 z-30 -translate-x-1/2 rounded-full border border-amber-400/60 bg-black/75 px-6 py-2 text-lg font-semibold text-amber-200 shadow-2xl backdrop-blur-md light:border-amber-500 light:bg-amber-50 light:text-amber-900">
+          {winnerLabel}
+        </div>
+      )}
+
+      <div className="pointer-events-none absolute bottom-4 left-4 z-20 max-w-[min(78vw,44rem)] rounded-xl border border-cyan-500/25 bg-black/60 px-4 py-3 backdrop-blur-md light:border-teal-300 light:bg-[#fffdf8]/90">
+        <div className="text-[10px] uppercase tracking-[0.18em] text-cyan-300 light:text-teal-700">Hand mallet</div>
+        <div className="mt-0.5 text-xs text-zinc-300 light:text-stone-700">Move your hand across your half of the table; the mallet follows. Mouse movement works too.</div>
+        <div className="mt-1 text-[11px] text-zinc-500 light:text-stone-500">{statusMessage}</div>
+      </div>
+
+      <div className="pointer-events-none absolute bottom-4 right-4 z-20 rounded-lg border border-zinc-700/60 bg-black/55 px-3 py-2 text-right text-[11px] text-zinc-400 backdrop-blur-sm light:border-stone-300 light:bg-[#fffdf8]/90 light:text-stone-600">
+        <div>{playerColor === "w" ? "You are White" : "You are Black"}</div>
+        <div className="text-[10px] text-zinc-500 light:text-stone-500">
+          {hand.handActive ? "hand tracking" : hand.status === "ready" ? "show your hand" : "mouse fallback"}
+        </div>
+      </div>
+    </div>
+  );
+}
