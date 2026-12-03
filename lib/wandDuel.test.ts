@@ -192,4 +192,69 @@ describe("wand duel rules", () => {
       "frost",
     );
   });
+
+  it("anticipates the player's cooldowns and avoids feeding a ready shield", () => {
+    const now = 20_000;
+    const ready = {
+      shield: 0,
+      bolt: 0,
+      frost: 0,
+      lightning: 0,
+      heal: 0,
+      meteor: 0,
+    };
+    const fullHealth = {
+      health: { w: 100, b: 100 },
+      shield: { w: false, b: false },
+      winner: null,
+    };
+
+    // Player shield is ready -> bait with Bolt instead of donating Meteor.
+    expect(
+      chooseWandAiSpell(fullHealth, "b", ready, now, {
+        playerLastCastAt: { shield: 0 },
+      }),
+    ).toBe("bolt");
+
+    // Player has no damage spell ready -> don't waste a defensive cooldown.
+    const noThreat = chooseWandAiSpell(
+      { ...fullHealth, health: { w: 100, b: 80 } },
+      "b",
+      ready,
+      now,
+      {
+        playerLastCastAt: {
+          bolt: now - 100,
+          frost: now - 100,
+          lightning: now - 100,
+          meteor: now - 100,
+        },
+      },
+    );
+    expect(["bolt", "frost", "lightning", "meteor"]).toContain(noThreat);
+
+    // Player can burst and the AI's heal is down -> raise Shield.
+    expect(
+      chooseWandAiSpell(
+        { ...fullHealth, health: { w: 100, b: 50 } },
+        "b",
+        { ...ready, heal: now - 500 },
+        now,
+        {
+          playerLastCastAt: { meteor: 0, lightning: 0 },
+        },
+      ),
+    ).toBe("shield");
+
+    // Big spell ready but only a ready shield can absorb it -> wait for Bolt.
+    expect(
+      chooseWandAiSpell(
+        fullHealth,
+        "b",
+        { ...ready, bolt: now - 100, frost: now - 100, heal: now - 100, shield: now - 100 },
+        now,
+        { playerLastCastAt: { shield: 0 } },
+      ),
+    ).toBeNull();
+  });
 });

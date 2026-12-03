@@ -125,6 +125,33 @@ describe("badminton helpers", () => {
     const intercept = badmintonAiIntercept(inCourt, -BAD_RACKET_Z);
     expect(intercept).not.toBeNull();
     expect(intercept!.y).toBeGreaterThan(BAD_SHUTTLE_FLOOR);
+    expect(intercept!.eta).toBeGreaterThan(0);
+  });
+
+  it("varies return depth between drops, drives, and deep clears", () => {
+    const depths: number[] = [];
+    for (let shot = 0; shot < 8; shot += 1) {
+      const shuttle: BadShuttleState = {
+        x: 0.2,
+        y: 1.5,
+        z: -BAD_RACKET_Z + 0.12,
+        vx: 0.1,
+        vy: -1.2,
+        vz: -4.6,
+      };
+      const ret = computeBadmintonAiReturn(
+        shuttle,
+        { x: 0.2, y: 1.5 },
+        0,
+        "b",
+        0,
+        shot,
+      );
+      const flight = flyShuttle({ ...shuttle, ...ret });
+      expect(flight.crossedNet).toBe(true);
+      depths.push(flight.landZ);
+    }
+    expect(Math.max(...depths) - Math.min(...depths)).toBeGreaterThan(0.4);
   });
 
   it("computes AI returns that always clear the net, land inside the wide court, and wrong-foot moving players", () => {

@@ -557,7 +557,7 @@ export default function PingPongArena({
           const dx = intercept.x - aiX;
           const eta = Math.max(0.06, intercept.eta);
           const requiredSpeed = Math.abs(dx) / eta + 1.2;
-          const aiSpeed = clamp(requiredSpeed, 6.5, 13);
+          const aiSpeed = clamp(requiredSpeed, 6.5, 11.8);
           aiX += clamp(dx, -aiSpeed * dt, aiSpeed * dt);
         } else {
           // No returnable ball: stay ready near the middle, shaded toward the

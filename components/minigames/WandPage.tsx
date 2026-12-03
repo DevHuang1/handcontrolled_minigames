@@ -156,20 +156,22 @@ export default function WandPage({ onExit }: WandPageProps) {
   }, [mode, color, peerConnected, duel, sendRelay]);
 
   // Practice vs AI: tactical AI duelist casts spells back while respecting
-  // cooldowns and countering shields with Frost Nova / Fire Bolt.
+  // cooldowns, anticipating the player's burst, and varying its cadence.
   useEffect(() => {
     if (mode !== "practice") return;
-    let lastAiCastAt = Date.now() - 950;
+    let lastAiCastAt = Date.now() - 800;
     const timer = window.setInterval(() => {
       const current = stateRef.current;
       if (current.winner) return;
       const now = Date.now();
-      if (now - lastAiCastAt < 1650) return;
+      const castGap = 1050 + Math.random() * 450;
+      if (now - lastAiCastAt < castGap) return;
       const spell = chooseWandAiSpell(
         current,
         "b",
         lastCastRef.current.b,
         now,
+        { playerLastCastAt: lastCastRef.current.w },
       );
       if (!spell) return;
       lastAiCastAt = now;
@@ -186,7 +188,7 @@ export default function WandPage({ onExit }: WandPageProps) {
         setDuel(result.state);
         setEvent(result.event);
       }
-    }, 350);
+    }, 300);
     return () => window.clearInterval(timer);
   }, [mode, practiceMatchId]);
 

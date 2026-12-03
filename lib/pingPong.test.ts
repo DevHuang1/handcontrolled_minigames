@@ -13,6 +13,7 @@ import {
   opponentOf,
   parsePongSnapshot,
   pongAiTargetX,
+  predictPongAiIntercept,
   predictPongAiTargetX,
   stepPongRally,
   type PongRallyContext,
@@ -256,6 +257,50 @@ describe("pingPong helpers", () => {
       vz: -8.0,
     };
     expect(predictPongAiTargetX(sailingLong, -PONG_PADDLE_Z, "b")).toBeNull();
+  });
+
+  it("returns intercept timing so the paddle can scale its movement to the shot", () => {
+    const fast = predictPongAiIntercept(
+      { x: 0.8, y: 1.1, z: 1.2, vx: 0.5, vy: 1.0, vz: -6.2 },
+      -PONG_PADDLE_Z,
+      "b",
+    );
+    expect(fast).not.toBeNull();
+    expect(fast!.eta).toBeGreaterThan(0);
+    expect(fast!.eta).toBeLessThan(1.2);
+    expect(fast!.x).toBeGreaterThan(0.8);
+
+    const slow = predictPongAiIntercept(
+      { x: -0.6, y: 1.16, z: 1.5, vx: 0.1, vy: 2.2, vz: -4.1 },
+      -PONG_PADDLE_Z,
+      "b",
+    );
+    expect(slow).not.toBeNull();
+    expect(slow!.eta).toBeGreaterThan(fast!.eta);
+  });
+
+  it("varies return depth instead of hitting the same length every rally", () => {
+    const depths: number[] = [];
+    for (let shot = 0; shot < 8; shot += 1) {
+      const ball = {
+        x: 0.2,
+        y: 1.02,
+        z: -(PONG_PADDLE_Z - 0.1),
+        vx: 0.3,
+        vy: -0.8,
+        vz: -5.2,
+      };
+      const ret = computePongAiReturn(ball, 0.2, 0, "b", 0, shot);
+      const ctx: PongRallyContext = {
+        ball: { ...ball, ...ret },
+        lastHitter: "b",
+        bouncedOnReceiver: false,
+      };
+      const sim = simulateStep(ctx, { wPaddle: 99, bPaddle: 99 });
+      expect(sim.bouncedOnTarget).toBe(true);
+      depths.push(sim.bounceZ);
+    }
+    expect(Math.max(...depths) - Math.min(...depths)).toBeGreaterThan(0.35);
   });
 
   it("sustains clean rallies when an AI plays against another AI", () => {

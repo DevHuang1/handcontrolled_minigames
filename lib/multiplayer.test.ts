@@ -5,6 +5,7 @@ import {
   isUci,
   isValidRoomCode,
   moveToUci,
+  multiplayerHealthUrlFromWsUrl,
   normalizeRoomCode,
   parseServerMessage,
   resolveMultiplayerWsUrl,
@@ -107,6 +108,16 @@ describe("multiplayer socket URL", () => {
         port: "",
       }),
     ).toBe("wss://sentio.example/ws/multiplayer");
+  });
+
+  it("derives an HTTP(S) health URL from a WebSocket URL", () => {
+    expect(
+      multiplayerHealthUrlFromWsUrl("wss://example.test/ws/multiplayer"),
+    ).toBe("https://example.test/health");
+    expect(
+      multiplayerHealthUrlFromWsUrl("ws://localhost:8000/ws/multiplayer"),
+    ).toBe("http://localhost:8000/health");
+    expect(multiplayerHealthUrlFromWsUrl("not-a-url")).toBeNull();
   });
 });
 

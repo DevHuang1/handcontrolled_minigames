@@ -164,6 +164,29 @@ export function resolveMultiplayerWsUrl(
   return `${wsProtocol}//${hostname}${locationLike.port ? `:${locationLike.port}` : ""}/ws/multiplayer`;
 }
 
+/**
+ * Derive the HTTP(S) /health endpoint from a multiplayer WebSocket URL so the
+ * client can wake a sleeping backend container (e.g. Railway) before retrying.
+ */
+export function multiplayerHealthUrlFromWsUrl(wsUrl: string): string | null {
+  try {
+    const parsed = new URL(wsUrl);
+    if (parsed.protocol === "wss:") {
+      parsed.protocol = "https:";
+    } else if (parsed.protocol === "ws:") {
+      parsed.protocol = "http:";
+    } else {
+      return null;
+    }
+    parsed.pathname = "/health";
+    parsed.search = "";
+    parsed.hash = "";
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
 /** Shareable link that pre-fills the join code in the multiplayer lobby. */
 export function buildInviteLink(
   origin: string,

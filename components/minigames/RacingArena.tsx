@@ -6,7 +6,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
 import { buildRacingWorld } from "@/lib/racingScene3D";
-import { createRaceCarMesh } from "@/lib/racingCarMesh3D";
+import {
+  createRaceCarMesh,
+  type RaceCarWheelRig,
+} from "@/lib/racingCarMesh3D";
 import {
   DEFAULT_PLAYER_CAR,
   DEFAULT_RIVAL_CAR,
@@ -100,6 +103,42 @@ function lerpAngle(from: number, to: number, amount: number): number {
   while (delta > Math.PI) delta -= Math.PI * 2;
   while (delta < -Math.PI) delta += Math.PI * 2;
   return from + delta * amount;
+}
+
+function angleDelta(from: number, to: number): number {
+  let delta = to - from;
+  while (delta > Math.PI) delta -= Math.PI * 2;
+  while (delta < -Math.PI) delta += Math.PI * 2;
+  return delta;
+}
+
+/** Rolls the tread and steers the front wheels to match the car's yaw rate. */
+function animateWheels(
+  mesh: THREE.Group,
+  speed: number,
+  dt: number,
+  yawRate: number,
+): void {
+  const wheels = mesh.userData.wheels as RaceCarWheelRig[] | undefined;
+  if (!wheels) return;
+
+  const steer =
+    Math.abs(speed) > 1
+      ? THREE.MathUtils.clamp(
+          Math.atan((2.6 * yawRate) / Math.abs(speed)),
+          -0.5,
+          0.5,
+        )
+      : 0;
+  const steerFollow = Math.min(1, dt * 14);
+
+  for (const wheel of wheels) {
+    wheel.spin.rotation.x =
+      (wheel.spin.rotation.x + (speed * dt) / wheel.radius) % (Math.PI * 2);
+    if (wheel.front) {
+      wheel.pivot.rotation.y += (steer - wheel.pivot.rotation.y) * steerFollow;
+    }
+  }
 }
 
 export default function RacingArena({
@@ -351,8 +390,12 @@ export default function RacingArena({
       for (const color of ["w", "b"] as const) {
         const car = cars[color];
         const mesh = carMeshes[color];
+        const previousHeading = mesh.rotation.y;
+        const yawRate =
+          angleDelta(previousHeading, car.heading) / Math.max(dt, 1e-4);
         mesh.position.set(car.x, 0.05, car.z);
         mesh.rotation.y = car.heading;
+        animateWheels(mesh, car.speed, dt, yawRate);
       }
 
       const targetColor =

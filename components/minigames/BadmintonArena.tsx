@@ -574,19 +574,38 @@ export default function BadmintonArena({
       if (role === "practice") {
         const aiPlaneZ = playerColor === "w" ? -BAD_RACKET_Z : BAD_RACKET_Z;
         const intercept = badmintonAiIntercept(currentShuttle, aiPlaneZ);
-        let targetX = clamp(currentShuttle.x * 0.4, -0.95, 0.95);
-        let targetY = 1.5;
         if (intercept) {
-          targetX = clamp(intercept.x, -BAD_RACKET_MAX_X, BAD_RACKET_MAX_X);
-          targetY = clamp(intercept.y, BAD_RACKET_MIN_Y + 0.05, BAD_RACKET_MAX_Y - 0.05);
+          // Move just fast enough to reach the interception point in time;
+          // fast smashes get a burst, slow clears are tracked smoothly.
+          const targetX = clamp(
+            intercept.x,
+            -BAD_RACKET_MAX_X,
+            BAD_RACKET_MAX_X,
+          );
+          const targetY = clamp(
+            intercept.y,
+            BAD_RACKET_MIN_Y + 0.05,
+            BAD_RACKET_MAX_Y - 0.05,
+          );
+          const dx = targetX - ai.x;
+          const dy = targetY - ai.y;
+          const eta = Math.max(0.08, intercept.eta);
+          const needed = Math.hypot(dx, dy) / eta + 1.4;
+          const aiSpeed = clamp(needed, 6.2, 12.8);
+          ai.x += clamp(dx, -aiSpeed * dt, aiSpeed * dt);
+          ai.y += clamp(dy, -aiSpeed * dt, aiSpeed * dt);
+        } else {
+          // Recover toward a ready stance shaded toward the shuttle instead of
+          // standing still while the rally resets.
+          const readyX = clamp(currentShuttle.x * 0.25, -0.9, 0.9);
+          const readyY = clamp(
+            1.45 + (currentShuttle.y - 1.5) * 0.08,
+            BAD_RACKET_MIN_Y + 0.1,
+            BAD_RACKET_MAX_Y - 0.25,
+          );
+          ai.x += clamp(readyX - ai.x, -4.8 * dt, 4.8 * dt);
+          ai.y += clamp(readyY - ai.y, -3.2 * dt, 3.2 * dt);
         }
-        const aiSpeed =
-          intercept !== null
-            ? 6.2 +
-              Math.min(2.2, Math.hypot(currentShuttle.vx, currentShuttle.vy) * 0.25)
-            : 4.1;
-        ai.x += clamp(targetX - ai.x, -aiSpeed * dt, aiSpeed * dt);
-        ai.y += clamp(targetY - ai.y, -aiSpeed * dt, aiSpeed * dt);
         remoteRacketPos = { ...ai };
       } else {
         remoteRacketPos = {

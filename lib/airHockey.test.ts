@@ -118,6 +118,56 @@ describe("airHockey helpers", () => {
     expect(puck.z).toBeGreaterThan(0);
   });
 
+  it("presses toward the center line when the puck is far away", () => {
+    const target = airHockeyAiTarget(
+      { x: 0.4, z: 1.5, vx: 0, vz: 0 },
+      { x: 0, z: -1.4 },
+      { x: 0, z: 1.5 },
+      "b",
+    );
+    // Pressing means leaving the crease and cutting the angle near center.
+    expect(target.z).toBeGreaterThan(-1.4);
+    expect(target.speed).toBeGreaterThanOrEqual(5.8);
+  });
+
+  it("intercepts a slow incoming puck instead of watching it roll in", () => {
+    const target = airHockeyAiTarget(
+      { x: 0.8, z: -0.6, vx: 0, vz: -1.0 },
+      { x: 0, z: -1.6 },
+      { x: 0, z: 1.5 },
+      "b",
+    );
+    expect(target.z).toBeLessThan(-1.0);
+    expect(target.x).toBeGreaterThan(0.3);
+    expect(target.speed).toBeGreaterThanOrEqual(7);
+  });
+
+  it("aims behind the player's lateral sprint", () => {
+    const puck: AirPuckState = { x: 0, z: -0.9, vx: 0, vz: 0 };
+    const ai = { x: 0.1, z: -1.5 };
+    const opponent = { x: 0, z: 1.5 };
+    const sprintRight = airHockeyAiTarget(puck, ai, opponent, "b", {
+      x: 2.5,
+      z: 0,
+    });
+    const sprintLeft = airHockeyAiTarget(puck, ai, opponent, "b", {
+      x: -2.5,
+      z: 0,
+    });
+    // Right sprint: already aligned, so the strike goes behind the sprint.
+    expect(sprintRight.x).toBeLessThan(0);
+    // Left sprint: first move is the wind-up on the left, then the strike
+    // travels to the vacated right side.
+    const followUp = airHockeyAiTarget(
+      puck,
+      { x: sprintLeft.x, z: sprintLeft.z },
+      opponent,
+      "b",
+      { x: -2.5, z: 0 },
+    );
+    expect(followUp.x).toBeGreaterThan(0);
+  });
+
   it("chooses side-wall bank shots when the opponent blocks the center goal lane", () => {
     const puck: AirPuckState = { x: 0, z: -0.9, vx: 0, vz: 0 };
     // Unaligned: AI starts offset on left (-1.0) while opponent camps center

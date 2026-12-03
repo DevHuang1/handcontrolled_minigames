@@ -311,13 +311,20 @@ export function parseWandEvent(raw: unknown): WandEvent | null {
  *  - uses Frost Nova (or Fire Bolt) to break active player shields instead of
  *    wasting high-damage Meteor/Lightning casts into a barrier;
  *  - raises Shield and casts Arcane Heal when hurt;
+ *  - when player cooldowns are supplied, anticipates a ready burst, avoids
+ *    feeding big spells into a ready shield, and baits with cheap spells;
  *  - otherwise casts the highest-impact off-cooldown damage spell.
  */
+export type WandAiOptions = {
+  playerLastCastAt?: Partial<Record<Spell, number>>;
+};
+
 export function chooseWandAiSpell(
   state: WandState,
   aiColor: WandColor,
   lastCastAt: Record<Spell, number>,
   now: number,
+  options: WandAiOptions = {},
 ): Spell | null {
   if (state.winner) return null;
   const isReady = (spell: Spell) =>
@@ -328,6 +335,23 @@ export function chooseWandAiSpell(
   const oppHp = state.health[opp];
   const myShield = state.shield[aiColor];
   const oppShield = state.shield[opp];
+
+  const hasPlayerRead = options.playerLastCastAt !== undefined;
+  const playerReady = (spell: Spell) => {
+    const last = options.playerLastCastAt?.[spell];
+    if (last === undefined) return true;
+    return now >= last + SPELL_COOLDOWNS_MS[spell];
+  };
+  const playerDamageReady = (
+    ["bolt", "frost", "lightning", "meteor"] as const
+  ).filter(playerReady);
+  const playerBurstPotential = playerDamageReady.reduce(
+    (total, spell) => total + SPELL_DAMAGE[spell],
+    0,
+  );
+  const playerCanBurst =
+    hasPlayerRead && playerBurstPotential >= Math.max(18, myHp * 0.5);
+  const playerShieldReady = playerReady("shield");
 
   // 1. Immediate lethal if opponent is unshielded, or 6-HP Frost chip through shield.
   if (!oppShield) {
@@ -351,15 +375,53 @@ export function chooseWandAiSpell(
 
   // 3. Survival & defense before getting bursted by Meteor/Lightning combos.
   if (myHp <= 62 && isReady("heal")) return "heal";
-  if (!myShield && isReady("shield") && myHp <= 95) return "shield";
+  if (
+    !myShield &&
+    isReady("shield") &&
+    myHp <= 95 &&
+    (!hasPlayerRead || playerCanBurst || playerDamageReady.length > 0)
+  ) {
+    return "shield";
+  }
 
-  // 4. Highest-value offensive cast.
+  // 4. If the player's shield is ready, a big spell would just feed the
+  // barrier. Bait it with a cheap Bolt first, then burst once it breaks.
+  if (
+    hasPlayerRead &&
+    playerShieldReady &&
+    oppHp > 35 &&
+    isReady("bolt") &&
+    (isReady("meteor") || isReady("lightning"))
+  ) {
+    return "bolt";
+  }
+  if (
+    hasPlayerRead &&
+    playerShieldReady &&
+    oppHp > 35 &&
+    !isReady("bolt") &&
+    !isReady("frost") &&
+    (isReady("meteor") || isReady("lightning"))
+  ) {
+    // Wait one beat for the cheap shield-breaker instead of donating Meteor.
+    if (myHp <= 84 && isReady("heal")) return "heal";
+    if (!myShield && isReady("shield")) return "shield";
+    return null;
+  }
+
+  // 5. Highest-value offensive cast.
   for (const spell of ["meteor", "lightning", "frost", "bolt"] as const) {
     if (isReady(spell)) return spell;
   }
 
-  // 5. Top off health (zero waste <= 84) or raise barrier between cooldowns.
+  // 6. Top off health (zero waste <= 84) or raise barrier between cooldowns.
   if (myHp <= 84 && isReady("heal")) return "heal";
-  if (!myShield && isReady("shield")) return "shield";
+  if (
+    !myShield &&
+    isReady("shield") &&
+    (!hasPlayerRead || playerCanBurst || playerDamageReady.length > 0)
+  ) {
+    return "shield";
+  }
   return null;
 }

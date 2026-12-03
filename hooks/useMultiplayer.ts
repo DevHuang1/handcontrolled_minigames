@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   isValidRoomCode,
+  multiplayerHealthUrlFromWsUrl,
   normalizeRoomCode,
   parseServerMessage,
   resolveMultiplayerWsUrl,
@@ -48,6 +49,16 @@ type Session = {
 const TOKEN_PREFIX = "sentio-mp-token:";
 const NAME_KEY = "sentio-mp-name";
 const EMOTION_THROTTLE_MS = 1200;
+const HEARTBEAT_INTERVAL_MS = 25000;
+const INITIAL_CONNECT_RETRY_DELAYS_MS = [1200, 2400, 4000] as const;
+
+function describeServerHost(wsUrl: string): string {
+  try {
+    return new URL(wsUrl).host;
+  } catch {
+    return wsUrl;
+  }
+}
 
 const ICE_SERVERS: RTCIceServer[] = [
   { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
@@ -128,7 +139,9 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
   const intentionalCloseRef = useRef(false);
   const fatalErrorRef = useRef(false);
   const reconnectAttemptsRef = useRef(0);
+  const initialConnectAttemptsRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
+  const heartbeatTimerRef = useRef<number | null>(null);
 
   const connectRef = useRef<(hello: HelloMessage) => void>(() => {});
   const handleMessageRef = useRef<(message: MultiplayerServerMessage) => void>(
@@ -472,10 +485,18 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
     scheduleReconnectRef.current = scheduleReconnect;
   }, [scheduleReconnect]);
 
+  const clearHeartbeat = useCallback(() => {
+    if (heartbeatTimerRef.current !== null) {
+      window.clearInterval(heartbeatTimerRef.current);
+      heartbeatTimerRef.current = null;
+    }
+  }, []);
+
   const connect = useCallback(
     (hello: HelloMessage) => {
       intentionalCloseRef.current = false;
       fatalErrorRef.current = false;
+      clearHeartbeat();
       if (reconnectTimerRef.current !== null) {
         window.clearTimeout(reconnectTimerRef.current);
         reconnectTimerRef.current = null;
@@ -503,17 +524,31 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
         window.location,
         process.env.NEXT_PUBLIC_MULTIPLAYER_WS_URL,
       );
+      const hostLabel = describeServerHost(url);
       try {
         ws = new WebSocket(url);
       } catch {
         setPhase("error");
-        setError("Could not reach the multiplayer server.");
+        setError(
+          `Could not reach the multiplayer server (${hostLabel}). Check that the backend is online.`,
+        );
         return;
       }
       wsRef.current = ws;
 
       ws.onopen = () => {
+        initialConnectAttemptsRef.current = 0;
         ws.send(JSON.stringify(hello));
+        clearHeartbeat();
+        heartbeatTimerRef.current = window.setInterval(() => {
+          if (wsRef.current === ws && ws.readyState === 1) {
+            try {
+              ws.send(JSON.stringify({ type: "ping" }));
+            } catch {
+              // Ignore transient send errors; onclose handles recovery.
+            }
+          }
+        }, HEARTBEAT_INTERVAL_MS);
       };
       ws.onmessage = (event) => {
         const raw = typeof event.data === "string" ? event.data : "";
@@ -523,19 +558,43 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
       ws.onclose = () => {
         if (wsRef.current !== ws) return;
         wsRef.current = null;
+        clearHeartbeat();
         if (intentionalCloseRef.current || fatalErrorRef.current) return;
         if (sessionRef.current) {
           scheduleReconnectRef.current();
-        } else {
-          setPhase("error");
-          setError("Could not reach the multiplayer server.");
+          return;
         }
+        const retryIndex = initialConnectAttemptsRef.current;
+        if (retryIndex < INITIAL_CONNECT_RETRY_DELAYS_MS.length) {
+          initialConnectAttemptsRef.current += 1;
+          setPhase("connecting");
+          const healthUrl = multiplayerHealthUrlFromWsUrl(url);
+          if (healthUrl && typeof fetch === "function") {
+            void fetch(healthUrl, { mode: "no-cors", cache: "no-store" }).catch(
+              () => {
+                // Best-effort wake ping for sleeping containers (e.g. Railway).
+              },
+            );
+          }
+          const delay = INITIAL_CONNECT_RETRY_DELAYS_MS[retryIndex];
+          reconnectTimerRef.current = window.setTimeout(() => {
+            reconnectTimerRef.current = null;
+            if (intentionalCloseRef.current || fatalErrorRef.current) return;
+            const pendingHello = helloRef.current;
+            if (pendingHello) connectRef.current(pendingHello);
+          }, delay);
+          return;
+        }
+        setPhase("error");
+        setError(
+          `Could not reach the multiplayer server (${hostLabel}). The backend may be waking up, offline, or misconfigured.`,
+        );
       };
       ws.onerror = () => {
         // The close handler owns the retry/error path.
       };
     },
-    [closePeer],
+    [clearHeartbeat, closePeer],
   );
 
   useEffect(() => {
@@ -578,6 +637,7 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
       setError(null);
       setPhase("connecting");
       sessionRef.current = null;
+      initialConnectAttemptsRef.current = 0;
       connectRef.current({ type: "create", name: trimmed });
     },
     [],
@@ -595,12 +655,14 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
     setError(null);
     setPhase("connecting");
     sessionRef.current = null;
+    initialConnectAttemptsRef.current = 0;
     const token = readToken(room) ?? undefined;
     connectRef.current({ type: "join", room, name: trimmed, token });
   }, []);
 
   const leaveRoom = useCallback(() => {
     intentionalCloseRef.current = true;
+    clearHeartbeat();
     if (reconnectTimerRef.current !== null) {
       window.clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
@@ -617,6 +679,7 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
     helloRef.current = null;
     fenRef.current = null;
     reconnectAttemptsRef.current = 0;
+    initialConnectAttemptsRef.current = 0;
     const ws = wsRef.current;
     wsRef.current = null;
     if (ws) {
@@ -638,7 +701,7 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
     setError(null);
     setFen(null);
     setMediaState("idle");
-  }, [closePeer]);
+  }, [clearHeartbeat, closePeer]);
 
   const sendMove = useCallback(
     (uci: string) => {
@@ -713,6 +776,7 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
   useEffect(() => {
     return () => {
       intentionalCloseRef.current = true;
+      clearHeartbeat();
       if (reconnectTimerRef.current !== null) {
         window.clearTimeout(reconnectTimerRef.current);
       }
@@ -744,7 +808,7 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
         }
       }
     };
-  }, []);
+  }, [clearHeartbeat]);
 
   return {
     phase,

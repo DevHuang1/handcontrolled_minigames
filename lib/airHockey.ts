@@ -240,9 +240,9 @@ export function airHockeyAiTarget(
       opponentVel.x,
     );
 
-    // Wind up further behind the puck so the strike arrives with real pace
-    // instead of nudging it forward from contact range.
-    const windUp = 0.7;
+    // Wind up behind the puck so the strike arrives with real pace instead of
+    // nudging it forward from contact range.
+    const windUp = 0.44;
     const approachX = clamp(
       puck.x - ux * windUp,
       -AIR_MALLET_MAX_X,
@@ -255,7 +255,7 @@ export function airHockeyAiTarget(
     );
 
     const aligned =
-      Math.abs(aiMallet.x - approachX) < 0.55 && relAiZ > relZ + 0.04;
+      Math.abs(aiMallet.x - approachX) < 0.26 && relAiZ > relZ + 0.04;
     if (!aligned) {
       return { x: approachX, z: sign * approachRelZ, speed: 7.4 };
     }

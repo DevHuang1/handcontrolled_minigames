@@ -139,41 +139,68 @@ export function computeBadmintonAiReturn(
     -BAD_RACKET_MAX_X,
     BAD_RACKET_MAX_X,
   );
+  const cornerInset = 0.12 + (rallyShotCount % 3) * 0.07;
+  const sprinting = Math.abs(opponentVelX) > 1.2;
+  const centered = Math.abs(projectedOppX) < 0.5 && !sprinting;
+
   let targetX: number;
-  if (Math.abs(opponentVelX) > 1.2) {
+  if (sprinting) {
     targetX =
       opponentVelX > 0
-        ? clamp(-maxSafeX + 0.12, -maxSafeX, -0.75)
-        : clamp(maxSafeX - 0.12, 0.75, maxSafeX);
+        ? clamp(-maxSafeX + cornerInset, -maxSafeX, -0.75)
+        : clamp(maxSafeX - cornerInset, 0.75, maxSafeX);
+  } else if (centered && rallyShotCount % 4 === 3) {
+    // Occasional body jam keeps the player from camping on the corners.
+    targetX = clamp(
+      projectedOppX + (shuttle.x >= 0 ? 0.32 : -0.32),
+      -maxSafeX,
+      maxSafeX,
+    );
   } else {
     const leftGap = projectedOppX - -maxSafeX;
     const rightGap = maxSafeX - projectedOppX;
     if (Math.abs(leftGap - rightGap) > 0.25) {
       targetX =
         leftGap > rightGap
-          ? clamp(-maxSafeX + 0.14 - (shuttle.x - racket.x) * 0.15, -maxSafeX, -0.65)
-          : clamp(maxSafeX - 0.14 - (shuttle.x - racket.x) * 0.15, 0.65, maxSafeX);
+          ? clamp(
+              -maxSafeX + cornerInset - (shuttle.x - racket.x) * 0.15,
+              -maxSafeX,
+              -0.65,
+            )
+          : clamp(
+              maxSafeX - cornerInset - (shuttle.x - racket.x) * 0.15,
+              0.65,
+              maxSafeX,
+            );
     } else {
-      targetX = shuttle.x >= 0 ? -(maxSafeX - 0.18) : maxSafeX - 0.18;
+      const lane = 0.18 + (rallyShotCount % 3) * 0.06;
+      targetX = shuttle.x >= 0 ? -(maxSafeX - lane) : maxSafeX - lane;
     }
   }
 
   // Choose target depth and vertical arc based on shuttle height & rally mix.
   const highAttack = shuttle.y >= 1.78;
-  const deceptiveDrop = !highAttack && shuttle.y >= 1.28 && rallyShotCount % 3 === 2;
+  const deceptiveDrop =
+    !highAttack && shuttle.y >= 1.22 && rallyShotCount % 4 === 2;
+  const flatDrive =
+    !highAttack && !deceptiveDrop && shuttle.y >= 1.42 && rallyShotCount % 5 === 3;
 
   let targetZMag: number;
   let desiredVy: number;
   if (highAttack) {
-    // High contact: steep smash / fast drive into mid-deep sideline.
-    targetZMag = 2.15;
-    desiredVy = 1.3;
+    // High contact: steep smash or a deep, flat drive into the back corner.
+    targetZMag = rallyShotCount % 3 === 0 ? 1.95 : 2.4;
+    desiredVy = 0.9;
   } else if (deceptiveDrop) {
     // Tight cross-court net drop to pull the player forward off balance.
-    targetZMag = 1.25;
-    desiredVy = 2.45;
+    targetZMag = 1.0 + (rallyShotCount % 2) * 0.2;
+    desiredVy = 2.6;
+  } else if (flatDrive) {
+    // Mid-height attacking drive to the deep corner.
+    targetZMag = 2.82;
+    desiredVy = 1.85;
   } else if (shuttle.y >= 1.28) {
-    // Mid-height attacking push to the deep corner.
+    // Medium-height push to the deep corner.
     targetZMag = 2.65;
     desiredVy = 2.85;
   } else {
@@ -289,12 +316,12 @@ export function badmintonAiTarget(
 export function badmintonAiIntercept(
   shuttle: BadShuttleState,
   planeZ: number,
-): { x: number; y: number } | null {
+): { x: number; y: number; eta: number } | null {
   const aiSign = planeZ < 0 ? -1 : 1;
   if (shuttle.vz * aiSign <= 0.01) return null;
   const s: BadShuttleState = { ...shuttle };
   const dt = 1 / 120;
-  let atPlane: { x: number; y: number } | null = null;
+  let atPlane: { x: number; y: number; eta: number } | null = null;
 
   for (let step = 0; step < 420; step += 1) {
     const previousZ = s.z;
@@ -310,7 +337,7 @@ export function badmintonAiIntercept(
       ) {
         return null;
       }
-      atPlane = { x: s.x, y: s.y };
+      atPlane = { x: s.x, y: s.y, eta: (step + 1) * dt };
     }
 
     if (s.y <= BAD_SHUTTLE_FLOOR) {
