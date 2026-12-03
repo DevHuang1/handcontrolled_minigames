@@ -22,6 +22,7 @@ import {
   trackCenter,
   trackOffset,
   trackTangent,
+  trackToMiniMap,
 } from "./racing";
 
 describe("racing rules", () => {
@@ -192,6 +193,19 @@ describe("racing rules", () => {
       expect(track.halfWidth * 2).toBeGreaterThanOrEqual(56);
       expect(track.totalLength).toBeGreaterThan(900);
       expect(track.maxExtent).toBeGreaterThan(210);
+    }
+  });
+
+  it("projects car positions into the minimap bounds", () => {
+    for (const track of RACE_TRACK_LIST) {
+      for (const angle of [0, Math.PI / 2, Math.PI, -1.2]) {
+        const center = trackCenter(angle, track.id);
+        const point = trackToMiniMap(track.id, center.x, center.z);
+        expect(point.x).toBeGreaterThanOrEqual(0);
+        expect(point.x).toBeLessThanOrEqual(100);
+        expect(point.y).toBeGreaterThanOrEqual(0);
+        expect(point.y).toBeLessThanOrEqual(100);
+      }
     }
   });
 

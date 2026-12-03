@@ -249,8 +249,7 @@ function createClouds(
   scene: THREE.Scene,
   rand: () => number,
   maxExtent: number,
-): void {
-  const cloudMat = new THREE.MeshStandardMaterial({
+): void {  const cloudMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.95,
     metalness: 0,
@@ -277,6 +276,144 @@ function createClouds(
       group.add(puff);
     }
     scene.add(group);
+  }
+}
+
+const CROWD_SHIRTS = [
+  0xef4444,
+  0xf59e0b,
+  0x22d3ee,
+  0x8b5cf6,
+  0x22c55e,
+  0xf8fafc,
+  0xfb7185,
+  0x38bdf8,
+] as const;
+
+const CROWD_SKIN = [0xf1c27d, 0xd9a066, 0xa86b3c, 0x6f4426] as const;
+
+/**
+ * Low-poly spectators with raised arms on both sides of the full circuit.
+ * Uses three instanced meshes instead of one mesh per person, which matters
+ * because the six-player view renders the scene six times per frame.
+ */
+function addTrackCrowd(
+  scene: THREE.Scene,
+  trackId: RaceTrackId,
+  halfWidth: number,
+  totalLength: number,
+): void {
+  const rand = seededRandom(0xc0ffee);
+  const perSide = Math.max(18, Math.round(totalLength / 17));
+  const people: {
+    x: number;
+    z: number;
+    yaw: number;
+    shirt: number;
+    skin: number;
+  }[] = [];
+
+  for (const side of [-1, 1] as const) {
+    for (let i = 0; i < perSide; i += 1) {
+      const angle =
+        ((i + rand() * 0.35) / perSide) * Math.PI * 2;
+      const center = trackCenter(angle, trackId);
+      const tangent = trackTangent(angle, trackId);
+      const nx = tangent.z;
+      const nz = -tangent.x;
+      const lateral = side * (halfWidth + 3.1 + rand() * 2.8);
+      const along = (rand() - 0.5) * 4.5;
+      const x = center.x + nx * lateral + tangent.x * along;
+      const z = center.z + nz * lateral + tangent.z * along;
+
+      // Compound circuits pass close to themselves. Keep the crowd off every
+      // section, not just the nearest one at this angle.
+      if (trackOffset(x, z, trackId) < halfWidth + 2.3) continue;
+      people.push({
+        x,
+        z,
+        yaw: Math.atan2(-nx * side, -nz * side),
+        shirt: CROWD_SHIRTS[Math.floor(rand() * CROWD_SHIRTS.length)],
+        skin: CROWD_SKIN[Math.floor(rand() * CROWD_SKIN.length)],
+      });
+    }
+  }
+
+  if (people.length === 0) return;
+
+  const bodies = new THREE.InstancedMesh(
+    new THREE.CylinderGeometry(0.15, 0.21, 0.72, 6),
+    new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0.03 }),
+    people.length,
+  );
+  const heads = new THREE.InstancedMesh(
+    new THREE.SphereGeometry(0.16, 8, 6),
+    new THREE.MeshStandardMaterial({ roughness: 0.75, metalness: 0.02 }),
+    people.length,
+  );
+  const arms = new THREE.InstancedMesh(
+    new THREE.CylinderGeometry(0.045, 0.045, 0.48, 5),
+    new THREE.MeshStandardMaterial({
+      color: 0xe8b98a,
+      roughness: 0.78,
+      metalness: 0.02,
+    }),
+    people.length * 2,
+  );
+
+  const dummy = new THREE.Object3D();
+  const up = new THREE.Vector3(0, 1, 0);
+  const armDir = new THREE.Vector3();
+  const shoulder = new THREE.Vector3();
+  const yawQuat = new THREE.Quaternion();
+  const armQuat = new THREE.Quaternion();
+  const color = new THREE.Color();
+
+  people.forEach((person, index) => {
+    yawQuat.setFromAxisAngle(up, person.yaw);
+
+    dummy.position.set(person.x, 0.36, person.z);
+    dummy.rotation.set(0, person.yaw, 0);
+    dummy.scale.setScalar(1);
+    dummy.updateMatrix();
+    bodies.setMatrixAt(index, dummy.matrix);
+    bodies.setColorAt(index, color.setHex(person.shirt));
+
+    dummy.position.set(person.x, 0.87, person.z);
+    dummy.rotation.set(0, person.yaw, 0);
+    dummy.updateMatrix();
+    heads.setMatrixAt(index, dummy.matrix);
+    heads.setColorAt(index, color.setHex(person.skin));
+
+    const rightX = Math.cos(person.yaw);
+    const rightZ = -Math.sin(person.yaw);
+    for (const side of [-1, 1] as const) {
+      armDir.set(side * 0.55, 0.84, 0).normalize().applyQuaternion(yawQuat);
+      shoulder.set(
+        person.x + rightX * side * 0.17,
+        0.68,
+        person.z + rightZ * side * 0.17,
+      );
+      dummy.position.set(
+        shoulder.x + armDir.x * 0.24,
+        shoulder.y + armDir.y * 0.24,
+        shoulder.z + armDir.z * 0.24,
+      );
+      dummy.quaternion.copy(armQuat.setFromUnitVectors(up, armDir));
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      arms.setMatrixAt(index * 2 + (side === 1 ? 1 : 0), dummy.matrix);
+    }
+  });
+
+  bodies.instanceColor!.needsUpdate = true;
+  heads.instanceColor!.needsUpdate = true;
+  for (const mesh of [bodies, heads, arms]) {
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.frustumCulled = false;
+    scene.add(mesh);
   }
 }
 
@@ -795,6 +932,7 @@ export function buildRacingWorld({
 
   scene.add(createStartLine(trackId, trackMeta.halfWidth));
   addOutdoorScenery(scene, trackId, theme, trackMeta.maxExtent, trackMeta.halfWidth);
+  addTrackCrowd(scene, trackId, trackMeta.halfWidth, trackMeta.totalLength);
 
   if (theme.stars) {
     const stars = new THREE.BufferGeometry();

@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import RaceMiniMap from "@/components/minigames/RaceMiniMap";
 import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
 import { buildRacingWorld } from "@/lib/racingScene3D";
 import { createRaceCarMesh, type RaceCarWheelRig } from "@/lib/racingCarMesh3D";
@@ -58,6 +59,13 @@ type SixHud = {
     progress: number;
     colorHex: string;
   }[];
+  cars: {
+    seat: number;
+    x: number;
+    z: number;
+    heading: number;
+    colorHex: string;
+  }[];
 };
 
 const EMPTY_HUD: SixHud = {
@@ -65,6 +73,7 @@ const EMPTY_HUD: SixHud = {
   showGo: false,
   winner: null,
   order: [],
+  cars: [],
 };
 
 function lerpAngle(from: number, to: number, amount: number): number {
@@ -364,13 +373,20 @@ export default function SixRaceArena({
       }
       renderer.setScissorTest(false);
 
-      if (now - lastHudAt > 100 || winner || countdownMs !== hud.countdownMs) {
+      if (now - lastHudAt > 50 || winner) {
         lastHudAt = now;
         const order = sixRaceOrder(entrants).map((entrant) => ({
           seat: entrant.seat,
           name: seatSpecs[entrant.seat].name,
           laps: entrant.car.laps,
           progress: entrant.car.progress,
+          colorHex: SIX_RACE_PALETTE[entrant.seat],
+        }));
+        const carPositions = entrants.map((entrant) => ({
+          seat: entrant.seat,
+          x: entrant.car.x,
+          z: entrant.car.z,
+          heading: entrant.car.heading,
           colorHex: SIX_RACE_PALETTE[entrant.seat],
         }));
         const next: SixHud = {
@@ -380,10 +396,16 @@ export default function SixRaceArena({
             ? { seat: winner.seat, name: seatSpecs[winner.seat].name }
             : null,
           order,
+          cars: carPositions,
         };
         const key = `${Math.ceil(next.countdownMs / 100)}|${next.winner?.seat ?? ""}|${next.order
           .map((entry) => `${entry.seat}:${entry.laps}`)
-          .join(",")}|${next.showGo}`;
+          .join(",")}|${next.showGo}|${next.cars
+          .map(
+            (entry) =>
+              `${entry.seat}:${entry.x.toFixed(1)}:${entry.z.toFixed(1)}`,
+          )
+          .join(",")}`;
         if (key !== hudKeyRef.current) {
           hudKeyRef.current = key;
           setHud(next);
@@ -519,6 +541,20 @@ export default function SixRaceArena({
           ))}
         </div>
       </div>
+
+      <RaceMiniMap
+        trackId={trackId}
+        cars={hud.cars.map((car) => ({
+          id: `seat-${car.seat}`,
+          x: car.x,
+          z: car.z,
+          heading: car.heading,
+          color: car.colorHex,
+          label: String(car.seat + 1),
+          player: car.seat === 0,
+        }))}
+        className="absolute bottom-4 right-4 z-20 w-36 sm:w-40"
+      />
 
       {hud.countdownMs > 0 && (
         <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center">

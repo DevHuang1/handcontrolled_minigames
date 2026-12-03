@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import SoundToggleButton from "@/components/SoundToggleButton";
 import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
+import RaceMiniMap from "@/components/minigames/RaceMiniMap";
 import {
   createRaceEngineAudio,
   playRaceCarBump,
@@ -114,6 +115,16 @@ const EMPTY_HUD: HudState = {
   leader: "w",
 };
 
+type MiniCarState = {
+  id: string;
+  x: number;
+  z: number;
+  heading: number;
+  color: string;
+  label: string;
+  player: boolean;
+};
+
 /**
  * Render the guest slightly behind the newest packet. The host sends at
  * 20–30 Hz, so interpolating between the two bracketing snapshots removes the
@@ -208,6 +219,7 @@ export default function RacingArena({
   const onSnapshotRef = useRef(onSnapshot);
   const hudKeyRef = useRef("");
   const [hud, setHud] = useState<HudState>(EMPTY_HUD);
+  const [miniCars, setMiniCars] = useState<MiniCarState[]>([]);
   const [qrVisibleOverride, setQrVisibleOverride] = useState<boolean | null>(
     null,
   );
@@ -320,6 +332,8 @@ export default function RacingArena({
     let animationFrame = 0;
     let lastFrame = performance.now();
     let lastRenderedAt = 0;
+    let lastMiniAt = 0;
+    let lastMiniKey = "";
     let disposed = false;
     const viewport = { w: width, h: height };
 
@@ -470,6 +484,40 @@ export default function RacingArena({
         mesh.position.set(car.x, 0.05, car.z);
         mesh.rotation.y = car.heading;
         animateWheels(mesh, car.speed, dt, yawRate);
+      }
+
+      if (now - lastMiniAt > 80) {
+        lastMiniAt = now;
+        const next: MiniCarState[] = [
+          {
+            id: "w",
+            x: cars.w.x,
+            z: cars.w.z,
+            heading: cars.w.heading,
+            color: "#22d3ee",
+            label: mode === "split" ? "P1" : "1",
+            player: mode === "split" || playerColor === "w",
+          },
+          {
+            id: "b",
+            x: cars.b.x,
+            z: cars.b.z,
+            heading: cars.b.heading,
+            color: "#fb7185",
+            label: mode === "split" ? "P2" : "2",
+            player: mode === "split" || playerColor === "b",
+          },
+        ];
+        const key = next
+          .map(
+            (car) =>
+              `${car.id}:${car.x.toFixed(1)}:${car.z.toFixed(1)}:${car.heading.toFixed(2)}`,
+          )
+          .join("|");
+        if (key !== lastMiniKey) {
+          lastMiniKey = key;
+          setMiniCars(next);
+        }
       }
 
       const targetColor =
@@ -780,6 +828,12 @@ export default function RacingArena({
                 </div>
               </div>
             )}
+
+            <RaceMiniMap
+              trackId={effectiveTrackId}
+              cars={miniCars}
+              className="absolute bottom-20 right-4 z-20 w-32 sm:w-36"
+            />
 
             <div className="pointer-events-none absolute left-1/2 top-4 z-20 w-[min(88vw,42rem)] -translate-x-1/2">
               <div className="mx-auto w-fit rounded-xl border border-cyan-400/20 bg-black/60 px-5 py-2 text-center backdrop-blur-md">

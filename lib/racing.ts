@@ -123,6 +123,15 @@ export type RaceTrackMeta = {
   maxExtent: number;
   minCurvatureRadius: number;
   svgPath: string;
+  miniMap: RaceMiniMapProjection;
+};
+
+export type RaceMiniMapProjection = {
+  minX: number;
+  minZ: number;
+  scale: number;
+  offsetX: number;
+  offsetY: number;
 };
 
 type CompiledTrack = RaceTrackMeta & {
@@ -180,7 +189,9 @@ function evalClosedBSpline(
   ];
 }
 
-function buildSvgPath(points: readonly [number, number][]): string {
+function buildSvgPath(
+  points: readonly [number, number][],
+): { path: string; projection: RaceMiniMapProjection } {
   let minX = Infinity;
   let maxX = -Infinity;
   let minZ = Infinity;
@@ -204,7 +215,10 @@ function buildSvgPath(points: readonly [number, number][]): string {
     commands.push(`${i === 0 ? "M" : "L"}${px} ${py}`);
   }
   commands.push("Z");
-  return commands.join(" ");
+  return {
+    path: commands.join(" "),
+    projection: { minX, minZ, scale, offsetX, offsetY },
+  };
 }
 
 function compileTrack(spec: {
@@ -269,6 +283,7 @@ function compileTrack(spec: {
     return { ...item, curvature };
   });
 
+  const svg = buildSvgPath(rawPoints);
   return {
     id: spec.id,
     name: spec.name,
@@ -279,7 +294,8 @@ function compileTrack(spec: {
     totalLength,
     maxExtent: maxRadius + spec.halfWidth,
     minCurvatureRadius,
-    svgPath: buildSvgPath(rawPoints),
+    svgPath: svg.path,
+    miniMap: svg.projection,
     samples,
   };
 }
@@ -550,6 +566,31 @@ export function trackOffset(
   trackId: RaceTrackId = DEFAULT_RACE_TRACK,
 ): number {
   return projectOntoTrack(x, z, trackId).offset;
+}
+
+/** Projects a world-space car position into the 0–100 circuit SVG. */
+export function trackToMiniMap(
+  trackId: RaceTrackId,
+  x: number,
+  z: number,
+): { x: number; y: number } {
+  const projection = getCompiledTrack(trackId).miniMap;
+  return {
+    x: Math.max(
+      0,
+      Math.min(
+        100,
+        projection.offsetX + (x - projection.minX) * projection.scale,
+      ),
+    ),
+    y: Math.max(
+      0,
+      Math.min(
+        100,
+        projection.offsetY + (z - projection.minZ) * projection.scale,
+      ),
+    ),
+  };
 }
 
 export function createRaceCar(
