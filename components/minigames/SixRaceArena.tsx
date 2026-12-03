@@ -1,0 +1,570 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import * as THREE from "three";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
+import { buildRacingWorld } from "@/lib/racingScene3D";
+import { createRaceCarMesh, type RaceCarWheelRig } from "@/lib/racingCarMesh3D";
+import { upgradeCarMeshWithGlb } from "@/lib/racingCarGlb";
+import {
+  RACE_AI_MAX_SPEED,
+  RACE_COUNTDOWN_MS,
+  RACE_TRACKS,
+  aiRaceControl,
+  emptyRaceControl,
+  freshRaceControl,
+  type RaceControl,
+  type RaceTrackId,
+} from "@/lib/racing";
+import {
+  resolveRaceCar,
+  type RaceCarId,
+} from "@/lib/racingCars";
+import { resolveRaceEnv, type RaceEnvId } from "@/lib/racingEnvironments";
+import {
+  SIX_RACE_CAR_IDS,
+  SIX_RACE_PALETTE,
+  SIX_RACE_PLAYER_COUNT,
+  createSixRaceEntrants,
+  sixRaceOrder,
+  sixRaceWinner,
+  stepSixRace,
+  type SixRaceEntrant,
+} from "@/lib/sixRace";
+
+type SixRaceArenaProps = {
+  trackId: RaceTrackId;
+  envId: RaceEnvId;
+  targetLaps: number;
+  carIds: readonly RaceCarId[];
+  controlsRef: MutableRefObject<Record<number, RaceControl>>;
+  /** True when that seat's phone is connected and ready to drive. */
+  remoteSeats: readonly boolean[];
+  onExit: () => void;
+  onRematch: () => void;
+};
+
+type SixHud = {
+  countdownMs: number;
+  showGo: boolean;
+  winner: { seat: number; name: string } | null;
+  order: {
+    seat: number;
+    name: string;
+    laps: number;
+    progress: number;
+    colorHex: string;
+  }[];
+};
+
+const EMPTY_HUD: SixHud = {
+  countdownMs: RACE_COUNTDOWN_MS,
+  showGo: false,
+  winner: null,
+  order: [],
+};
+
+function lerpAngle(from: number, to: number, amount: number): number {
+  let delta = to - from;
+  while (delta > Math.PI) delta -= Math.PI * 2;
+  while (delta < -Math.PI) delta += Math.PI * 2;
+  return from + delta * amount;
+}
+
+function angleDelta(from: number, to: number): number {
+  let delta = to - from;
+  while (delta > Math.PI) delta -= Math.PI * 2;
+  while (delta < -Math.PI) delta += Math.PI * 2;
+  return delta;
+}
+
+function animateWheels(
+  mesh: THREE.Group,
+  speed: number,
+  dt: number,
+  yawRate: number,
+): void {
+  const wheels = mesh.userData.wheels as RaceCarWheelRig[] | undefined;
+  if (!wheels) return;
+  const steer =
+    Math.abs(speed) > 1
+      ? THREE.MathUtils.clamp(
+          Math.atan((2.6 * yawRate) / Math.abs(speed)),
+          -0.5,
+          0.5,
+        )
+      : 0;
+  const steerFollow = Math.min(1, dt * 14);
+  for (const wheel of wheels) {
+    wheel.spin.rotation.x =
+      (wheel.spin.rotation.x + (speed * dt) / wheel.radius) % (Math.PI * 2);
+    if (wheel.front) {
+      wheel.pivot.rotation.y +=
+        (steer - wheel.pivot.rotation.y) * steerFollow;
+    }
+  }
+}
+
+export default function SixRaceArena({
+  trackId,
+  envId,
+  targetLaps,
+  carIds,
+  controlsRef,
+  remoteSeats,
+  onExit,
+  onRematch,
+}: SixRaceArenaProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const remoteSeatsRef = useRef(remoteSeats);
+  const [hud, setHud] = useState<SixHud>(EMPTY_HUD);
+  const hudKeyRef = useRef("");
+
+  useEffect(() => {
+    remoteSeatsRef.current = remoteSeats;
+  }, [remoteSeats]);
+  const seatSpecs = useMemo(
+    () =>
+      Array.from({ length: SIX_RACE_PLAYER_COUNT }, (_, seat) =>
+        resolveRaceCar(
+          carIds[seat] ?? SIX_RACE_CAR_IDS[seat],
+          SIX_RACE_CAR_IDS[seat],
+        ),
+      ),
+    [carIds],
+  );
+
+  useEffect(() => {
+    const host = containerRef.current;
+    if (!host) return;
+    const width = host.clientWidth || window.innerWidth;
+    const height = host.clientHeight || window.innerHeight;
+    if (!width || !height) return;
+
+    const scene = new THREE.Scene();
+    const baseQuality = getRenderQuality(1);
+    // Six simultaneous views: keep shadows off and cap at 30 fps to protect
+    // the same laptop that cannot afford a dev compile.
+    const quality = {
+      ...baseQuality,
+      pixelRatio: 1,
+      frameIntervalMs: Math.max(baseQuality.frameIntervalMs, 1000 / 30),
+      shadows: false,
+      antialias: false,
+    };
+
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: quality.antialias,
+        powerPreference: "high-performance",
+      });
+    } catch {
+      return;
+    }
+    renderer.setPixelRatio(quality.pixelRatio);
+    renderer.setSize(width, height);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+    renderer.shadowMap.enabled = quality.shadows;
+    renderer.autoClear = false;
+    host.appendChild(renderer.domElement);
+
+    const trackMeta = RACE_TRACKS[trackId];
+    const cameraFar = Math.max(360, trackMeta.maxExtent * 3.4);
+    const cameraAspect = width / 3 / (height / 2);
+    const cameras = Array.from(
+      { length: SIX_RACE_PLAYER_COUNT },
+      () => new THREE.PerspectiveCamera(56, cameraAspect, 0.1, cameraFar),
+    );
+    const cameraPositions = cameras.map(() => new THREE.Vector3());
+    const cameraInit = cameras.map(() => false);
+
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    scene.environment = envTarget.texture;
+    pmrem.dispose();
+
+    const world = buildRacingWorld({ scene, trackId, envId });
+    const entrants = createSixRaceEntrants(trackId, carIds);
+    const meshes = entrants.map((entrant) => {
+      const mesh = createRaceCarMesh(entrant.carId);
+      mesh.position.set(entrant.car.x, 0.05, entrant.car.z);
+      mesh.rotation.y = entrant.car.heading;
+      scene.add(mesh);
+      return mesh;
+    });
+    const cancelGlb = meshes.map((mesh, seat) =>
+      upgradeCarMeshWithGlb(mesh, entrants[seat].carId),
+    );
+
+    const controls = controlsRef.current;
+    const startAt = performance.now() + RACE_COUNTDOWN_MS;
+    let winner: SixRaceEntrant | null = null;
+    let goAt = 0;
+    let lastHudAt = 0;
+    let lastFrame = performance.now();
+    let lastRenderedAt = 0;
+    let animationFrame = 0;
+    let disposed = false;
+    const keys = new Set<string>();
+    const keyboardEnabled = () => !remoteSeatsRef.current[0];
+    let viewportW = width;
+    let viewportH = height;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        [
+          "ArrowUp",
+          "ArrowDown",
+          "ArrowLeft",
+          "ArrowRight",
+          "Space",
+        ].includes(event.code)
+      ) {
+        event.preventDefault();
+      }
+      keys.add(event.code);
+    };
+    const onKeyUp = (event: KeyboardEvent) => keys.delete(event.code);
+    const onBlur = () => keys.clear();
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+
+    function updateCamera(
+      camera: THREE.PerspectiveCamera,
+      car: SixRaceEntrant["car"],
+      position: THREE.Vector3,
+      initialized: boolean,
+      dt: number,
+    ): boolean {
+      const forwardX = Math.sin(car.heading);
+      const forwardZ = Math.cos(car.heading);
+      const desiredX = car.x - forwardX * 11.6;
+      const desiredY = 5.3;
+      const desiredZ = car.z - forwardZ * 11.6;
+      if (!initialized) {
+        position.set(desiredX, desiredY, desiredZ);
+      } else {
+        const follow = 1 - Math.exp(-7.5 * dt);
+        position.x += (desiredX - position.x) * follow;
+        position.y += (desiredY - position.y) * follow;
+        position.z += (desiredZ - position.z) * follow;
+      }
+      camera.position.copy(position);
+      camera.lookAt(
+        car.x + forwardX * 7.4,
+        1.15,
+        car.z + forwardZ * 7.4,
+      );
+      return true;
+    }
+
+    function animate() {
+      if (disposed) return;
+      animationFrame = requestAnimationFrame(animate);
+      const now = performance.now();
+      if (!shouldRenderFrame(lastRenderedAt, quality, now)) return;
+      lastRenderedAt = now;
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastFrame) / 1000));
+      lastFrame = now;
+
+      const countdownMs = Math.max(0, startAt - now);
+      if (countdownMs <= 0 && !winner) {
+        if (goAt === 0) goAt = now;
+
+        if (keyboardEnabled()) {
+          const hasUp = keys.has("KeyW") || keys.has("ArrowUp");
+          const hasDown = keys.has("KeyS") || keys.has("ArrowDown");
+          const hasLeft = keys.has("KeyA") || keys.has("ArrowLeft");
+          const hasRight = keys.has("KeyD") || keys.has("ArrowRight");
+          const current = controls[0] ?? emptyRaceControl(now);
+          const desiredSteer = (hasRight ? 1 : 0) - (hasLeft ? 1 : 0);
+          const steer =
+            desiredSteer === 0
+              ? current.steer * 0.62
+              : current.steer +
+                Math.max(
+                  -0.34,
+                  Math.min(0.34, desiredSteer - current.steer),
+                );
+          controls[0] = {
+            steer,
+            throttle: hasUp ? 1 : 0,
+            brake: hasDown,
+            at: now,
+          };
+        }
+
+        for (const entrant of entrants) {
+          const seat = entrant.seat;
+          if (seat === 0 && keyboardEnabled()) continue;
+          if (remoteSeatsRef.current[seat]) {
+            controls[seat] = freshRaceControl(controls[seat], now);
+          } else {
+            const ai = aiRaceControl(
+              entrant.car,
+              now,
+              RACE_AI_MAX_SPEED,
+              trackId,
+            );
+            controls[seat] = ai;
+          }
+        }
+
+        let remaining = dt;
+        while (remaining > 1e-6) {
+          const slice = Math.min(remaining, 1 / 120);
+          stepSixRace(entrants, controls, slice, trackId, targetLaps);
+          remaining -= slice;
+        }
+        winner = sixRaceWinner(entrants);
+        if (winner) goAt = goAt || now;
+      }
+
+      for (const entrant of entrants) {
+        const mesh = meshes[entrant.seat];
+        const previousHeading = mesh.rotation.y;
+        const yawRate =
+          angleDelta(previousHeading, entrant.car.heading) /
+          Math.max(dt, 1e-4);
+        mesh.position.set(entrant.car.x, 0.05, entrant.car.z);
+        mesh.rotation.y = entrant.car.heading;
+        animateWheels(mesh, entrant.car.speed, dt, yawRate);
+      }
+
+      renderer.setScissorTest(false);
+      renderer.clear();
+      const cellW = Math.floor(viewportW / 3);
+      const cellH = Math.floor(viewportH / 2);
+      renderer.setScissorTest(true);
+      for (const entrant of entrants) {
+        const seat = entrant.seat;
+        const col = seat % 3;
+        const row = Math.floor(seat / 3);
+        const x = col * cellW;
+        const y = (1 - row) * cellH;
+        const camera = cameras[seat];
+        camera.aspect = cellW / cellH;
+        camera.updateProjectionMatrix();
+        cameraInit[seat] = updateCamera(
+          camera,
+          entrant.car,
+          cameraPositions[seat],
+          cameraInit[seat],
+          dt,
+        );
+        renderer.setViewport(x, y, cellW, cellH);
+        renderer.setScissor(x, y, cellW, cellH);
+        renderer.render(scene, camera);
+      }
+      renderer.setScissorTest(false);
+
+      if (now - lastHudAt > 100 || winner || countdownMs !== hud.countdownMs) {
+        lastHudAt = now;
+        const order = sixRaceOrder(entrants).map((entrant) => ({
+          seat: entrant.seat,
+          name: seatSpecs[entrant.seat].name,
+          laps: entrant.car.laps,
+          progress: entrant.car.progress,
+          colorHex: SIX_RACE_PALETTE[entrant.seat],
+        }));
+        const next: SixHud = {
+          countdownMs,
+          showGo: !winner && goAt > 0 && now - goAt < 850,
+          winner: winner
+            ? { seat: winner.seat, name: seatSpecs[winner.seat].name }
+            : null,
+          order,
+        };
+        const key = `${Math.ceil(next.countdownMs / 100)}|${next.winner?.seat ?? ""}|${next.order
+          .map((entry) => `${entry.seat}:${entry.laps}`)
+          .join(",")}|${next.showGo}`;
+        if (key !== hudKeyRef.current) {
+          hudKeyRef.current = key;
+          setHud(next);
+        }
+      }
+    }
+    animate();
+
+    const resize = () => {
+      const w = host.clientWidth;
+      const h = host.clientHeight;
+      if (!w || !h) return;
+      viewportW = w;
+      viewportH = h;
+      renderer.setSize(w, h);
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(host);
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(animationFrame);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+      observer.disconnect();
+      cancelGlb.forEach((cancel) => cancel());
+      renderer.domElement.remove();
+      envTarget.dispose();
+      renderer.dispose();
+      renderer.forceContextLoss();
+      const insideGlb = (object: THREE.Object3D): boolean => {
+        let node: THREE.Object3D | null = object;
+        while (node) {
+          if (node.userData?.isGlbCar) return true;
+          node = node.parent;
+        }
+        return false;
+      };
+      scene.traverse((object) => {
+        if (
+          object instanceof THREE.Mesh &&
+          !insideGlb(object)
+        ) {
+          object.geometry.dispose();
+          const materials = Array.isArray(object.material)
+            ? object.material
+            : [object.material];
+          for (const material of materials) material.dispose();
+        }
+      });
+      world.disposeTextures();
+      scene.clear();
+    };
+    // Rebuild on a new race or when the selected track/cars change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trackId, envId, targetLaps, carIds]);
+
+  const winner = hud.winner;
+
+  return (
+    <div className="relative h-screen w-screen touch-none overflow-hidden bg-[#04060d] text-white">
+      <div ref={containerRef} className="absolute inset-0" />
+
+      {/* Six viewport labels */}
+      <div className="pointer-events-none absolute inset-0 z-10 grid grid-cols-3 grid-rows-2">
+        {seatSpecs.map((spec, seat) => (
+          <div key={spec.id} className="relative p-3">
+            <div
+              className="inline-flex items-center gap-2 rounded-full border bg-black/55 px-2.5 py-1 font-mono text-[10px] backdrop-blur-md"
+              style={{ borderColor: `${SIX_RACE_PALETTE[seat]}66` }}
+            >
+              <span
+                className="h-1.5 w-1.5 rounded-full"
+                style={{ backgroundColor: SIX_RACE_PALETTE[seat] }}
+              />
+              <span className="text-white/85">P{seat + 1}</span>
+              <span className="text-white/45">
+                {seat === 0 && !remoteSeats[0] ? "Keyboard" : remoteSeats[seat] ? "Phone" : "AI"}
+              </span>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="absolute left-4 top-4 z-20 flex flex-wrap items-center gap-2">
+        <Button variant="outline" size="sm" onClick={onExit}>
+          ← Racing Modes
+        </Button>
+        <Badge variant="accent" className="font-mono text-[10px]">
+          6-Player · {RACE_TRACKS[trackId].name}
+        </Badge>
+        <Button variant="outline" size="sm" onClick={onRematch}>
+          Rematch
+        </Button>
+      </div>
+
+      <div className="pointer-events-none absolute left-1/2 top-4 z-20 -translate-x-1/2">
+        <div className="rounded-xl border border-cyan-400/20 bg-black/60 px-5 py-2 text-center backdrop-blur-md">
+          <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-zinc-400">
+            First to {targetLaps} laps
+          </div>
+          <div className="mt-0.5 flex items-center justify-center gap-2 font-mono text-xs">
+            {hud.order.slice(0, 3).map((entry) => (
+              <span key={entry.seat} className="text-white/80">
+                P{entry.seat + 1} {entry.laps}/{targetLaps}
+              </span>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="pointer-events-none absolute right-4 top-20 z-20 w-48 rounded-xl border border-white/10 bg-black/55 p-3 backdrop-blur-md">
+        <div className="font-mono text-[9px] uppercase tracking-[0.18em] text-white/40">
+          Leaderboard
+        </div>
+        <div className="mt-2 space-y-1">
+          {hud.order.map((entry, index) => (
+            <div
+              key={entry.seat}
+              className="flex items-center justify-between gap-2 font-mono text-[10px]"
+            >
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span className="text-white/35">{index + 1}</span>
+                <span
+                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: entry.colorHex }}
+                />
+                <span className="truncate text-white/70">{entry.name}</span>
+              </span>
+              <span className="text-white/40">{entry.laps}/{targetLaps}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {hud.countdownMs > 0 && (
+        <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center">
+          <div className="rounded-2xl border border-cyan-300/25 bg-black/65 px-8 py-4 text-center backdrop-blur-md">
+            <div className="font-mono text-[10px] uppercase tracking-[0.3em] text-cyan-200/70">
+              Get ready
+            </div>
+            <div className="mt-1 text-5xl font-black text-cyan-300">
+              {Math.ceil(hud.countdownMs / 1000)}
+            </div>
+          </div>
+        </div>
+      )}
+      {hud.showGo && !winner && (
+        <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center">
+          <div className="text-7xl font-black text-cyan-300 drop-shadow-[0_0_30px_rgba(34,211,238,0.65)]">
+            GO
+          </div>
+        </div>
+      )}
+
+      {winner && (
+        <div className="absolute inset-0 z-30 grid place-items-center bg-black/45 backdrop-blur-sm">
+          <div className="rounded-2xl border border-cyan-300/30 bg-[#080d17]/95 p-7 text-center shadow-2xl">
+            <div className="font-mono text-[10px] uppercase tracking-[0.3em] text-cyan-200/70">
+              Race complete
+            </div>
+            <h2 className="mt-2 text-3xl font-black text-white">
+              P{winner.seat + 1} wins
+            </h2>
+            <p className="mt-1 text-sm text-white/55">{winner.name}</p>
+            <div className="mt-5 flex flex-wrap justify-center gap-2">
+              <Button variant="accent" onClick={onRematch}>
+                Rematch
+              </Button>
+              <Button variant="outline" onClick={onExit}>
+                Exit
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="pointer-events-none absolute bottom-4 left-4 z-20 rounded-lg border border-white/10 bg-black/55 px-3 py-2 font-mono text-[10px] uppercase tracking-[0.16em] text-white/45 backdrop-blur-md">
+        P1: W/S/A/D or arrows · empty seats race as AI
+      </div>
+    </div>
+  );
+}

@@ -7,6 +7,7 @@ import { playUiClick } from "@/lib/audio";
 import MultiplayerLobby from "@/components/MultiplayerLobby";
 import CarShowroom3D from "@/components/minigames/CarShowroom3D";
 import RacingArena from "@/components/minigames/RacingArena";
+import SixRacePage from "@/components/minigames/SixRacePage";
 import { storedMultiplayerName, useMultiplayer } from "@/hooks/useMultiplayer";
 import { useLocalRaceRelay } from "@/hooks/useLocalRaceRelay";
 import {
@@ -42,7 +43,7 @@ type RacingPageProps = {
   onInviteCodeConsumed?: () => void;
 };
 
-type Screen = "garage" | "menu" | "practice" | "split" | "online";
+type Screen = "garage" | "menu" | "practice" | "split" | "online" | "six";
 type ControlSource = "none" | "keyboard" | "relay";
 
 function clamp(value: number, min: number, max: number): number {
@@ -745,6 +746,7 @@ export default function RacingPage({
     if (
       screen === "garage" ||
       screen === "menu" ||
+      screen === "six" ||
       (screen === "split" && !splitStarted) ||
       (screen === "practice" && !practiceStarted) ||
       (screen === "online" && !color)
@@ -914,6 +916,10 @@ export default function RacingPage({
     setGuestCarB(null);
     setLobbyOpen(true);
     setScreen("menu");
+  }
+
+  function startSix(): void {
+    setScreen("six");
   }
 
   function closeLobby(): void {
@@ -1410,6 +1416,17 @@ export default function RacingPage({
     );
   }
 
+  if (screen === "six") {
+    return (
+      <SixRacePage
+        trackId={selectedTrack}
+        envId={selectedEnv}
+        targetLaps={selectedLaps}
+        onExit={() => setScreen("menu")}
+      />
+    );
+  }
+
   return (
     <div className="relative min-h-full overflow-hidden sentio-bg px-4 py-8 text-zinc-100 sm:px-8 light:text-foreground">
       <div
@@ -1470,7 +1487,7 @@ export default function RacingPage({
           carBLabel="P2 / AI Car"
         />
 
-        <div className="mt-6 grid gap-3 md:grid-cols-3">
+        <div className="mt-6 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
           <button
             type="button"
             onClick={startSplit}
@@ -1488,6 +1505,26 @@ export default function RacingPage({
             <p className="mt-1.5 text-xs leading-relaxed text-white/55">
               Two phone steering wheels, two camera views on this screen. Scan
               one QR with each phone.
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={startSix}
+            className="group rounded-2xl border border-emerald-400/30 bg-emerald-400/[0.06] p-5 text-left transition hover:-translate-y-0.5 hover:border-emerald-300/60 hover:bg-emerald-400/10"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-3xl">🏁</span>
+              <span className="rounded-full border border-emerald-300/25 px-2 py-0.5 text-[9px] uppercase tracking-[0.18em] text-emerald-200">
+                6P Party
+              </span>
+            </div>
+            <div className="mt-4 text-lg font-bold text-white">
+              Six-Player Grid
+            </div>
+            <p className="mt-1.5 text-xs leading-relaxed text-white/55">
+              Six phones, six views on this screen. Scan, enable gyro, tap Ready
+              — empty seats are filled by the AI.
             </p>
           </button>
 

@@ -49,6 +49,9 @@ export default function RaceWheelPage() {
   const [secureContext, setSecureContext] = useState(true);
   const [gyroInvert, setGyroInvert] = useState(false);
   const [gyroAxis, setGyroAxis] = useState<"auto" | "beta" | "gamma">("auto");
+  const [gyroCalibrated, setGyroCalibrated] = useState(false);
+  const [ready, setReady] = useState(false);
+  const readyRef = useRef(false);
   const gyroRawRef = useRef<number | null>(null);
   const gyroNeutralRef = useRef<number | null>(null);
   const gyroSmoothRef = useRef(0);
@@ -78,6 +81,9 @@ export default function RaceWheelPage() {
     gyroAxisRef.current = gyroAxis;
     gyroNeutralRef.current = null;
     gyroSmoothRef.current = 0;
+    setGyroCalibrated(false);
+    readyRef.current = false;
+    setReady(false);
   }, [gyroAxis]);
 
   useEffect(() => {
@@ -113,6 +119,7 @@ export default function RaceWheelPage() {
       gyroRawRef.current = raw;
       if (gyroNeutralRef.current === null) {
         gyroNeutralRef.current = raw;
+        setGyroCalibrated(true);
       }
       const target = tiltToSteer(raw, gyroNeutralRef.current, {
         invert: gyroInvertRef.current !== orientationFlip,
@@ -187,6 +194,9 @@ export default function RaceWheelPage() {
       }
       gyroNeutralRef.current = null;
       gyroSmoothRef.current = 0;
+      setGyroCalibrated(false);
+      readyRef.current = false;
+      setReady(false);
       setGyroEnabled(true);
     } catch {
       setGyroStatus("error");
@@ -198,16 +208,53 @@ export default function RaceWheelPage() {
     playUiConfirm();
     gyroNeutralRef.current = gyroRawRef.current;
     gyroSmoothRef.current = 0;
+    setGyroCalibrated(true);
     inputRef.current = { ...inputRef.current, steer: 0 };
     notifyInputRef.current();
     setInput((current) => ({ ...current, steer: 0 }));
   }
 
+  const gyroReady = !gyroEnabled || gyroCalibrated;
+
+  function markReady(): void {
+    if (!gyroReady) return;
+    if (
+      gyroEnabled &&
+      gyroRawRef.current !== null &&
+      gyroNeutralRef.current === null
+    ) {
+      gyroNeutralRef.current = gyroRawRef.current;
+      setGyroCalibrated(true);
+    }
+    readyRef.current = true;
+    setReady(true);
+  }
+
+  function markNotReady(): void {
+    readyRef.current = false;
+    setReady(false);
+  }
+
+  useEffect(() => {
+    if (phase !== "ready" || localMode) return;
+    sendRelay({
+      t: "race-controller-status",
+      ready: readyRef.current,
+      gyro: gyroEnabled,
+      gyroReady,
+    });
+  }, [gyroEnabled, gyroReady, localMode, phase, ready, sendRelay]);
+
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
       const params = new URLSearchParams(window.location.search);
       setCode((params.get("room") ?? "").toUpperCase());
-      setPlayer(params.get("player") === "2" ? 2 : 1);
+      const playerNumber = Number(params.get("player"));
+      setPlayer(
+        Number.isInteger(playerNumber) && playerNumber >= 1 && playerNumber <= 6
+          ? playerNumber
+          : 1,
+      );
       setLocalMode(params.get("local") === "1");
       setSecureContext(window.isSecureContext);
     });
@@ -575,6 +622,34 @@ export default function RaceWheelPage() {
             )}
           </>
         )}
+
+        <div className="mt-2 flex items-center justify-center gap-2 border-t border-white/10 pt-2">
+          <button
+            type="button"
+            onClick={ready ? markNotReady : markReady}
+            disabled={!ready && !gyroReady}
+            className={`rounded-full border px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.14em] transition ${
+              ready
+                ? "border-emerald-300/60 bg-emerald-400/20 text-emerald-200"
+                : gyroReady
+                  ? "border-cyan-300/40 bg-cyan-400/15 text-cyan-100"
+                  : "border-white/10 bg-white/5 text-white/35"
+            }`}
+          >
+            {ready
+              ? "✓ Ready — tap to undo"
+              : gyroReady
+                ? "Ready for race"
+                : "Calibrate gyro first"}
+          </button>
+          <span className="font-mono text-[9px] uppercase tracking-[0.14em] text-white/35">
+            {gyroEnabled
+              ? gyroCalibrated
+                ? "Gyro ready"
+                : "Calibrating"
+              : "Wheel mode"}
+          </span>
+        </div>
       </div>
 
       <div className="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center px-4">
