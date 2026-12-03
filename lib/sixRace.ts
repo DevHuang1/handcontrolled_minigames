@@ -46,7 +46,7 @@ export type SixRaceEntrant = {
 function seatGridPosition(
   seat: number,
   trackId: RaceTrackId,
-): { x: number; z: number; angle: number } {
+): { x: number; z: number; angle: number; heading: number } {
   const center = trackCenter(RACE_START_ANGLE, trackId);
   const tangent = trackTangent(RACE_START_ANGLE, trackId);
   const nx = tangent.z;
@@ -56,7 +56,14 @@ function seatGridPosition(
   const back = row * 5.6;
   const x = center.x + nx * lateral - tangent.x * back;
   const z = center.z + nz * lateral - tangent.z * back;
-  return { x, z, angle: trackAngleAt(x, z, trackId) };
+  const angle = trackAngleAt(x, z, trackId);
+  const gridTangent = trackTangent(angle, trackId);
+  return {
+    x,
+    z,
+    angle,
+    heading: Math.atan2(gridTangent.x, gridTangent.z),
+  };
 }
 
 export function createSixRaceEntrants(
@@ -72,7 +79,7 @@ export function createSixRaceEntrants(
     const grid = seatGridPosition(seat, trackId);
     car.x = grid.x;
     car.z = grid.z;
-    car.heading = grid.angle;
+    car.heading = grid.heading;
     car.angle = grid.angle;
     car.prevAngle = grid.angle;
     car.startAngle = grid.angle;

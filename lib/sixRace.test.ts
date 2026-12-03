@@ -11,6 +11,7 @@ import {
   RACE_MAX_SPEED,
   RACE_TRACK_HALF_WIDTH,
   trackOffset,
+  trackTangent,
   type RaceControl,
 } from "./racing";
 
@@ -43,6 +44,14 @@ describe("six-player race", () => {
       entrants.map((e) => `${e.car.x.toFixed(2)}:${e.car.z.toFixed(2)}`),
     );
     expect(keys.size).toBe(6);
+
+    for (const entrant of entrants) {
+      const tangent = trackTangent(entrant.car.angle, "neon-ring");
+      expect(entrant.car.heading).toBeCloseTo(
+        Math.atan2(tangent.x, tangent.z),
+        5,
+      );
+    }
   });
 
   it("advances all cars and caps speed", () => {

@@ -73,7 +73,8 @@ export const RACE_CARS: Record<RaceCarId, RaceCarSpec> = {
     tagline: "Planted wide stance with steady cornering balance and strong mid-range pull",
     bodyStyle: "rally",
     modelUrl: "/models/cars/citroen_c5_aircross.glb",
-    modelYawOffset: 0,
+    // This GLB's headlights/grille are on local -Z; the race forward is +Z.
+    modelYawOffset: Math.PI,
     targetLength: 3.7,
     primaryHex: 0x38bdf8,
     rivalHex: 0xf43f5e,
@@ -109,7 +110,8 @@ export const RACE_CARS: Record<RaceCarId, RaceCarSpec> = {
     tagline: "Iconic boxy sleeper van with unstoppable momentum and heavy-duty presence",
     bodyStyle: "gt",
     modelUrl: "/models/cars/2005_toyota_hiace.glb",
-    modelYawOffset: Math.PI / 2,
+    // The HiAce is authored along +X; rotate its nose onto race-forward +Z.
+    modelYawOffset: -Math.PI / 2,
     targetLength: 3.85,
     primaryHex: 0xe2e8f0,
     rivalHex: 0xf59e0b,
