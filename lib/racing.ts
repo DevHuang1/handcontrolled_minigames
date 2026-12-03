@@ -1,9 +1,18 @@
+import {
+  isRaceEnvId,
+  type RaceEnvId,
+} from "./racingEnvironments";
+import {
+  isRaceCarId,
+  type RaceCarId,
+} from "./racingCars";
+
 /**
- * Shared rules and arcade physics for the 1v1 racing minigame.
+ * Shared rules, track definitions, and arcade physics for 1v1 racing.
  *
- * The track is an elliptical ring. Cars drive on a 2D plane (x, z), can steer,
- * accelerate and brake, and are kept inside the neon barriers. Race progress is
- * tracked by the unwrapped ellipse angle, so a full loop increments a lap.
+ * Each circuit is pre-sampled along a smooth closed loop so cars can drive on
+ * complex multi-apex, chicane, and hairpin tracks with exact perpendicular wall
+ * containment and continuous lap tracking.
  *
  * The host simulates both cars. Online guests send a RaceControl and render
  * interpolated RaceSnapshot data. Split-screen phones send the same controls
@@ -11,6 +20,12 @@
  */
 
 export type RaceColor = "w" | "b";
+
+export type RaceTrackId =
+  | "neon-ring"
+  | "serpent-gp"
+  | "chicane-complex"
+  | "switchback-canyon";
 
 export type RaceControl = {
   steer: number;
@@ -53,28 +68,64 @@ export type RaceSnapshot = {
   countdownMs: number;
   raceKey: number;
   at: number;
+  trackId?: RaceTrackId;
+  envId?: RaceEnvId;
+  carW?: RaceCarId;
+  carB?: RaceCarId;
 };
 
 export const RACE_LAPS = 3;
 export const RACE_WIN_LAPS = RACE_LAPS;
-export const RACE_MAX_SPEED = 25;
-export const RACE_AI_MAX_SPEED = 23.2;
-export const RACE_ACCEL = 16;
-export const RACE_BRAKE = 30;
-export const RACE_DRAG = 0.52;
-export const RACE_STEER_RATE = 1.75;
+export const RACE_MAX_SPEED = 36.5;
+export const RACE_AI_MAX_SPEED = 35;
+export const RACE_ACCEL = 21;
+export const RACE_BRAKE = 39;
+export const RACE_DRAG = 0.5;
+export const RACE_STEER_RATE = 1.8;
 
-export const RACE_TRACK_RX = 22;
-export const RACE_TRACK_RZ = 13;
-export const RACE_TRACK_HALF_WIDTH = 4.6;
+export const RACE_TRACK_RX = 56;
+export const RACE_TRACK_RZ = 37.5;
+export const RACE_TRACK_HALF_WIDTH = 14.5;
 export const RACE_CAR_HALF_WIDTH = 0.78;
 export const RACE_WALL_LIMIT = RACE_TRACK_HALF_WIDTH - RACE_CAR_HALF_WIDTH;
 export const RACE_START_ANGLE = -0.26;
 export const RACE_COUNTDOWN_MS = 3200;
 export const RACE_CAR_LENGTH = 2.3;
-export const RACE_CAR_GAP = 1.35;
+export const RACE_CAR_GAP = 2.6;
+
+export const DEFAULT_RACE_TRACK: RaceTrackId = "neon-ring";
 
 const TWO_PI = Math.PI * 2;
+const TRACK_SAMPLES = 480;
+
+type TrackSample = {
+  x: number;
+  z: number;
+  tx: number;
+  tz: number;
+  nx: number;
+  nz: number;
+  heading: number;
+  curvature: number;
+  s: number;
+};
+
+export type RaceTrackMeta = {
+  id: RaceTrackId;
+  name: string;
+  tagline: string;
+  difficulty: "Fast" | "Technical" | "Hardcore";
+  halfWidth: number;
+  wallLimit: number;
+  totalLength: number;
+  maxExtent: number;
+  minCurvatureRadius: number;
+  svgPath: string;
+};
+
+type CompiledTrack = RaceTrackMeta & {
+  samples: TrackSample[];
+};
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -87,87 +138,433 @@ function normalizeAngle(value: number): number {
   return angle;
 }
 
-/**
- * A compound, three-lobed circuit instead of a plain oval. The radius varies
- * smoothly with the track angle, adding long sweepers, tighter entries and a
- * couple of chicane-like direction changes while keeping a single non-crossing
- * loop for progress tracking.
- */
-function trackRadiusScale(angle: number): number {
-  return (
-    1 +
-    0.13 * Math.cos(angle * 3 + 0.6) +
-    0.055 * Math.sin(angle * 2 - 0.4)
-  );
+function wrapZeroToTwoPi(value: number): number {
+  const mod = value % TWO_PI;
+  return mod < 0 ? mod + TWO_PI : mod;
 }
 
-function trackRadiusScaleDerivative(angle: number): number {
-  return (
-    -0.39 * Math.sin(angle * 3 + 0.6) +
-    0.11 * Math.cos(angle * 2 - 0.4)
-  );
+function neonRingPoint(angle: number): [number, number] {
+  const radius =
+    1 +
+    0.085 * Math.cos(angle * 3 + 0.6) +
+    0.045 * Math.sin(angle * 2 - 0.4);
+  return [
+    Math.cos(angle) * RACE_TRACK_RX * radius,
+    Math.sin(angle) * RACE_TRACK_RZ * radius,
+  ];
+}
+
+function evalClosedBSpline(
+  points: readonly (readonly [number, number])[],
+  fraction: number,
+): [number, number] {
+  const count = points.length;
+  const u = (((fraction % 1) + 1) % 1) * count;
+  const index = Math.floor(u) % count;
+  const t = u - Math.floor(u);
+  const p0 = points[(index - 1 + count) % count];
+  const p1 = points[index];
+  const p2 = points[(index + 1) % count];
+  const p3 = points[(index + 2) % count];
+  const t2 = t * t;
+  const t3 = t2 * t;
+  const b0 = (1 - 3 * t + 3 * t2 - t3) / 6;
+  const b1 = (4 - 6 * t2 + 3 * t3) / 6;
+  const b2 = (1 + 3 * t + 3 * t2 - 3 * t3) / 6;
+  const b3 = t3 / 6;
+  return [
+    b0 * p0[0] + b1 * p1[0] + b2 * p2[0] + b3 * p3[0],
+    b0 * p0[1] + b1 * p1[1] + b2 * p2[1] + b3 * p3[1],
+  ];
+}
+
+function buildSvgPath(points: readonly [number, number][]): string {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const [x, z] of points) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  const span = Math.max(maxX - minX, maxZ - minZ, 1);
+  const pad = 12;
+  const scale = (100 - pad * 2) / span;
+  const offsetX = (100 - (maxX - minX) * scale) * 0.5;
+  const offsetY = (100 - (maxZ - minZ) * scale) * 0.5;
+  const commands: string[] = [];
+  for (let i = 0; i < points.length; i += 4) {
+    const [x, z] = points[i];
+    const px = (offsetX + (x - minX) * scale).toFixed(1);
+    const py = (offsetY + (z - minZ) * scale).toFixed(1);
+    commands.push(`${i === 0 ? "M" : "L"}${px} ${py}`);
+  }
+  commands.push("Z");
+  return commands.join(" ");
+}
+
+function compileTrack(spec: {
+  id: RaceTrackId;
+  name: string;
+  tagline: string;
+  difficulty: "Fast" | "Technical" | "Hardcore";
+  halfWidth: number;
+  pointAt: (angle: number) => [number, number];
+}): CompiledTrack {
+  const rawPoints: [number, number][] = [];
+  for (let i = 0; i < TRACK_SAMPLES; i += 1) {
+    rawPoints.push(spec.pointAt((i / TRACK_SAMPLES) * TWO_PI));
+  }
+
+  let cumulativeS = 0;
+  let maxRadius = 0;
+  const preliminary = rawPoints.map(([x, z], i) => {
+    const prev = rawPoints[(i - 1 + TRACK_SAMPLES) % TRACK_SAMPLES];
+    const next = rawPoints[(i + 1) % TRACK_SAMPLES];
+    if (i > 0) {
+      cumulativeS += Math.hypot(x - prev[0], z - prev[1]);
+    }
+    const dx = next[0] - prev[0];
+    const dz = next[1] - prev[1];
+    const length = Math.hypot(dx, dz) || 1;
+    const tx = dx / length;
+    const tz = dz / length;
+    maxRadius = Math.max(maxRadius, Math.hypot(x, z));
+    return {
+      x,
+      z,
+      tx,
+      tz,
+      nx: tz,
+      nz: -tx,
+      heading: Math.atan2(tx, tz),
+      s: cumulativeS,
+    };
+  });
+
+  const last = rawPoints[TRACK_SAMPLES - 1];
+  const first = rawPoints[0];
+  const totalLength =
+    cumulativeS + Math.hypot(first[0] - last[0], first[1] - last[1]);
+
+  let minCurvatureRadius = Infinity;
+  const samples: TrackSample[] = preliminary.map((item, i) => {
+    const prev = preliminary[(i - 1 + TRACK_SAMPLES) % TRACK_SAMPLES];
+    const next = preliminary[(i + 1) % TRACK_SAMPLES];
+    const ds =
+      Math.hypot(item.x - prev.x, item.z - prev.z) +
+      Math.hypot(next.x - item.x, next.z - item.z);
+    const dHeading = normalizeAngle(next.heading - prev.heading);
+    const curvature = ds > 1e-6 ? dHeading / ds : 0;
+    if (Math.abs(curvature) > 1e-6) {
+      minCurvatureRadius = Math.min(
+        minCurvatureRadius,
+        1 / Math.abs(curvature),
+      );
+    }
+    return { ...item, curvature };
+  });
+
+  return {
+    id: spec.id,
+    name: spec.name,
+    tagline: spec.tagline,
+    difficulty: spec.difficulty,
+    halfWidth: spec.halfWidth,
+    wallLimit: spec.halfWidth - RACE_CAR_HALF_WIDTH,
+    totalLength,
+    maxExtent: maxRadius + spec.halfWidth,
+    minCurvatureRadius,
+    svgPath: buildSvgPath(rawPoints),
+    samples,
+  };
+}
+
+const SERPENT_POINTS = [
+  [95, -45],
+  [95, 0],
+  [95, 45],
+  [71, 83],
+  [34, 83],
+  [4, 49],
+  [-34, 83],
+  [-80, 76],
+  [-106, 34],
+  [-69, 0],
+  [-106, -42],
+  [-64, -87],
+  [-11, -53],
+  [34, -83],
+  [80, -71],
+] as const;
+
+const CHICANE_POINTS = [
+  [98, -42],
+  [98, 0],
+  [98, 45],
+  [60, 80],
+  [15, 53],
+  [-15, 83],
+  [-64, 83],
+  [-102, 45],
+  [-64, 7],
+  [-106, -31],
+  [-83, -80],
+  [-27, -83],
+  [11, -42],
+  [53, -76],
+  [87, -69],
+] as const;
+
+const SWITCHBACK_POINTS = [
+  [106, -49],
+  [106, 0],
+  [102, 49],
+  [69, 91],
+  [15, 83],
+  [-11, 42],
+  [-45, 38],
+  [-71, 80],
+  [-120, 57],
+  [-120, 4],
+  [-83, -22],
+  [-118, -64],
+  [-60, -95],
+  [-7, -60],
+  [42, -91],
+  [91, -76],
+] as const;
+
+const COMPILED_TRACKS: Record<RaceTrackId, CompiledTrack> = {
+  "neon-ring": compileTrack({
+    id: "neon-ring",
+    name: "Neon Ring",
+    tagline: "Wide sweepers & high-speed overtaking",
+    difficulty: "Fast",
+    halfWidth: RACE_TRACK_HALF_WIDTH,
+    pointAt: neonRingPoint,
+  }),
+  "serpent-gp": compileTrack({
+    id: "serpent-gp",
+    name: "Serpent GP",
+    tagline: "Hairpin Turn 1, sweeping esses & fast back bends",
+    difficulty: "Technical",
+    halfWidth: 14.5,
+    pointAt: (angle) => evalClosedBSpline(SERPENT_POINTS, angle / TWO_PI),
+  }),
+  "chicane-complex": compileTrack({
+    id: "chicane-complex",
+    name: "Chicane Complex",
+    tagline: "Inward stadium chicane & twin hairpin switchbacks",
+    difficulty: "Technical",
+    halfWidth: 14.5,
+    pointAt: (angle) => evalClosedBSpline(CHICANE_POINTS, angle / TWO_PI),
+  }),
+  "switchback-canyon": compileTrack({
+    id: "switchback-canyon",
+    name: "Switchback Canyon",
+    tagline: "Long Grand Prix circuit with technical S-bends & hairpins",
+    difficulty: "Hardcore",
+    halfWidth: 15,
+    pointAt: (angle) => evalClosedBSpline(SWITCHBACK_POINTS, angle / TWO_PI),
+  }),
+};
+
+export const RACE_TRACKS: Record<RaceTrackId, RaceTrackMeta> = {
+  "neon-ring": COMPILED_TRACKS["neon-ring"],
+  "serpent-gp": COMPILED_TRACKS["serpent-gp"],
+  "chicane-complex": COMPILED_TRACKS["chicane-complex"],
+  "switchback-canyon": COMPILED_TRACKS["switchback-canyon"],
+};
+
+export const RACE_TRACK_LIST: RaceTrackMeta[] = Object.values(RACE_TRACKS);
+
+export function isRaceTrackId(raw: unknown): raw is RaceTrackId {
+  return typeof raw === "string" && raw in COMPILED_TRACKS;
+}
+
+function getCompiledTrack(trackId: RaceTrackId = DEFAULT_RACE_TRACK): CompiledTrack {
+  return COMPILED_TRACKS[trackId] ?? COMPILED_TRACKS[DEFAULT_RACE_TRACK];
+}
+
+function sampleTrackAt(
+  angle: number,
+  trackId: RaceTrackId = DEFAULT_RACE_TRACK,
+): TrackSample {
+  const track = getCompiledTrack(trackId);
+  const exact = (wrapZeroToTwoPi(angle) / TWO_PI) * TRACK_SAMPLES;
+  const i0 = Math.floor(exact) % TRACK_SAMPLES;
+  const i1 = (i0 + 1) % TRACK_SAMPLES;
+  const frac = exact - Math.floor(exact);
+  const a = track.samples[i0];
+  const b = track.samples[i1];
+  const tx = a.tx + (b.tx - a.tx) * frac;
+  const tz = a.tz + (b.tz - a.tz) * frac;
+  const tLen = Math.hypot(tx, tz) || 1;
+  const utx = tx / tLen;
+  const utz = tz / tLen;
+  return {
+    x: a.x + (b.x - a.x) * frac,
+    z: a.z + (b.z - a.z) * frac,
+    tx: utx,
+    tz: utz,
+    nx: utz,
+    nz: -utx,
+    heading: Math.atan2(utx, utz),
+    curvature: a.curvature + (b.curvature - a.curvature) * frac,
+    s: a.s + (b.s - a.s) * frac,
+  };
+}
+
+type TrackProjection = {
+  cx: number;
+  cz: number;
+  tx: number;
+  tz: number;
+  offset: number;
+  angle: number;
+};
+
+function scanSegments(
+  x: number,
+  z: number,
+  samples: TrackSample[],
+  startIndex: number,
+  count: number,
+): { dist2: number; cx: number; cz: number; tx: number; tz: number; angle: number } {
+  let bestDist2 = Infinity;
+  let bestCx = 0;
+  let bestCz = 0;
+  let bestTx = 0;
+  let bestTz = 1;
+  let bestAngle = 0;
+
+  for (let offset = 0; offset < count; offset += 1) {
+    const i = ((startIndex + offset) % TRACK_SAMPLES + TRACK_SAMPLES) % TRACK_SAMPLES;
+    const a = samples[i];
+    const b = samples[(i + 1) % TRACK_SAMPLES];
+    const abx = b.x - a.x;
+    const abz = b.z - a.z;
+    const abLen2 = abx * abx + abz * abz;
+    const frac =
+      abLen2 > 1e-8
+        ? clamp(((x - a.x) * abx + (z - a.z) * abz) / abLen2, 0, 1)
+        : 0;
+    const cx = a.x + abx * frac;
+    const cz = a.z + abz * frac;
+    const dx = x - cx;
+    const dz = z - cz;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < bestDist2) {
+      bestDist2 = d2;
+      bestCx = cx;
+      bestCz = cz;
+      const segLen = Math.sqrt(abLen2) || 1;
+      bestTx = abx / segLen;
+      bestTz = abz / segLen;
+      bestAngle = normalizeAngle(((i + frac) / TRACK_SAMPLES) * TWO_PI);
+    }
+  }
+
+  return {
+    dist2: bestDist2,
+    cx: bestCx,
+    cz: bestCz,
+    tx: bestTx,
+    tz: bestTz,
+    angle: bestAngle,
+  };
+}
+
+function projectOntoTrack(
+  x: number,
+  z: number,
+  trackId: RaceTrackId = DEFAULT_RACE_TRACK,
+  hintAngle?: number,
+): TrackProjection {
+  const track = getCompiledTrack(trackId);
+  const samples = track.samples;
+  if (hintAngle !== undefined && Number.isFinite(hintAngle)) {
+    const hintIdx =
+      Math.floor((wrapZeroToTwoPi(hintAngle) / TWO_PI) * TRACK_SAMPLES) %
+      TRACK_SAMPLES;
+    const local = scanSegments(x, z, samples, hintIdx - 24, 49);
+    if (local.dist2 <= (track.halfWidth * 1.85) ** 2) {
+      return {
+        cx: local.cx,
+        cz: local.cz,
+        tx: local.tx,
+        tz: local.tz,
+        offset: Math.sqrt(local.dist2),
+        angle: local.angle,
+      };
+    }
+  }
+  const full = scanSegments(x, z, samples, 0, TRACK_SAMPLES);
+  return {
+    cx: full.cx,
+    cz: full.cz,
+    tx: full.tx,
+    tz: full.tz,
+    offset: Math.sqrt(full.dist2),
+    angle: full.angle,
+  };
 }
 
 export function raceOpponent(color: RaceColor): RaceColor {
   return color === "w" ? "b" : "w";
 }
 
-export function trackCenter(angle: number): { x: number; z: number } {
-  const radius = trackRadiusScale(angle);
-  return {
-    x: Math.cos(angle) * RACE_TRACK_RX * radius,
-    z: Math.sin(angle) * RACE_TRACK_RZ * radius,
-  };
+export function trackCenter(
+  angle: number,
+  trackId: RaceTrackId = DEFAULT_RACE_TRACK,
+): { x: number; z: number } {
+  const sample = sampleTrackAt(angle, trackId);
+  return { x: sample.x, z: sample.z };
 }
 
-export function trackTangent(angle: number): { x: number; z: number } {
-  const radius = trackRadiusScale(angle);
-  const derivative = trackRadiusScaleDerivative(angle);
-  const cosine = Math.cos(angle);
-  const sine = Math.sin(angle);
-  const x = RACE_TRACK_RX * (cosine * derivative - sine * radius);
-  const z = RACE_TRACK_RZ * (sine * derivative + cosine * radius);
-  const length = Math.hypot(x, z) || 1;
-  return { x: x / length, z: z / length };
+export function trackTangent(
+  angle: number,
+  trackId: RaceTrackId = DEFAULT_RACE_TRACK,
+): { x: number; z: number } {
+  const sample = sampleTrackAt(angle, trackId);
+  return { x: sample.tx, z: sample.tz };
 }
 
-/** Approximate heading (radians) of the centerline tangent at an angle. */
-function trackHeading(angle: number): number {
-  const tangent = trackTangent(angle);
-  return Math.atan2(tangent.x, tangent.z);
+export function trackAngleAt(
+  x: number,
+  z: number,
+  trackId: RaceTrackId = DEFAULT_RACE_TRACK,
+): number {
+  return projectOntoTrack(x, z, trackId).angle;
 }
 
-/** Signed heading change per track-angle unit, used for corner speed control. */
-function trackCurvature(angle: number): number {
-  const step = 0.06;
-  return normalizeAngle(trackHeading(angle + step) - trackHeading(angle - step)) / (step * 2);
+/** Perpendicular distance from the ideal track centerline. */
+export function trackOffset(
+  x: number,
+  z: number,
+  trackId: RaceTrackId = DEFAULT_RACE_TRACK,
+): number {
+  return projectOntoTrack(x, z, trackId).offset;
 }
 
-
-export function trackAngleAt(x: number, z: number): number {
-  return Math.atan2(z / RACE_TRACK_RZ, x / RACE_TRACK_RX);
-}
-
-/** Distance from the ideal centerline at the car's current ellipse angle. */
-export function trackOffset(x: number, z: number): number {
-  const center = trackCenter(trackAngleAt(x, z));
-  return Math.hypot(x - center.x, z - center.z);
-}
-
-export function createRaceCar(color: RaceColor): RaceCarState {
-  const center = trackCenter(RACE_START_ANGLE);
-  const tangent = trackTangent(RACE_START_ANGLE);
-  const normal = { x: tangent.z, z: -tangent.x };
+export function createRaceCar(
+  color: RaceColor,
+  trackId: RaceTrackId = DEFAULT_RACE_TRACK,
+): RaceCarState {
+  const sample = sampleTrackAt(RACE_START_ANGLE, trackId);
   const lateral = color === "w" ? RACE_CAR_GAP : -RACE_CAR_GAP;
-  const x = center.x + normal.x * lateral;
-  const z = center.z + normal.z * lateral;
+  const x = sample.x + sample.nx * lateral;
+  const z = sample.z + sample.nz * lateral;
   return {
     x,
     z,
-    heading: Math.atan2(tangent.x, tangent.z),
+    heading: sample.heading,
     speed: 0,
     angle: RACE_START_ANGLE,
-    prevAngle: trackAngleAt(x, z),
+    prevAngle: RACE_START_ANGLE,
     startAngle: RACE_START_ANGLE,
     laps: 0,
     progress: 0,
@@ -176,13 +573,21 @@ export function createRaceCar(color: RaceColor): RaceCarState {
   };
 }
 
-export function createRaceCars(): Record<RaceColor, RaceCarState> {
-  return { w: createRaceCar("w"), b: createRaceCar("b") };
+export function createRaceCars(
+  trackId: RaceTrackId = DEFAULT_RACE_TRACK,
+): Record<RaceColor, RaceCarState> {
+  return {
+    w: createRaceCar("w", trackId),
+    b: createRaceCar("b", trackId),
+  };
 }
 
-export function resetRaceCar(car: RaceCarState, color: RaceColor): void {
-  const next = createRaceCar(color);
-  Object.assign(car, next);
+export function resetRaceCar(
+  car: RaceCarState,
+  color: RaceColor,
+  trackId: RaceTrackId = DEFAULT_RACE_TRACK,
+): void {
+  Object.assign(car, createRaceCar(color, trackId));
 }
 
 export function emptyRaceControl(at = 0): RaceControl {
@@ -226,53 +631,63 @@ export function stepRaceCar(
   control: RaceControl,
   dt: number,
   maxSpeed = RACE_MAX_SPEED,
+  trackId: RaceTrackId = DEFAULT_RACE_TRACK,
+  handling: { accelMul?: number; steerMul?: number } = {},
 ): void {
   if (car.finished) return;
+  const track = getCompiledTrack(trackId);
   const throttle = clamp(control.throttle, 0, 1);
   const steer = clamp(control.steer, -1, 1);
+  const accelMul = handling.accelMul ?? 1;
+  const steerMul = handling.steerMul ?? 1;
 
-  car.speed += throttle * RACE_ACCEL * dt;
+  car.speed += throttle * RACE_ACCEL * accelMul * dt;
   if (control.brake) car.speed -= RACE_BRAKE * dt;
   car.speed -= car.speed * RACE_DRAG * dt;
   car.speed = clamp(car.speed, 0, maxSpeed);
 
   const grip = clamp(car.speed / 5.5, 0, 1);
-  car.heading += steer * RACE_STEER_RATE * grip * dt;
+  // In Three.js (+Y up, +Z forward at heading=0), screen-right is -X, so
+  // turning right decreases heading. Wheel, gyro and keyboard all send +steer
+  // for right.
+  car.heading -= steer * RACE_STEER_RATE * steerMul * grip * dt;
   car.x += Math.sin(car.heading) * car.speed * dt;
   car.z += Math.cos(car.heading) * car.speed * dt;
 
-  const rawAngle = trackAngleAt(car.x, car.z);
-  const center = trackCenter(rawAngle);
-  let dx = car.x - center.x;
-  let dz = car.z - center.z;
-  const offset = Math.hypot(dx, dz);
-  if (offset > RACE_WALL_LIMIT) {
-    const nx = offset > 1e-6 ? dx / offset : 1;
-    const nz = offset > 1e-6 ? dz / offset : 0;
-    car.x = center.x + nx * RACE_WALL_LIMIT;
-    car.z = center.z + nz * RACE_WALL_LIMIT;
+  const proj = projectOntoTrack(car.x, car.z, trackId, car.angle);
+  if (proj.offset > track.wallLimit) {
+    const dx = car.x - proj.cx;
+    const dz = car.z - proj.cz;
+    const nx = proj.offset > 1e-6 ? dx / proj.offset : 1;
+    const nz = proj.offset > 1e-6 ? dz / proj.offset : 0;
+
+    // Keep the car pinned to the barrier it hit, never teleport it back to the
+    // centerline. Only the outward part of the motion is cancelled.
+    car.x = proj.cx + nx * track.wallLimit;
+    car.z = proj.cz + nz * track.wallLimit;
+
     const forwardX = Math.sin(car.heading);
     const forwardZ = Math.cos(car.heading);
     const outward = forwardX * nx + forwardZ * nz;
-    if (outward > 0.03) {
-      // Scrub speed on the hit, then align the car with the barrier tangent so
-      // it slides along the wall instead of grinding to a stop every frame.
-      car.speed *= outward > 0.35 ? 0.74 : 0.94;
-      let tx = -nz;
-      let tz = nx;
-      if (forwardX * tx + forwardZ * tz < 0) {
-        tx = -tx;
-        tz = -tz;
-      }
-      car.heading = Math.atan2(tx, tz);
+    if (outward > 0.02) {
+      // Reflect the outward component with a little restitution so shallow hits
+      // scrape along the barrier and head-on hits bounce clear of it. The
+      // along-wall component is preserved, so the car keeps its momentum and
+      // its progress instead of resetting.
+      const restitution = 0.22;
+      const reflectedX = forwardX - (1 + restitution) * outward * nx;
+      const reflectedZ = forwardZ - (1 + restitution) * outward * nz;
+      const reflectedLength = Math.hypot(reflectedX, reflectedZ) || 1;
+      car.heading = Math.atan2(
+        reflectedX / reflectedLength,
+        reflectedZ / reflectedLength,
+      );
+      car.speed *= 1 - Math.min(0.55, outward * 0.8);
     }
-    dx = car.x - center.x;
-    dz = car.z - center.z;
   }
 
-  car.prevAngle = rawAngle;
-  let delta = rawAngle - car.angle;
-  delta = normalizeAngle(delta);
+  car.prevAngle = proj.angle;
+  const delta = normalizeAngle(proj.angle - car.angle);
   car.angle += delta;
 
   const completed = car.angle - car.startAngle;
@@ -310,38 +725,112 @@ export function aiRaceControl(
   car: RaceCarState,
   now: number,
   maxSpeed = RACE_AI_MAX_SPEED,
+  trackId: RaceTrackId = DEFAULT_RACE_TRACK,
+  opponent?: RaceCarState,
 ): RaceControl {
+  const track = getCompiledTrack(trackId);
   const speed = Math.min(car.speed, maxSpeed);
-  const lookAhead = 0.32 + speed * 0.018;
-  const targetAngle = car.angle + lookAhead;
-  const center = trackCenter(targetAngle);
-  const tangent = trackTangent(targetAngle);
-  const curvature = trackCurvature(targetAngle);
-  const normal = { x: tangent.z, z: -tangent.x };
-  // Aim slightly inside long corners, but stay on the road.
+  const lookAheadMeters = 10 + speed * 0.42;
+  const lookAheadAngle = (lookAheadMeters / track.totalLength) * TWO_PI;
+  const curSample = sampleTrackAt(car.angle, trackId);
+  const nearSample = sampleTrackAt(car.angle + lookAheadAngle * 0.45, trackId);
+  const midSample = sampleTrackAt(car.angle + lookAheadAngle * 0.72, trackId);
+  const sample = sampleTrackAt(car.angle + lookAheadAngle, trackId);
+  const farSample = sampleTrackAt(car.angle + lookAheadAngle * 1.45, trackId);
+  const horizonSample = sampleTrackAt(car.angle + lookAheadAngle * 2.05, trackId);
+
+  // Dive toward the true inside apex on widened tracks while opening the exit line.
+  const apexCurvature = sample.curvature * 0.58 + farSample.curvature * 0.42;
   const lineOffset = clamp(
-    -Math.sign(curvature) * Math.abs(curvature) * 3.8,
-    -RACE_TRACK_HALF_WIDTH * 0.32,
-    RACE_TRACK_HALF_WIDTH * 0.32,
+    apexCurvature * 52,
+    -track.wallLimit * 0.62,
+    track.wallLimit * 0.62,
   );
-  const targetX = center.x + normal.x * lineOffset;
-  const targetZ = center.z + normal.z * lineOffset;
+
+  // When approaching a slower car ahead, pick whichever side of the opponent has
+  // safe track room rather than driving into a barrier or rear-ending them.
+  let overtakeTarget: { x: number; z: number } | null = null;
+  if (opponent && !opponent.finished) {
+    const forwardDx = Math.sin(car.heading);
+    const forwardDz = Math.cos(car.heading);
+    const relX = opponent.x - car.x;
+    const relZ = opponent.z - car.z;
+    const forwardDist = relX * forwardDx + relZ * forwardDz;
+    const lateralDist = relX * forwardDz - relZ * forwardDx;
+    if (
+      forwardDist > 0.5 &&
+      forwardDist < track.halfWidth * 0.85 &&
+      Math.abs(lateralDist) < track.halfWidth * 0.3
+    ) {
+      const oppAngle =
+        car.angle + ((Math.max(2.5, forwardDist) / track.totalLength) * TWO_PI);
+      const oppTrack = sampleTrackAt(oppAngle, trackId);
+      const oppLat =
+        (opponent.x - oppTrack.x) * oppTrack.nx +
+        (opponent.z - oppTrack.z) * oppTrack.nz;
+      const clearance = track.halfWidth * 0.28;
+      const roomPlus = track.wallLimit - (oppLat + clearance);
+      const roomMinus = (oppLat - clearance) + track.wallLimit;
+      const preferredDir = lateralDist >= 0 ? -1 : 1;
+      const passDir =
+        preferredDir === 1
+          ? roomPlus >= 0 || roomPlus >= roomMinus
+            ? 1
+            : -1
+          : roomMinus >= 0 || roomMinus >= roomPlus
+            ? -1
+            : 1;
+      const passAngle =
+        car.angle +
+        ((Math.max(6.5, forwardDist + 3.6) / track.totalLength) * TWO_PI);
+      const passSample = sampleTrackAt(passAngle, trackId);
+      const desiredPassOffset = oppLat + passDir * clearance;
+      const passOffset = clamp(
+        desiredPassOffset,
+        -track.wallLimit * 0.84,
+        track.wallLimit * 0.84,
+      );
+      overtakeTarget = {
+        x: passSample.x + passSample.nx * passOffset,
+        z: passSample.z + passSample.nz * passOffset,
+      };
+    }
+  }
+
+  const targetX = overtakeTarget
+    ? overtakeTarget.x
+    : sample.x + sample.nx * lineOffset;
+  const targetZ = overtakeTarget
+    ? overtakeTarget.z
+    : sample.z + sample.nz * lineOffset;
   const desired = Math.atan2(targetX - car.x, targetZ - car.z);
   const difference = normalizeAngle(desired - car.heading);
 
-  // Slow for tight corners instead of ploughing straight through them.
-  const lateralGrip = 10.5;
-  const cornerSpeed = Math.sqrt(
-    lateralGrip / Math.max(0.18, Math.abs(curvature)),
+  // Profile braking into heavy hairpins early and stay flat out once the exit opens up.
+  const entryCurvature = Math.max(
+    Math.abs(nearSample.curvature) * 0.85,
+    Math.abs(midSample.curvature),
+    Math.abs(sample.curvature),
+    Math.abs(farSample.curvature) * 0.94,
+    Math.abs(horizonSample.curvature) * 0.78,
   );
-  const targetSpeed = Math.min(maxSpeed, cornerSpeed + 3.2);
-  const throttle = car.speed < targetSpeed ? 1 : 0.2;
+  const lateralGrip = 34;
+  const cornerSpeed = Math.sqrt(
+    lateralGrip / Math.max(0.011, entryCurvature),
+  );
+  const alignedExitBoost =
+    Math.abs(difference) < 0.25 &&
+    Math.abs(sample.curvature) <= Math.abs(curSample.curvature)
+      ? 1.5
+      : 0;
+  const targetSpeed = Math.min(maxSpeed, cornerSpeed + 5.8 + alignedExitBoost);
+  const throttle = car.speed < targetSpeed ? 1 : 0.22;
   const brake =
-    car.speed > targetSpeed + 2.6 ||
-    (Math.abs(difference) > 0.42 && car.speed > targetSpeed * 0.72);
+    car.speed > targetSpeed + 2.1 ||
+    (Math.abs(difference) > 0.44 && car.speed > targetSpeed * 0.72);
 
   return {
-    steer: clamp(difference * 2.6, -1, 1),
+    steer: clamp(-difference * 3.0, -1, 1),
     throttle,
     brake,
     at: now,
@@ -383,8 +872,9 @@ export function carToSnapshot(car: RaceCarState): RaceCarSnapshot {
 export function carFromSnapshot(
   snapshot: RaceCarSnapshot,
   color: RaceColor,
+  trackId: RaceTrackId = DEFAULT_RACE_TRACK,
 ): RaceCarState {
-  const start = createRaceCar(color);
+  const start = createRaceCar(color, trackId);
   return {
     ...start,
     x: snapshot.x,
@@ -392,7 +882,7 @@ export function carFromSnapshot(
     heading: snapshot.heading,
     speed: snapshot.speed,
     angle: snapshot.angle,
-    prevAngle: trackAngleAt(snapshot.x, snapshot.z),
+    prevAngle: snapshot.angle,
     laps: snapshot.laps,
     progress: snapshot.progress,
     finished: snapshot.finished,
@@ -458,5 +948,15 @@ export function parseRaceSnapshot(raw: unknown): RaceSnapshot | null {
     typeof value.at === "number" && Number.isFinite(value.at)
       ? value.at
       : 0;
-  return { cars: { w, b }, winner, countdownMs, raceKey, at };
+  return {
+    cars: { w, b },
+    winner,
+    countdownMs,
+    raceKey,
+    at,
+    trackId: isRaceTrackId(value.trackId) ? value.trackId : undefined,
+    envId: isRaceEnvId(value.envId) ? value.envId : undefined,
+    carW: isRaceCarId(value.carW) ? value.carW : undefined,
+    carB: isRaceCarId(value.carB) ? value.carB : undefined,
+  };
 }

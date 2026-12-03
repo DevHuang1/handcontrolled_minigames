@@ -8,6 +8,9 @@ import MultiplayerLobby from "@/components/MultiplayerLobby";
 import AirHockeyArena from "@/components/minigames/AirHockeyArena";
 import { useMultiplayer } from "@/hooks/useMultiplayer";
 import {
+  AIR_MALLET_MAX_X,
+  AIR_MALLET_MAX_Z,
+  AIR_MALLET_MIN_Z,
   AIR_WIN_SCORE,
   airMatchWinner,
   airOpponent,
@@ -99,8 +102,8 @@ export default function AirHockeyPage({ onExit }: AirHockeyPageProps) {
         Number.isFinite(z)
       ) {
         setRemoteMallet({
-          x: Math.max(-0.96, Math.min(0.96, x)),
-          z: Math.max(-1.92, Math.min(-0.42, z)),
+          x: Math.max(-AIR_MALLET_MAX_X, Math.min(AIR_MALLET_MAX_X, x)),
+          z: Math.max(-AIR_MALLET_MAX_Z, Math.min(-AIR_MALLET_MIN_Z, z)),
         });
       }
       return;

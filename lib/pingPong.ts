@@ -1,5 +1,5 @@
 /**
- * Shared types for the 3D ping pong minigame.
+ * Shared types, rules and AI helpers for the 3D ping pong minigame.
  *
  * Physics runs on the host; the guest receives snapshots and interpolates the
  * ball/paddles. Coordinates are world-space: White plays toward -Z, Black
@@ -20,12 +20,22 @@ export type PongSnapshot = {
 };
 
 export const PONG_WIN_SCORE = 7;
-export const PONG_TABLE_HALF_WIDTH = 1.2;
-export const PONG_TABLE_HALF_LENGTH = 2.1;
-export const PONG_PADDLE_Z = 2.15;
-export const PONG_PADDLE_HALF_WIDTH = 0.5;
+export const PONG_TABLE_HALF_WIDTH = 2.25;
+export const PONG_TABLE_HALF_LENGTH = 2.35;
+export const PONG_PADDLE_Z = 2.42;
+export const PONG_PADDLE_HALF_WIDTH = 0.56;
+export const PONG_PADDLE_MAX_X = PONG_TABLE_HALF_WIDTH - 0.15;
+export const PONG_OUT_X = PONG_TABLE_HALF_WIDTH + 0.65;
 export const PONG_BALL_RADIUS = 0.06;
 export const PONG_TABLE_Y = 0.75;
+export const PONG_GRAVITY = 9.8;
+export const PONG_NET_HEIGHT = 0.34;
+export const PONG_TABLE_SURFACE_Y = PONG_TABLE_Y + PONG_BALL_RADIUS + 0.01;
+export const PONG_TABLE_BOUNCE = 0.82;
+export const PONG_PADDLE_MIN_Y = 0.62;
+export const PONG_PADDLE_MAX_Y = 1.68;
+export const PONG_MAX_VX = 5.2;
+export const PONG_MAX_VZ = 9.2;
 
 export type PongBallState = {
   x: number;
@@ -36,8 +46,241 @@ export type PongBallState = {
   vz: number;
 };
 
+export type PongPointReason =
+  | "net"
+  | "own-side"
+  | "out"
+  | "missed";
+
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
+}
+
+/**
+ * Computes a tactical ballistic return velocity for the AI paddle:
+ *  - projects the opponent's lateral movement to wrong-foot them or hit into
+ *    the widest open sideline;
+ *  - varies between fast deep drives/smashes and shorter deceptive angles;
+ *  - mathematically guarantees net clearance and an in-bounds bounce.
+ */
+export function computePongAiReturn(
+  ball: PongBallState,
+  paddleX: number,
+  opponentX: number,
+  aiColor: PongColor = "b",
+  opponentVelX = 0,
+  rallyShotCount = 0,
+): { vx: number; vy: number; vz: number } {
+  const targetSign = aiColor === "b" ? 1 : -1;
+  const maxSafeX = PONG_TABLE_HALF_WIDTH - 0.24;
+
+  // Project where the player is moving to exploit open space / wrong-foot them.
+  const projectedOppX = clamp(
+    opponentX + clamp(opponentVelX, -4, 4) * 0.22,
+    -PONG_PADDLE_MAX_X,
+    PONG_PADDLE_MAX_X,
+  );
+  const cornerInset = 0.12 + (rallyShotCount % 3) * 0.07;
+  const sprinting = Math.abs(opponentVelX) > 1.15;
+  const centered = Math.abs(projectedOppX) < 0.5 && !sprinting;
+
+  let targetX: number;
+  if (sprinting) {
+    // Player is sprinting laterally -> hit behind their momentum.
+    targetX =
+      opponentVelX > 0
+        ? clamp(-maxSafeX + cornerInset, -maxSafeX, -0.7)
+        : clamp(maxSafeX - cornerInset, 0.7, maxSafeX);
+  } else if (centered && rallyShotCount % 4 === 3) {
+    // Jam the player's hitting shoulder instead of always going to a corner.
+    targetX = clamp(
+      projectedOppX + (ball.x >= 0 ? 0.34 : -0.34),
+      -maxSafeX,
+      maxSafeX,
+    );
+  } else {
+    const leftGap = projectedOppX - -maxSafeX;
+    const rightGap = maxSafeX - projectedOppX;
+    if (Math.abs(leftGap - rightGap) > 0.22) {
+      targetX =
+        leftGap > rightGap
+          ? clamp(-maxSafeX + cornerInset, -maxSafeX, -0.65)
+          : clamp(maxSafeX - cornerInset, 0.65, maxSafeX);
+    } else {
+      const lane = 0.18 + (rallyShotCount % 3) * 0.06;
+      targetX = ball.x >= 0 ? -(maxSafeX - lane) : maxSafeX - lane;
+    }
+  }
+
+  // Pick shot style: high ball -> hard smash, wide angle -> sharp crosscourt,
+  // plus deep drives and change-of-pace drops to break the player's rhythm.
+  const highBall = ball.y >= 1.16;
+  const wideCrosscourt = Math.abs(targetX - ball.x) > 1.8;
+  const shortDrop = !highBall && rallyShotCount % 4 === 2;
+  const midCourt = !highBall && !shortDrop && rallyShotCount % 5 === 3;
+
+  const targetZ =
+    targetSign *
+    (shortDrop
+      ? 1.18 + (rallyShotCount % 2) * 0.12
+      : highBall
+        ? PONG_TABLE_HALF_LENGTH - 0.34
+        : wideCrosscourt
+          ? 1.5 + (rallyShotCount % 2) * 0.1
+          : midCourt
+            ? 1.6
+            : 1.9 + (rallyShotCount % 3) * 0.07);
+
+  const zDist = Math.abs(targetZ - ball.z);
+  const desiredVz = clamp(
+    shortDrop
+      ? 5.4
+      : highBall
+        ? Math.max(7.6, Math.abs(ball.vz) * 1.12 + 0.9)
+        : Math.abs(ball.vz) * 1.08 + 0.85,
+    5.4,
+    PONG_MAX_VZ,
+  );
+  let flightTime = Math.max(0.24, zDist / desiredVz);
+
+  // Enforce enough arc to clear the net cleanly at z = 0 without bouncing on
+  // the AI's own side of the table.
+  const netClearY =
+    PONG_TABLE_Y + PONG_NET_HEIGHT + (highBall ? 0.08 : 0.11);
+  const zToNet = Math.abs(ball.z);
+  const netFrac = clamp(zToNet / Math.max(0.1, zDist), 0.1, 0.9);
+  const linearAtNet =
+    ball.y + netFrac * (PONG_TABLE_SURFACE_Y - ball.y);
+  const neededArc = netClearY - linearAtNet;
+  if (neededArc > 0) {
+    const denom = 0.5 * PONG_GRAVITY * netFrac * (1 - netFrac);
+    const minFlightTime = Math.sqrt(neededArc / Math.max(0.05, denom));
+    if (flightTime < minFlightTime) {
+      flightTime = minFlightTime;
+    }
+  }
+
+  const vz = clamp(targetSign * (zDist / flightTime), -PONG_MAX_VZ, PONG_MAX_VZ);
+  const actualTime = zDist / Math.max(0.1, Math.abs(vz));
+  const vy =
+    (PONG_TABLE_SURFACE_Y - ball.y) / actualTime +
+    0.5 * PONG_GRAVITY * actualTime;
+  const fullDistToPlane = Math.abs(targetSign * PONG_PADDLE_Z - ball.z);
+  const timeToPlane = fullDistToPlane / Math.max(0.1, Math.abs(vz));
+  const maxPlaneX = PONG_TABLE_HALF_WIDTH + 0.25;
+  const rawVx = (targetX - ball.x) / actualTime;
+  // Keep even sharp crosscourt angles crossing near the opponent's baseline
+  // within reachable court geometry instead of flying off the side before zPlane.
+  const clampedAngleVx =
+    rawVx >= 0
+      ? Math.min(rawVx, Math.max(1.2, (maxPlaneX - ball.x) / Math.max(0.25, timeToPlane)))
+      : Math.max(rawVx, Math.min(-1.2, (-maxPlaneX - ball.x) / Math.max(0.25, timeToPlane)));
+  const vx = clamp(clampedAngleVx, -PONG_MAX_VX, PONG_MAX_VX);
+
+  return { vx, vy, vz };
+}
+
+export type PongAiIntercept = {
+  x: number;
+  /** Seconds until the ball reaches the paddle plane. */
+  eta: number;
+};
+
+/**
+ * Predicts where and when a valid incoming ball will meet the AI paddle
+ * plane. Returns null if the ball is moving away, will hit the net, will
+ * bounce on the hitter's own side, or will sail out of bounds without
+ * bouncing in — so the AI never chases or rescues an opponent fault.
+ */
+export function predictPongAiIntercept(
+  ball: PongBallState,
+  planeZ: number,
+  aiColor: PongColor = "b",
+  alreadyBouncedOnReceiver = false,
+  paddleHalfWidth = PONG_PADDLE_MAX_X,
+): PongAiIntercept | null {
+  const towardAi = aiColor === "b" ? ball.vz < -0.01 : ball.vz > 0.01;
+  if (!towardAi) return null;
+
+  let { x, y, z, vx, vy, vz } = ball;
+  let bouncedIn = alreadyBouncedOnReceiver;
+  const dt = 1 / 120;
+  const aiHalfSign = aiColor === "b" ? -1 : 1;
+
+  // Six seconds covers slow defensive lobs as well as fast drives. The old
+  // three-second window made the AI give up on high, floaty returns.
+  for (let step = 0; step < 720; step += 1) {
+    const prevZ = z;
+    vy -= PONG_GRAVITY * dt;
+    x += vx * dt;
+    y += vy * dt;
+    z += vz * dt;
+
+    // Net fault check
+    const crossedNet = (prevZ > 0 && z <= 0) || (prevZ < 0 && z >= 0);
+    if (
+      crossedNet &&
+      y < PONG_TABLE_Y + PONG_NET_HEIGHT &&
+      Math.abs(x) <= PONG_TABLE_HALF_WIDTH + 0.08
+    ) {
+      return null;
+    }
+
+    // Table bounce check
+    if (
+      y <= PONG_TABLE_SURFACE_Y &&
+      vy < 0 &&
+      Math.abs(x) <= PONG_TABLE_HALF_WIDTH &&
+      Math.abs(z) <= PONG_TABLE_HALF_LENGTH
+    ) {
+      if (z * aiHalfSign <= 0) {
+        return null;
+      }
+      bouncedIn = true;
+      y = PONG_TABLE_SURFACE_Y;
+      vy = -vy * PONG_TABLE_BOUNCE;
+      vx *= 0.995;
+      vz *= 0.995;
+    }
+
+    if ((Math.abs(x) > PONG_OUT_X || y < 0.02) && !bouncedIn) {
+      return null;
+    }
+
+    const reachedPlane = aiColor === "b" ? z <= planeZ : z >= planeZ;
+    if (reachedPlane) {
+      if (!bouncedIn) {
+        return null;
+      }
+      if (y < PONG_PADDLE_MIN_Y || y > PONG_PADDLE_MAX_Y) {
+        return null;
+      }
+      return {
+        x: clamp(x, -paddleHalfWidth, paddleHalfWidth),
+        eta: (step + 1) * dt,
+      };
+    }
+  }
+
+  return null;
+}
+
+export function predictPongAiTargetX(
+  ball: PongBallState,
+  planeZ: number,
+  aiColor: PongColor = "b",
+  alreadyBouncedOnReceiver = false,
+  paddleHalfWidth = PONG_PADDLE_MAX_X,
+): number | null {
+  return (
+    predictPongAiIntercept(
+      ball,
+      planeZ,
+      aiColor,
+      alreadyBouncedOnReceiver,
+      paddleHalfWidth,
+    )?.x ?? null
+  );
 }
 
 /**
@@ -48,7 +291,7 @@ function clamp(value: number, min: number, max: number): number {
 export function pongAiTargetX(
   ball: PongBallState,
   planeZ: number,
-  paddleHalfWidth = 1.05,
+  paddleHalfWidth = PONG_PADDLE_MAX_X,
 ): number {
   if (ball.vz >= -0.01) {
     return clamp(ball.x * 0.3, -paddleHalfWidth * 0.8, paddleHalfWidth * 0.8);
@@ -65,6 +308,184 @@ export function pongAiTargetX(
   return clamp(predictedX, -paddleHalfWidth, paddleHalfWidth);
 }
 
+export type PongRallyContext = {
+  ball: PongBallState;
+  lastHitter: PongColor;
+  bouncedOnReceiver: boolean;
+  aiShotCount?: number;
+};
+
+export type PongStepParams = {
+  dt: number;
+  paddles: { w: number; b: number };
+  paddlePlanes: { w: number; b: number };
+  paddleVelX: { w: number; b: number };
+  pushBoost: { w: number; b: number };
+  aiColor: PongColor | null;
+};
+
+export type PongStepOutcome = {
+  pointWinner: PongColor | null;
+  reason?: PongPointReason;
+  hitBy?: PongColor;
+};
+
+/**
+ * Advances one physics substep of a live Ping Pong rally and enforces table
+ * tennis rules:
+ *  - hitting into the net loses the point immediately;
+ *  - bouncing on the hitter's own side loses the point immediately;
+ *  - flying past the baseline/wide without bouncing on the receiver's half
+ *    loses the point for the hitter;
+ *  - bouncing in on the receiver's half and exiting unreturned wins the point
+ *    for the hitter.
+ */
+export function stepPongRally(
+  ctx: PongRallyContext,
+  params: PongStepParams,
+): PongStepOutcome {
+  const { ball } = ctx;
+  const { dt, paddles, paddlePlanes, paddleVelX, pushBoost, aiColor } =
+    params;
+
+  ball.vy -= PONG_GRAVITY * dt;
+  const previousZ = ball.z;
+  ball.x += ball.vx * dt;
+  ball.y += ball.vy * dt;
+  ball.z += ball.vz * dt;
+
+  // Net collision: failing to clear the net loses the point for the hitter.
+  const crossedNet =
+    (previousZ > 0 && ball.z <= 0) || (previousZ < 0 && ball.z >= 0);
+  if (
+    crossedNet &&
+    Math.abs(previousZ - ball.z) < 1.2 &&
+    ball.y < PONG_TABLE_Y + PONG_NET_HEIGHT &&
+    Math.abs(ball.x) <= PONG_TABLE_HALF_WIDTH + 0.08
+  ) {
+    return {
+      pointWinner: opponentOf(ctx.lastHitter),
+      reason: "net",
+    };
+  }
+
+  // Table bounce check
+  if (
+    ball.y <= PONG_TABLE_SURFACE_Y &&
+    ball.vy < 0 &&
+    Math.abs(ball.x) <= PONG_TABLE_HALF_WIDTH &&
+    Math.abs(ball.z) <= PONG_TABLE_HALF_LENGTH
+  ) {
+    const bouncedOnOwnHalf =
+      (ctx.lastHitter === "w" && ball.z > 0) ||
+      (ctx.lastHitter === "b" && ball.z < 0);
+    if (bouncedOnOwnHalf) {
+      return {
+        pointWinner: opponentOf(ctx.lastHitter),
+        reason: "own-side",
+      };
+    }
+    ctx.bouncedOnReceiver = true;
+    ball.y = PONG_TABLE_SURFACE_Y;
+    ball.vy = -ball.vy * PONG_TABLE_BOUNCE;
+    ball.vx *= 0.995;
+    ball.vz *= 0.995;
+  }
+
+  // Paddle hits (only the receiving player can strike the ball)
+  let hitBy: PongColor | undefined;
+  for (const color of ["w", "b"] as const) {
+    if (ctx.lastHitter === color) continue;
+    const zPlane = paddlePlanes[color];
+    const movingToward = color === "w" ? ball.vz > 0 : ball.vz < 0;
+    const paddleX = paddles[color];
+    if (
+      movingToward &&
+      Math.abs(ball.z - zPlane) <= 0.22 &&
+      Math.abs(ball.x - paddleX) <= PONG_PADDLE_HALF_WIDTH + 0.14 &&
+      ball.y >= PONG_PADDLE_MIN_Y &&
+      ball.y <= PONG_PADDLE_MAX_Y
+    ) {
+      ball.z = zPlane - Math.sign(ball.vz) * 0.1;
+      if (aiColor === color) {
+        const oppColor = opponentOf(color);
+        const shotIdx = ctx.aiShotCount ?? 0;
+        ctx.aiShotCount = shotIdx + 1;
+        const aiShot = computePongAiReturn(
+          ball,
+          paddleX,
+          paddles[oppColor],
+          color,
+          paddleVelX[oppColor],
+          shotIdx,
+        );
+        ball.vx = aiShot.vx;
+        ball.vy = aiShot.vy;
+        ball.vz = aiShot.vz;
+      } else {
+        const boost = clamp(pushBoost[color], 0, 1.45);
+        const targetSign = color === "w" ? -1 : 1;
+        const speedZ = clamp(
+          Math.abs(ball.vz) * 1.02 + boost,
+          4.6,
+          PONG_MAX_VZ,
+        );
+        ball.vz = targetSign * speedZ;
+        ball.vx = clamp(
+          ball.vx * 0.4 + (ball.x - paddleX) * 2.5 + paddleVelX[color] * 2.8,
+          -PONG_MAX_VX,
+          PONG_MAX_VX,
+        );
+        // Compute a natural net-clearing arc for human hits (since hand input
+        // controls X and push depth, not paddle tilt), while heavy forward
+        // smashes drive flatter and deeper.
+        const targetZ =
+          targetSign *
+          clamp(1.45 + boost * 0.52, 1.45, PONG_TABLE_HALF_LENGTH - 0.1);
+        const zDist = Math.abs(targetZ - ball.z);
+        const flightTime = zDist / Math.max(1, speedZ);
+        const arcVy =
+          (PONG_TABLE_SURFACE_Y - ball.y) / flightTime +
+          0.5 * PONG_GRAVITY * flightTime;
+        const smashDip = Math.max(0, boost - 0.55) * 0.55;
+        ball.vy = clamp(
+          Math.max(arcVy - smashDip, ball.vy + 0.55 - boost * 0.15),
+          1.15,
+          3.9,
+        );
+      }
+      ctx.lastHitter = color;
+      ctx.bouncedOnReceiver = false;
+      hitBy = color;
+      break;
+    }
+  }
+
+  // Baseline / out-of-bounds checks
+  if (ball.z > paddlePlanes.w + 0.24) {
+    if (ctx.lastHitter === "b") {
+      return ctx.bouncedOnReceiver
+        ? { pointWinner: "b", reason: "missed", hitBy }
+        : { pointWinner: "w", reason: "out", hitBy };
+    }
+    return { pointWinner: "b", reason: "out", hitBy };
+  }
+  if (ball.z < paddlePlanes.b - 0.24) {
+    if (ctx.lastHitter === "w") {
+      return ctx.bouncedOnReceiver
+        ? { pointWinner: "w", reason: "missed", hitBy }
+        : { pointWinner: "b", reason: "out", hitBy };
+    }
+    return { pointWinner: "w", reason: "out", hitBy };
+  }
+  if (Math.abs(ball.x) > PONG_OUT_X || ball.y < 0.02) {
+    return ctx.bouncedOnReceiver
+      ? { pointWinner: ctx.lastHitter, reason: "missed", hitBy }
+      : { pointWinner: opponentOf(ctx.lastHitter), reason: "out", hitBy };
+  }
+
+  return { pointWinner: null, hitBy };
+}
 
 export function initialPongScores(): PongScores {
   return { w: 0, b: 0 };

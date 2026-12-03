@@ -9,6 +9,7 @@ import CheckersArena from "@/components/minigames/CheckersArena";
 import { useMultiplayer } from "@/hooks/useMultiplayer";
 import {
   applyMove,
+  chooseCheckersAiMove,
   getLegalMoves,
   initialCheckersState,
   parseCheckersState,
@@ -74,7 +75,7 @@ function findGuestMove(
 }
 
 export default function CheckersPage({ onExit }: CheckersPageProps) {
-  const [mode, setMode] = useState<"menu" | "local" | "online">("menu");
+  const [mode, setMode] = useState<"menu" | "practice" | "local" | "online">("menu");
   const [lobbyOpen, setLobbyOpen] = useState(false);
   const [checkers, setCheckers] = useState<CheckersState>(
     initialCheckersState,
@@ -82,7 +83,7 @@ export default function CheckersPage({ onExit }: CheckersPageProps) {
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [pending, setPending] = useState(false);
   const [status, setStatus] = useState(
-    "Start a local pass-and-play game or invite a friend online.",
+    "Challenge the AI, play pass-and-play locally, or invite a friend online.",
   );
 
   const modeRef = useRef(mode);
@@ -167,6 +168,25 @@ export default function CheckersPage({ onExit }: CheckersPageProps) {
     });
   }, [mode, color, peerConnected, checkers, sendRelay]);
 
+  // Practice vs AI: Black responds automatically using alpha-beta search.
+  useEffect(() => {
+    if (mode !== "practice" || checkers.winner || checkers.turn !== "b") return;
+    const timer = window.setTimeout(() => {
+      const move = chooseCheckersAiMove(checkersRef.current, 6);
+      if (move) {
+        setCheckers((previous) => applyMove(previous, move));
+      }
+    }, 380);
+    return () => window.clearTimeout(timer);
+  }, [mode, checkers]);
+
+  function startPractice(): void {
+    setCheckers(initialCheckersState());
+    setPending(false);
+    setStatus("Practice vs AI. You play White.");
+    setMode("practice");
+  }
+
   function startLocal(): void {
     setCheckers(initialCheckersState());
     setPending(false);
@@ -184,10 +204,15 @@ export default function CheckersPage({ onExit }: CheckersPageProps) {
     leaveRoom();
     setLobbyOpen(false);
     setMode("menu");
-    setStatus("Start a local pass-and-play game or invite a friend online.");
+    setStatus("Challenge the AI, play pass-and-play locally, or invite a friend online.");
   }
 
   function handleMove(move: CheckersMove): void {
+    if (mode === "practice") {
+      if (checkers.winner || checkers.turn !== "w") return;
+      setCheckers((previous) => applyMove(previous, move));
+      return;
+    }
     if (mode === "local") {
       setCheckers((previous) => applyMove(previous, move));
       return;
@@ -207,9 +232,9 @@ export default function CheckersPage({ onExit }: CheckersPageProps) {
 
   function handleRematch(): void {
     setPending(false);
-    if (mode === "local") {
+    if (mode === "local" || mode === "practice") {
       setCheckers(initialCheckersState());
-      setStatus("New local game.");
+      setStatus(mode === "practice" ? "New game vs AI." : "New local game.");
       return;
     }
     if (mode !== "online" || !color) return;
@@ -233,12 +258,16 @@ export default function CheckersPage({ onExit }: CheckersPageProps) {
   }
 
   const online = mode === "online";
-  const myColor: CheckersColor | null = online ? color : null;
+  const myColor: CheckersColor | null =
+    mode === "practice" ? "w" : online ? color : null;
   const showArena =
-    mode === "local" || (online && Boolean(color) && phase !== "idle");
+    mode === "local" ||
+    mode === "practice" ||
+    (online && Boolean(color) && phase !== "idle");
   const canMove =
     !checkers.winner &&
     (mode === "local" ||
+      (mode === "practice" && checkers.turn === "w") ||
       (online &&
         Boolean(myColor) &&
         peerConnected &&
@@ -270,9 +299,13 @@ export default function CheckersPage({ onExit }: CheckersPageProps) {
           ? turnLabel
           : mode === "local"
             ? turnLabel
-            : checkers.turn === myColor
-              ? "Your move."
-              : "Opponent's move.";
+            : mode === "practice"
+              ? checkers.turn === "w"
+                ? "Your move."
+                : "AI is thinking…"
+              : checkers.turn === myColor
+                ? "Your move."
+                : "Opponent's move.";
 
   if (showArena) {
     return (
@@ -343,8 +376,11 @@ export default function CheckersPage({ onExit }: CheckersPageProps) {
               </Badge>
             </div>
 
-            <div className="mt-6 grid gap-3 sm:grid-cols-2">
-              <Button variant="accent" onClick={startLocal}>
+            <div className="mt-6 grid gap-3 sm:grid-cols-3">
+              <Button variant="accent" onClick={startPractice}>
+                Practice vs AI
+              </Button>
+              <Button variant="outline" onClick={startLocal}>
                 Play local
               </Button>
               <Button variant="outline" onClick={startOnline}>
@@ -353,8 +389,8 @@ export default function CheckersPage({ onExit }: CheckersPageProps) {
             </div>
 
             <p className="mt-4 text-xs leading-relaxed text-zinc-400 light:text-stone-600">
-              Local mode is pass-and-play on one screen and camera. Online
-              mode uses the same rooms and face cameras as the chess arena:
+              Play solo against an alpha-beta Checkers AI, pass-and-play locally
+              on one screen, or join an online room with shared face cameras:
               White hosts the authoritative board, Black sends moves for
               confirmation.
             </p>

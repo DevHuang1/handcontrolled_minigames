@@ -77,7 +77,7 @@ export function useLocalRaceRelay({
           setError("Could not reach the local phone-wheel relay.");
         }
       }
-      if (!cancelled) timer = window.setTimeout(poll, 45);
+      if (!cancelled) timer = window.setTimeout(poll, 20);
     };
 
     void poll();

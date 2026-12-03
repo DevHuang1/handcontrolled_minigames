@@ -13,13 +13,20 @@ import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
 import {
   BAD_COURT_HALF_LENGTH,
   BAD_COURT_HALF_WIDTH,
+  BAD_DRAG,
+  BAD_GRAVITY,
+  BAD_MAX_VX,
   BAD_NET_HEIGHT,
   BAD_RACKET_HALF,
+  BAD_RACKET_MAX_X,
+  BAD_RACKET_MAX_Y,
+  BAD_RACKET_MIN_Y,
   BAD_RACKET_Z,
   BAD_SHUTTLE_FLOOR,
   BAD_WIN_SCORE,
   badOpponent,
-  badmintonAiTarget,
+  badmintonAiIntercept,
+  computeBadmintonAiReturn,
   type BadColor,
   type BadRacket,
   type BadScores,
@@ -157,15 +164,15 @@ export default function BadmintonArena({
 
     const scene = new THREE.Scene();
     const localSign = playerColor === "w" ? 1 : -1;
-    const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 100);
+    const camera = new THREE.PerspectiveCamera(44, width / height, 0.1, 100);
     const placeCamera = () => {
       const aspect = host.clientWidth / Math.max(1, host.clientHeight);
       const framing = Math.min(
-        1.7,
-        Math.max(1, 1.22 / Math.max(0.45, aspect)),
+        1.85,
+        Math.max(1.08, 1.44 / Math.max(0.45, aspect)),
       );
-      camera.position.set(0, 5.3 * framing, localSign * 9.5 * framing);
-      camera.lookAt(0, 1.25, 0.25);
+      camera.position.set(0, 5.8 * framing, localSign * 10.6 * framing);
+      camera.lookAt(0, 1.25, 0.2);
     };
     placeCamera();
 
@@ -341,15 +348,17 @@ export default function BadmintonArena({
     let lastSent = { ...localRacketPos };
     let lastSnapshotAt = 0;
     const ai = { x: 0, y: 1.5 };
+    let aiShotCount = 0;
 
     function resetRally() {
       const serving = serverRef.current;
       phase = "serve";
       serveAt = performance.now() + 1000;
+      aiShotCount = 0;
       currentShuttle = {
         x: 0,
         y: 2.25,
-        z: serving === "w" ? 2.6 : -2.6,
+        z: serving === "w" ? 2.65 : -2.65,
         vx: 0,
         vy: 0,
         vz: 0,
@@ -373,6 +382,8 @@ export default function BadmintonArena({
       side: 1 | -1,
       plane: number,
     ) {
+      const hitterColor: BadColor = side === 1 ? "w" : "b";
+      if (lastHitter === hitterColor) return;
       if (side === 1 && currentShuttle.vz <= 0) return;
       if (side === -1 && currentShuttle.vz >= 0) return;
       if (Math.abs(currentShuttle.z - plane) > 0.3) return;
@@ -382,23 +393,40 @@ export default function BadmintonArena({
       ) {
         return;
       }
-      const smashBoost = clamp((vel.z ?? 0) * 0.45, 0, 1.8);
       currentShuttle.z = plane - side * 0.12;
-      currentShuttle.vz = -side * (Math.abs(currentShuttle.vz) * 1.05 + 0.35 + smashBoost);
-      currentShuttle.vy = clamp(1.5 + vel.y * 0.35 - smashBoost * 0.18, 1.15, 4.4);
-      const lateral =
-        currentShuttle.vx * 0.3 +
-        (currentShuttle.x - racket.x) * 1.4 +
-        vel.x * 0.45;
-      currentShuttle.vx = clamp(
-        side === -1 ? lateral * 0.7 : lateral,
-        -2.6,
-        2.6,
-      );
-      if (side === -1) {
-        currentShuttle.vx = clamp(currentShuttle.vx, -1.35, 1.35);
+      if (role === "practice" && hitterColor !== playerColor) {
+        const aiShot = computeBadmintonAiReturn(
+          currentShuttle,
+          racket,
+          localRacketPos.x,
+          hitterColor,
+          localVel.x,
+          aiShotCount,
+        );
+        aiShotCount += 1;
+        currentShuttle.vx = aiShot.vx;
+        currentShuttle.vy = aiShot.vy;
+        currentShuttle.vz = aiShot.vz;
+      } else {
+        const smashBoost = clamp((vel.z ?? 0) * 0.45, 0, 1.8);
+        currentShuttle.vz = -side * (Math.abs(currentShuttle.vz) * 1.05 + 0.35 + smashBoost);
+        const liftFloor = clamp(
+          2.15 + Math.max(0, 1.5 - currentShuttle.y) * 1.35 - smashBoost * 0.85,
+          1.05,
+          3.6,
+        );
+        currentShuttle.vy = clamp(
+          Math.max(liftFloor, 1.5 + vel.y * 0.35 - smashBoost * 0.18),
+          1.05,
+          4.6,
+        );
+        const lateral =
+          currentShuttle.vx * 0.35 +
+          (currentShuttle.x - racket.x) * 1.9 +
+          vel.x * 0.55;
+        currentShuttle.vx = clamp(lateral, -BAD_MAX_VX, BAD_MAX_VX);
       }
-      lastHitter = side === 1 ? "w" : "b";
+      lastHitter = hitterColor;
     }
 
     function step(dt: number) {
@@ -417,13 +445,13 @@ export default function BadmintonArena({
       }
 
       const previousZ = currentShuttle.z;
-      currentShuttle.vy -= 7.2 * dt;
+      currentShuttle.vy -= BAD_GRAVITY * dt;
       const speed = Math.hypot(
         currentShuttle.vx,
         currentShuttle.vy,
         currentShuttle.vz,
       );
-      const drag = 1 / (1 + 0.085 * speed * dt);
+      const drag = 1 / (1 + BAD_DRAG * speed * dt);
       currentShuttle.vx *= drag;
       currentShuttle.vy *= drag;
       currentShuttle.vz *= drag;
@@ -431,8 +459,11 @@ export default function BadmintonArena({
       currentShuttle.y += currentShuttle.vy * dt;
       currentShuttle.z += currentShuttle.vz * dt;
 
+      const crossedNet =
+        (previousZ > 0 && currentShuttle.z <= 0) ||
+        (previousZ < 0 && currentShuttle.z >= 0);
       if (
-        previousZ * currentShuttle.z <= 0 &&
+        crossedNet &&
         Math.abs(previousZ - currentShuttle.z) < 1.2 &&
         currentShuttle.y < BAD_NET_HEIGHT
       ) {
@@ -513,15 +544,23 @@ export default function BadmintonArena({
       let tx = localRacketPos.x;
       let ty = localRacketPos.y;
       if (frame.active) {
-        tx = clamp(frame.ndcX * localSign, -0.92, 0.92);
-        ty = clamp(1.6 + frame.ndcY * 1.0, 0.7, 2.6);
+        tx = clamp(
+          frame.ndcX * localSign * BAD_RACKET_MAX_X,
+          -BAD_RACKET_MAX_X,
+          BAD_RACKET_MAX_X,
+        );
+        ty = clamp(1.6 + frame.ndcY * 1.0, BAD_RACKET_MIN_Y, BAD_RACKET_MAX_Y);
         const targetDepthZ = clamp((frame.depth - 0.5) * 0.55, -0.26, 0.3);
         localDepthZ +=
           (targetDepthZ - localDepthZ) * (1 - Math.exp(-12 * dt));
         localVel.z = frame.depthVelocity;
       } else if (manual) {
-        tx = clamp(manual.x * localSign, -0.92, 0.92);
-        ty = clamp(1.6 + manual.y * 1.0, 0.7, 2.6);
+        tx = clamp(
+          manual.x * localSign * BAD_RACKET_MAX_X,
+          -BAD_RACKET_MAX_X,
+          BAD_RACKET_MAX_X,
+        );
+        ty = clamp(1.6 + manual.y * 1.0, BAD_RACKET_MIN_Y, BAD_RACKET_MAX_Y);
         localDepthZ *= Math.exp(-8 * dt);
         localVel.z = 0;
       }
@@ -534,23 +573,25 @@ export default function BadmintonArena({
 
       if (role === "practice") {
         const aiPlaneZ = playerColor === "w" ? -BAD_RACKET_Z : BAD_RACKET_Z;
-        const intercept = badmintonAiTarget(currentShuttle, aiPlaneZ);
-        let targetX = 0;
-        let targetY = 1.45;
+        const intercept = badmintonAiIntercept(currentShuttle, aiPlaneZ);
+        let targetX = clamp(currentShuttle.x * 0.4, -0.95, 0.95);
+        let targetY = 1.5;
         if (intercept) {
-          targetX = clamp(intercept.x, -0.9, 0.9);
-          targetY = clamp(intercept.y, 0.8, 2.5);
+          targetX = clamp(intercept.x, -BAD_RACKET_MAX_X, BAD_RACKET_MAX_X);
+          targetY = clamp(intercept.y, BAD_RACKET_MIN_Y + 0.05, BAD_RACKET_MAX_Y - 0.05);
         }
         const aiSpeed =
-          3.35 +
-          Math.min(1.15, Math.hypot(currentShuttle.vx, currentShuttle.vy) * 0.14);
+          intercept !== null
+            ? 6.2 +
+              Math.min(2.2, Math.hypot(currentShuttle.vx, currentShuttle.vy) * 0.25)
+            : 4.1;
         ai.x += clamp(targetX - ai.x, -aiSpeed * dt, aiSpeed * dt);
         ai.y += clamp(targetY - ai.y, -aiSpeed * dt, aiSpeed * dt);
         remoteRacketPos = { ...ai };
       } else {
         remoteRacketPos = {
-          x: clamp(remoteRacketRef.current.x, -0.92, 0.92),
-          y: clamp(remoteRacketRef.current.y, 0.7, 2.6),
+          x: clamp(remoteRacketRef.current.x, -BAD_RACKET_MAX_X, BAD_RACKET_MAX_X),
+          y: clamp(remoteRacketRef.current.y, BAD_RACKET_MIN_Y, BAD_RACKET_MAX_Y),
         };
       }
       remoteVel.x = (remoteRacketPos.x - previousRemote.x) / Math.max(0.016, dt);
@@ -669,6 +710,7 @@ export default function BadmintonArena({
           vz: number;
         }) => {
           currentShuttle = { ...currentShuttle, ...next };
+          lastHitter = next.vz < 0 ? "w" : "b";
           phase = "rally";
           serveAt = 0;
           shuttle.visible = true;

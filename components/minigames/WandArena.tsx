@@ -160,7 +160,7 @@ export default function WandArena({
     const scene = new THREE.Scene();
 
     const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 100);
-    camera.position.set(0, 7.2, 13.8);
+    camera.position.set(0, 7.6, 15.2);
     camera.lookAt(0, 1.25, 0);
 
     const quality = getRenderQuality(1.5);
@@ -206,7 +206,7 @@ export default function WandArena({
     scene.add(cyan);
 
     const floor = new THREE.Mesh(
-      new THREE.CylinderGeometry(6.4, 6.8, 0.35, 64),
+      new THREE.CylinderGeometry(9.0, 9.6, 0.35, 64),
       new THREE.MeshStandardMaterial({
         color: 0x161225,
         roughness: 0.82,
@@ -218,7 +218,7 @@ export default function WandArena({
     scene.add(floor);
 
     const rune = new THREE.Mesh(
-      new THREE.TorusGeometry(5.1, 0.035, 8, 96),
+      new THREE.TorusGeometry(7.2, 0.035, 8, 96),
       new THREE.MeshStandardMaterial({
         color: 0x818cf8,
         emissive: 0x6366f1,

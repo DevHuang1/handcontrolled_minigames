@@ -30,6 +30,8 @@ type UseMultiplayerOptions = {
   onRemoteEmote?: (kind: HumanEmoteKind, from: PlayerColor) => void;
   /** Game-specific host-authoritative messages for the minigames. */
   onRelay?: (payload: Record<string, unknown>, from: PlayerColor) => void;
+  /** Open a low-latency WebRTC DataChannel for high-rate relay frames. */
+  dataRelay?: boolean;
 };
 
 type HelloMessage =
@@ -105,12 +107,15 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
   const callbacksRef = useRef(options);
   useEffect(() => {
     callbacksRef.current = options;
+    dataRelayRef.current = Boolean(options.dataRelay);
   }, [options]);
 
   const sessionRef = useRef<Session | null>(null);
   const fenRef = useRef<string | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
+  const dcRef = useRef<RTCDataChannel | null>(null);
+  const dataRelayRef = useRef(Boolean(options.dataRelay));
   const politeRef = useRef(false);
   const localStreamRef = useRef<MediaStream | null>(options.localStream);
   const peerConnectedRef = useRef(false);
@@ -138,13 +143,49 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
     }
   }, []);
 
+  const attachDataChannel = useCallback((dc: RTCDataChannel) => {
+    dcRef.current = dc;
+    dc.onmessage = (event) => {
+      if (typeof event.data !== "string") return;
+      try {
+        const parsed = JSON.parse(event.data) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          const from: PlayerColor =
+            sessionRef.current?.color === "w" ? "b" : "w";
+          callbacksRef.current.onRelay?.(
+            parsed as Record<string, unknown>,
+            from,
+          );
+        }
+      } catch {
+        // Ignore malformed datachannel payloads.
+      }
+    };
+    dc.onclose = () => {
+      if (dcRef.current === dc) dcRef.current = null;
+    };
+  }, []);
+
   const closePeer = useCallback(() => {
+    const dc = dcRef.current;
+    dcRef.current = null;
+    if (dc) {
+      dc.onopen = null;
+      dc.onclose = null;
+      dc.onmessage = null;
+      try {
+        dc.close();
+      } catch {
+        // Already closed.
+      }
+    }
     const pc = pcRef.current;
     pcRef.current = null;
     if (pc) {
       pc.onnegotiationneeded = null;
       pc.onicecandidate = null;
       pc.ontrack = null;
+      pc.ondatachannel = null;
       pc.onconnectionstatechange = null;
       try {
         pc.close();
@@ -165,6 +206,10 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
     const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
     pcRef.current = pc;
 
+    pc.ondatachannel = (event) => {
+      attachDataChannel(event.channel);
+    };
+
     const stream = localStreamRef.current;
     if (stream) {
       for (const track of stream.getVideoTracks()) {
@@ -173,6 +218,18 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
         } catch {
           // Track already attached (renegotiation).
         }
+      }
+    }
+
+    if (dataRelayRef.current && sessionRef.current?.color === "w") {
+      try {
+        const dc = pc.createDataChannel("relay", {
+          ordered: false,
+          maxRetransmits: 0,
+        });
+        attachDataChannel(dc);
+      } catch {
+        // Fallback to WebSocket relay if DataChannel creation fails.
       }
     }
 
@@ -219,7 +276,7 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
     };
 
     return pc;
-  }, [send]);
+  }, [attachDataChannel, send]);
 
   const handleSignal = useCallback(
     async (payload: SignalPayload) => {
@@ -629,6 +686,17 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
 
   const sendRelay = useCallback(
     (payload: Record<string, unknown>) => {
+      const dc = dcRef.current;
+      const isStreamFrame =
+        payload.t === "race-input" || payload.t === "race-snapshot";
+      if (isStreamFrame && dc && dc.readyState === "open") {
+        try {
+          dc.send(JSON.stringify(payload));
+          return;
+        } catch {
+          // Fall through to WebSocket relay.
+        }
+      }
       send({ type: "relay", payload });
     },
     [send],
@@ -653,6 +721,15 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
       if (ws) {
         try {
           ws.close(1000, "unmount");
+        } catch {
+          // Already closed.
+        }
+      }
+      const dc = dcRef.current;
+      dcRef.current = null;
+      if (dc) {
+        try {
+          dc.close();
         } catch {
           // Already closed.
         }

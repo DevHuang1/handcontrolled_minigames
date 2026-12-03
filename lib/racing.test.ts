@@ -4,6 +4,7 @@ import {
   RACE_MAX_SPEED,
   RACE_START_ANGLE,
   RACE_TRACK_HALF_WIDTH,
+  RACE_TRACK_LIST,
   RACE_TRACK_RX,
   RACE_TRACK_RZ,
   RACE_WALL_LIMIT,
@@ -40,7 +41,7 @@ describe("racing rules", () => {
     );
   });
 
-  it("accelerates, steers and stays inside the barriers", () => {
+  it("accelerates, steers right for positive steer, and stays inside the barriers", () => {
     const car = createRaceCar("w");
     const control = { steer: 0, throttle: 1, brake: false, at: 0 };
     for (let i = 0; i < 240; i += 1) {
@@ -52,6 +53,19 @@ describe("racing rules", () => {
     expect(trackOffset(car.x, car.z)).toBeLessThanOrEqual(
       RACE_WALL_LIMIT + 0.01,
     );
+
+    const straight = createRaceCar("w");
+    const startCenter = trackCenter(0);
+    straight.x = startCenter.x;
+    straight.z = startCenter.z;
+    straight.angle = 0;
+    straight.prevAngle = 0;
+    straight.heading = 0;
+    straight.speed = 12;
+    stepRaceCar(straight, { steer: 1, throttle: 1, brake: false, at: 0 }, 0.1);
+    // In Three.js (+Y up, +Z forward at heading=0), screen-right is -X.
+    expect(straight.heading).toBeLessThan(0);
+    expect(straight.x).toBeLessThan(startCenter.x);
   });
 
   it("counts a completed lap when crossing the start line", () => {
@@ -76,7 +90,8 @@ describe("racing rules", () => {
 
   it("pushes a car back onto the track after a wall hit", () => {
     const car = createRaceCar("w");
-    car.x = 40;
+    const outerCenter = trackCenter(0);
+    car.x = outerCenter.x + RACE_TRACK_HALF_WIDTH + 4;
     car.z = 0;
     car.heading = Math.PI / 2;
     car.speed = 20;
@@ -85,6 +100,29 @@ describe("racing rules", () => {
       RACE_WALL_LIMIT + 0.05,
     );
     expect(car.speed).toBeLessThan(20);
+  });
+
+  it("keeps a wall hit at the barrier instead of resetting to mid-track", () => {
+    const car = createRaceCar("w");
+    const angle = 0.9;
+    const center = trackCenter(angle);
+    const tangent = trackTangent(angle);
+    // Place the car against the outer barrier and aim it at the wall.
+    car.x = center.x + tangent.z * (RACE_WALL_LIMIT + 0.3);
+    car.z = center.z - tangent.x * (RACE_WALL_LIMIT + 0.3);
+    car.heading = Math.atan2(tangent.z, -tangent.x);
+    car.angle = angle;
+    car.prevAngle = angle;
+    car.startAngle = angle;
+    car.speed = 18;
+
+    stepRaceCar(car, { steer: 0, throttle: 1, brake: false, at: 0 }, 1 / 60);
+
+    // The car stays out at the wall rather than snapping back to the centerline.
+    expect(trackOffset(car.x, car.z)).toBeGreaterThan(RACE_WALL_LIMIT - 0.5);
+    // The hit must not wipe out angular progress or count a phantom lap.
+    expect(Math.abs(car.angle - angle)).toBeLessThan(0.15);
+    expect(car.laps).toBe(0);
   });
 
   it("separates overlapping cars", () => {
@@ -102,8 +140,41 @@ describe("racing rules", () => {
     car.heading += 0.8;
     const control = aiRaceControl(car, 1000);
     expect(control.throttle).toBeGreaterThan(0.4);
-    expect(control.steer).toBeLessThan(0);
+    expect(control.steer).toBeGreaterThan(0);
     expect(control.at).toBe(1000);
+  });
+
+  it("steers around a slower car ahead instead of rear-ending it", () => {
+    const ai = createRaceCar("b");
+    const straightAngle = Math.PI / 2;
+    const center = trackCenter(straightAngle);
+    const tangent = trackTangent(straightAngle);
+    ai.x = center.x;
+    ai.z = center.z;
+    ai.angle = straightAngle;
+    ai.prevAngle = straightAngle;
+    ai.heading = Math.atan2(tangent.x, tangent.z);
+    ai.speed = 12;
+
+    // Place blocker slightly to the inside of AI's line so AI passes outside.
+    const nx = tangent.z;
+    const nz = -tangent.x;
+    const blocker = {
+      ...ai,
+      x: ai.x + tangent.x * 4 - nx * 0.4,
+      z: ai.z + tangent.z * 4 - nz * 0.4,
+      speed: 3,
+    };
+
+    const baseline = aiRaceControl(ai, 1000, RACE_AI_MAX_SPEED, "neon-ring");
+    const avoiding = aiRaceControl(
+      ai,
+      1000,
+      RACE_AI_MAX_SPEED,
+      "neon-ring",
+      blocker,
+    );
+    expect(Math.abs(avoiding.steer - baseline.steer)).toBeGreaterThan(0.2);
   });
 
   it("builds a compound, varying-radius circuit", () => {
@@ -116,18 +187,23 @@ describe("racing rules", () => {
     expect(Math.hypot(trackTangent(0).x, trackTangent(0).z)).toBeCloseTo(1, 5);
   });
 
-  it("lets the AI complete a three-lap race", () => {
-    const car = createRaceCar("b");
-    for (let i = 0; i < 120 * 45 && !car.finished; i += 1) {
-      stepRaceCar(
-        car,
-        aiRaceControl(car, i * (1000 / 120)),
-        1 / 120,
-        RACE_AI_MAX_SPEED,
-      );
+  it("lets the AI complete a three-lap race across every circuit without pinching", () => {
+    for (const track of RACE_TRACK_LIST) {
+      expect(track.minCurvatureRadius).toBeGreaterThan(track.halfWidth + 0.5);
+      expect(track.svgPath.startsWith("M")).toBe(true);
+      const car = createRaceCar("b", track.id);
+      for (let i = 0; i < 120 * 80 && !car.finished; i += 1) {
+        stepRaceCar(
+          car,
+          aiRaceControl(car, i * (1000 / 120), RACE_AI_MAX_SPEED, track.id),
+          1 / 120,
+          RACE_AI_MAX_SPEED,
+          track.id,
+        );
+      }
+      expect(car.finished).toBe(true);
+      expect(car.laps).toBeGreaterThanOrEqual(3);
     }
-    expect(car.finished).toBe(true);
-    expect(car.laps).toBeGreaterThanOrEqual(3);
   });
 
   it("clamps input and parses snapshots", () => {
@@ -143,10 +219,26 @@ describe("racing rules", () => {
       countdownMs: 1200,
       raceKey: 2,
       at: 50,
+      trackId: "serpent-gp",
+      envId: "sunset-canyon",
+      carW: "apex-f1",
+      carB: "rally-turbo",
     };
     const parsed = parseRaceSnapshot(snapshot);
     expect(parsed?.countdownMs).toBe(1200);
     expect(parsed?.cars.w.laps).toBe(0);
+    expect(parsed?.trackId).toBe("serpent-gp");
+    expect(parsed?.envId).toBe("sunset-canyon");
+    expect(parsed?.carW).toBe("apex-f1");
+    expect(parsed?.carB).toBe("rally-turbo");
+
+    const invalidCarParsed = parseRaceSnapshot({
+      ...snapshot,
+      carW: "unknown-car",
+      carB: 123,
+    });
+    expect(invalidCarParsed?.carW).toBeUndefined();
+    expect(invalidCarParsed?.carB).toBeUndefined();
     const rehydrated = carFromSnapshot(parsed!.cars.w, "w");
     expect(rehydrated.x).toBeCloseTo(cars.w.x);
     expect(rehydrated.heading).toBeCloseTo(cars.w.heading);
@@ -162,5 +254,54 @@ describe("racing rules", () => {
     expect(raceWinner(cars)).toBe("w");
     cars.b.finishAt = 4000;
     expect(raceWinner(cars)).toBe("b");
+  });
+
+  it("applies car handling multipliers in stepRaceCar", () => {
+    const fastAccel = createRaceCar("w");
+    const slowAccel = createRaceCar("w");
+    for (let i = 0; i < 15; i += 1) {
+      stepRaceCar(
+        fastAccel,
+        { steer: 0, throttle: 1, brake: false, at: i },
+        1 / 60,
+        RACE_MAX_SPEED,
+        "neon-ring",
+        { accelMul: 1.25 },
+      );
+      stepRaceCar(
+        slowAccel,
+        { steer: 0, throttle: 1, brake: false, at: i },
+        1 / 60,
+        RACE_MAX_SPEED,
+        "neon-ring",
+        { accelMul: 0.85 },
+      );
+    }
+    expect(fastAccel.speed).toBeGreaterThan(slowAccel.speed);
+
+    const sharpSteer = createRaceCar("w");
+    const heavySteer = createRaceCar("w");
+    sharpSteer.speed = 14;
+    heavySteer.speed = 14;
+    const baseHeading = sharpSteer.heading;
+    stepRaceCar(
+      sharpSteer,
+      { steer: 1, throttle: 0.5, brake: false, at: 1 },
+      0.2,
+      RACE_MAX_SPEED,
+      "neon-ring",
+      { steerMul: 1.25 },
+    );
+    stepRaceCar(
+      heavySteer,
+      { steer: 1, throttle: 0.5, brake: false, at: 1 },
+      0.2,
+      RACE_MAX_SPEED,
+      "neon-ring",
+      { steerMul: 0.85 },
+    );
+    expect(Math.abs(sharpSteer.heading - baseHeading)).toBeGreaterThan(
+      Math.abs(heavySteer.heading - baseHeading),
+    );
   });
 });

@@ -5,6 +5,7 @@ import {
   SPELL_DAMAGE,
   SPELL_HEAL_AMOUNT,
   applySpell,
+  chooseWandAiSpell,
   initialWandState,
   parseWandEvent,
   parseWandState,
@@ -116,5 +117,79 @@ describe("wand duel rules", () => {
     expect(event).not.toBeNull();
     expect(parseWandEvent(event)).toEqual(event);
     expect(parseWandEvent({ id: 1 })).toBeNull();
+  });
+
+  it("picks smart Wand Duel AI spells: shatters shields, heals low HP, and takes lethal", () => {
+    const zeroCooldowns = {
+      shield: 0,
+      bolt: 0,
+      frost: 0,
+      lightning: 0,
+      heal: 0,
+      meteor: 0,
+    };
+    const now = 10_000;
+
+    // 1. Opponent shielded -> shatter with Frost Nova instead of wasting Meteor
+    const oppShielded = {
+      health: { w: 80, b: 80 },
+      shield: { w: true, b: false },
+      winner: null,
+    };
+    expect(chooseWandAiSpell(oppShielded, "b", zeroCooldowns, now)).toBe(
+      "frost",
+    );
+
+    // 2. Opponent shielded, Frost on cooldown, AI already shielded -> pop cheaply with Bolt
+    expect(
+      chooseWandAiSpell(
+        {
+          health: { w: 80, b: 80 },
+          shield: { w: true, b: true },
+          winner: null,
+        },
+        "b",
+        { ...zeroCooldowns, frost: now - 500 },
+        now,
+      ),
+    ).toBe("bolt");
+
+    // 2b. Opponent shielded, Frost on cooldown, AI unshielded & damaged -> shield up first
+    expect(
+      chooseWandAiSpell(
+        oppShielded,
+        "b",
+        { ...zeroCooldowns, frost: now - 500 },
+        now,
+      ),
+    ).toBe("shield");
+
+    // 3. Low HP -> heals when hurt
+    const lowHp = {
+      health: { w: 80, b: 36 },
+      shield: { w: false, b: false },
+      winner: null,
+    };
+    expect(chooseWandAiSpell(lowHp, "b", zeroCooldowns, now)).toBe("heal");
+
+    // 4. Lethal available -> finishes off low-HP unshielded opponent
+    const lethalState = {
+      health: { w: 12, b: 40 },
+      shield: { w: false, b: false },
+      winner: null,
+    };
+    expect(chooseWandAiSpell(lethalState, "b", zeroCooldowns, now)).toBe(
+      "bolt",
+    );
+
+    // 5. Chip lethal through active shield with Frost Nova
+    const chipLethal = {
+      health: { w: 5, b: 80 },
+      shield: { w: true, b: false },
+      winner: null,
+    };
+    expect(chooseWandAiSpell(chipLethal, "b", zeroCooldowns, now)).toBe(
+      "frost",
+    );
   });
 });

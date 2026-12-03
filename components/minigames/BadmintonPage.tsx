@@ -8,6 +8,9 @@ import MultiplayerLobby from "@/components/MultiplayerLobby";
 import BadmintonArena from "@/components/minigames/BadmintonArena";
 import { useMultiplayer } from "@/hooks/useMultiplayer";
 import {
+  BAD_RACKET_MAX_X,
+  BAD_RACKET_MAX_Y,
+  BAD_RACKET_MIN_Y,
   BAD_WIN_SCORE,
   badMatchWinner,
   badOpponent,
@@ -99,8 +102,8 @@ export default function BadmintonPage({ onExit }: BadmintonPageProps) {
         Number.isFinite(y)
       ) {
         setRemoteRacket({
-          x: Math.max(-0.92, Math.min(0.92, x)),
-          y: Math.max(0.7, Math.min(2.6, y)),
+          x: Math.max(-BAD_RACKET_MAX_X, Math.min(BAD_RACKET_MAX_X, x)),
+          y: Math.max(BAD_RACKET_MIN_Y, Math.min(BAD_RACKET_MAX_Y, y)),
         });
       }
       return;

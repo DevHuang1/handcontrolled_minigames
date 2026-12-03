@@ -4,14 +4,27 @@ import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { createStudioFloorTexture } from "@/lib/arenaEnvironment3D";
 import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
+import { buildRacingWorld } from "@/lib/racingScene3D";
+import { createRaceCarMesh } from "@/lib/racingCarMesh3D";
 import {
+  DEFAULT_PLAYER_CAR,
+  DEFAULT_RIVAL_CAR,
+  resolveRaceCar,
+  type RaceCarId,
+} from "@/lib/racingCars";
+import {
+  DEFAULT_RACE_ENV,
+  resolveRaceEnv,
+  type RaceEnvId,
+} from "@/lib/racingEnvironments";
+import {
+  DEFAULT_RACE_TRACK,
   RACE_AI_MAX_SPEED,
   RACE_COUNTDOWN_MS,
   RACE_LAPS,
   RACE_MAX_SPEED,
-  RACE_TRACK_HALF_WIDTH,
+  RACE_TRACKS,
   aiRaceControl,
   carToSnapshot,
   createRaceCars,
@@ -19,12 +32,11 @@ import {
   raceWinner,
   resolveCarCollision,
   stepRaceCar,
-  trackCenter,
-  trackTangent,
   type RaceCarState,
   type RaceColor,
   type RaceControl,
   type RaceSnapshot,
+  type RaceTrackId,
 } from "@/lib/racing";
 
 type RaceMode = "practice" | "split" | "online";
@@ -42,6 +54,10 @@ type RacingArenaProps = {
   snapshot?: RaceSnapshot | null;
   onSnapshot?: (snapshot: RaceSnapshot) => void;
   raceKey: number;
+  trackId?: RaceTrackId;
+  envId?: RaceEnvId;
+  carW?: RaceCarId;
+  carB?: RaceCarId;
   opponentName: string;
   onExit: () => void;
   onRematch: () => void;
@@ -79,183 +95,6 @@ const EMPTY_HUD: HudState = {
   leader: "w",
 };
 
-function createTrackBand(
-  offset: number,
-  width: number,
-  y: number,
-  material: THREE.Material,
-  segments = 220,
-): THREE.Mesh {
-  const positions: number[] = [];
-  const indices: number[] = [];
-  for (let i = 0; i <= segments; i += 1) {
-    const angle = (i / segments) * Math.PI * 2;
-    const center = trackCenter(angle);
-    const tangent = trackTangent(angle);
-    const nx = tangent.z;
-    const nz = -tangent.x;
-    for (const side of [-1, 1]) {
-      const lateral = offset + side * width * 0.5;
-      positions.push(center.x + nx * lateral, y, center.z + nz * lateral);
-    }
-  }
-  for (let i = 0; i < segments; i += 1) {
-    const a = i * 2;
-    const b = a + 1;
-    const c = a + 2;
-    const d = a + 3;
-    indices.push(a, b, c, b, d, c);
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute(
-    "position",
-    new THREE.Float32BufferAttribute(positions, 3),
-  );
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  return new THREE.Mesh(geometry, material);
-}
-
-function createStartLine(): THREE.Group {
-  const group = new THREE.Group();
-  const tangent = trackTangent(0);
-  const center = trackCenter(0);
-  group.position.set(center.x, 0.055, center.z);
-  group.rotation.y = Math.atan2(tangent.x, tangent.z);
-  const cell = (RACE_TRACK_HALF_WIDTH * 2) / 12;
-  const white = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
-  const dark = new THREE.MeshBasicMaterial({ color: 0x0f172a });
-  for (let row = 0; row < 2; row += 1) {
-    for (let i = 0; i < 12; i += 1) {
-      const tile = new THREE.Mesh(
-        new THREE.BoxGeometry(cell, 0.018, 0.52),
-        (i + row) % 2 === 0 ? white : dark,
-      );
-      tile.position.set(
-        -RACE_TRACK_HALF_WIDTH + cell * (i + 0.5),
-        0,
-        (row - 0.5) * 0.52,
-      );
-      group.add(tile);
-    }
-  }
-  return group;
-}
-
-function createCarMesh(color: number): THREE.Group {
-  const group = new THREE.Group();
-  const paint = new THREE.MeshStandardMaterial({
-    color,
-    metalness: 0.55,
-    roughness: 0.28,
-    emissive: color,
-    emissiveIntensity: 0.16,
-  });
-  const dark = new THREE.MeshStandardMaterial({
-    color: 0x0b0f19,
-    metalness: 0.5,
-    roughness: 0.35,
-  });
-  const glass = new THREE.MeshStandardMaterial({
-    color: 0x9ad7ff,
-    metalness: 0.2,
-    roughness: 0.08,
-    transparent: true,
-    opacity: 0.72,
-  });
-  const body = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.36, 2.35), paint);
-  body.position.y = 0.36;
-  group.add(body);
-  const nose = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.24, 0.82), paint);
-  nose.position.set(0, 0.29, 1.5);
-  group.add(nose);
-  const frontWing = new THREE.Mesh(
-    new THREE.BoxGeometry(2.05, 0.07, 0.42),
-    dark,
-  );
-  frontWing.position.set(0, 0.16, 1.92);
-  group.add(frontWing);
-  for (const x of [-1.02, 1.02]) {
-    const endplate = new THREE.Mesh(
-      new THREE.BoxGeometry(0.06, 0.2, 0.46),
-      paint,
-    );
-    endplate.position.set(x, 0.24, 1.92);
-    group.add(endplate);
-  }
-  for (const x of [-0.62, 0.62]) {
-    const sidepod = new THREE.Mesh(
-      new THREE.BoxGeometry(0.36, 0.26, 1.1),
-      paint,
-    );
-    sidepod.position.set(x, 0.34, -0.12);
-    group.add(sidepod);
-  }
-  const cockpit = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.28, 0.85), glass);
-  cockpit.position.set(0, 0.57, 0.08);
-  group.add(cockpit);
-  const helmet = new THREE.Mesh(
-    new THREE.SphereGeometry(0.2, 14, 10),
-    new THREE.MeshStandardMaterial({
-      color: 0xf8fafc,
-      metalness: 0.15,
-      roughness: 0.35,
-    }),
-  );
-  helmet.position.set(0, 0.73, 0.1);
-  group.add(helmet);
-  const visor = new THREE.Mesh(
-    new THREE.BoxGeometry(0.32, 0.09, 0.04),
-    new THREE.MeshBasicMaterial({ color: 0x0f172a }),
-  );
-  visor.position.set(0, 0.74, 0.28);
-  group.add(visor);
-  const engine = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.3, 0.72), dark);
-  engine.position.set(0, 0.47, -0.92);
-  group.add(engine);
-  const wing = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.08, 0.36), dark);
-  wing.position.set(0, 0.77, -1.28);
-  group.add(wing);
-  for (const x of [-0.82, 0.82]) {
-    const wingPlate = new THREE.Mesh(
-      new THREE.BoxGeometry(0.06, 0.26, 0.42),
-      paint,
-    );
-    wingPlate.position.set(x, 0.68, -1.28);
-    group.add(wingPlate);
-  }
-  const wingPost = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.32, 0.08), dark);
-  wingPost.position.set(0, 0.6, -1.18);
-  group.add(wingPost);
-  const tailLight = new THREE.Mesh(
-    new THREE.BoxGeometry(0.8, 0.06, 0.04),
-    new THREE.MeshBasicMaterial({ color: 0xff2d55 }),
-  );
-  tailLight.position.set(0, 0.46, -1.34);
-  group.add(tailLight);
-
-  const wheelGeometry = new THREE.CylinderGeometry(0.3, 0.3, 0.24, 14);
-  for (const x of [-0.73, 0.73]) {
-    for (const z of [-0.72, 0.82]) {
-      const wheel = new THREE.Mesh(wheelGeometry, dark);
-      wheel.rotation.z = Math.PI / 2;
-      wheel.position.set(x, 0.27, z);
-      group.add(wheel);
-    }
-  }
-
-  const lightMaterial = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
-  for (const x of [-0.34, 0.34]) {
-    const light = new THREE.Mesh(
-      new THREE.BoxGeometry(0.22, 0.09, 0.06),
-      lightMaterial,
-    );
-    light.position.set(x, 0.35, 1.9);
-    group.add(light);
-  }
-  return group;
-}
-
 function lerpAngle(from: number, to: number, amount: number): number {
   let delta = to - from;
   while (delta > Math.PI) delta -= Math.PI * 2;
@@ -271,12 +110,28 @@ export default function RacingArena({
   snapshot = null,
   onSnapshot,
   raceKey,
+  trackId = DEFAULT_RACE_TRACK,
+  envId = DEFAULT_RACE_ENV,
+  carW = DEFAULT_PLAYER_CAR,
+  carB = DEFAULT_RIVAL_CAR,
   opponentName,
   onExit,
   onRematch,
   online,
   phone,
 }: RacingArenaProps) {
+  const effectiveTrackId =
+    role === "guest" && snapshot?.trackId ? snapshot.trackId : trackId;
+  const effectiveEnvId =
+    role === "guest" && snapshot?.envId ? snapshot.envId : envId;
+  const effectiveCarW =
+    role === "guest" && snapshot?.carW ? snapshot.carW : carW;
+  const effectiveCarB =
+    role === "guest" && snapshot?.carB ? snapshot.carB : carB;
+  const carSpecW = resolveRaceCar(effectiveCarW, DEFAULT_PLAYER_CAR);
+  const carSpecB = resolveRaceCar(effectiveCarB, DEFAULT_RIVAL_CAR);
+  const trackMeta = RACE_TRACKS[effectiveTrackId];
+  const envTheme = resolveRaceEnv(effectiveEnvId);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const snapshotRef = useRef<RaceSnapshot | null>(snapshot);
   const snapshotReceivedAt = useRef(0);
@@ -301,8 +156,6 @@ export default function RacingArena({
     if (!width || !height) return;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x04060d);
-    scene.fog = new THREE.Fog(0x04060d, 42, 115);
 
     let renderer: THREE.WebGLRenderer;
     const quality = getRenderQuality(1.5);
@@ -318,235 +171,41 @@ export default function RacingArena({
     renderer.setSize(width, height);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.autoClear = false;
     host.appendChild(renderer.domElement);
 
     const splitting = mode === "split";
+    const cameraFar = Math.max(360, trackMeta.maxExtent * 3.4);
     const cameraW = new THREE.PerspectiveCamera(
       56,
       splitting ? width / 2 / height : width / height,
       0.1,
-      180,
+      cameraFar,
     );
     const cameraB = new THREE.PerspectiveCamera(
       56,
       splitting ? width / 2 / height : width / height,
       0.1,
-      180,
+      cameraFar,
     );
 
-    scene.add(new THREE.HemisphereLight(0x9ddcff, 0x07120d, 1.25));
-    const key = new THREE.DirectionalLight(0xffffff, 2.4);
-    key.position.set(-18, 30, 12);
-    scene.add(key);
-    const rim = new THREE.DirectionalLight(0xf43f5e, 1.1);
-    rim.position.set(24, 14, -26);
-    scene.add(rim);
-
-    const groundTexture = createStudioFloorTexture("#07110f", "#14352b");
-    const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(160, 160),
-      new THREE.MeshStandardMaterial({
-        color: groundTexture ? 0xffffff : 0x07110f,
-        map: groundTexture,
-        roughness: 0.95,
-        metalness: 0.05,
-      }),
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.y = -0.06;
-    scene.add(ground);
-
-    const asphalt = new THREE.MeshStandardMaterial({
-      color: 0x141b2b,
-      roughness: 0.82,
-      metalness: 0.15,
-      side: THREE.DoubleSide,
+    const world = buildRacingWorld({
+      scene,
+      trackId: effectiveTrackId,
+      envId: effectiveEnvId,
     });
-    const track = createTrackBand(
-      0,
-      RACE_TRACK_HALF_WIDTH * 2,
-      0.02,
-      asphalt,
-    );
-    scene.add(track);
-
-    const curbMaterial = new THREE.MeshStandardMaterial({
-      color: 0x334155,
-      roughness: 0.7,
-      metalness: 0.2,
-      side: THREE.DoubleSide,
-    });
-    const cyanRailMaterial = new THREE.MeshBasicMaterial({
-      color: 0x22d3ee,
-      transparent: true,
-      opacity: 0.9,
-      side: THREE.DoubleSide,
-    });
-    const roseRailMaterial = new THREE.MeshBasicMaterial({
-      color: 0xf43f5e,
-      transparent: true,
-      opacity: 0.9,
-      side: THREE.DoubleSide,
-    });
-    scene.add(
-      createTrackBand(
-        RACE_TRACK_HALF_WIDTH - 0.55,
-        0.5,
-        0.035,
-        curbMaterial,
-      ),
-    );
-    scene.add(
-      createTrackBand(
-        -(RACE_TRACK_HALF_WIDTH - 0.55),
-        0.5,
-        0.035,
-        curbMaterial,
-      ),
-    );
-    const outerRail = createTrackBand(
-      RACE_TRACK_HALF_WIDTH - 0.1,
-      0.15,
-      0.13,
-      cyanRailMaterial,
-    );
-    const innerRail = createTrackBand(
-      -(RACE_TRACK_HALF_WIDTH - 0.1),
-      0.15,
-      0.13,
-      roseRailMaterial,
-    );
-    scene.add(outerRail, innerRail);
-
-    const dashMaterial = new THREE.MeshBasicMaterial({
-      color: 0xe2e8f0,
-      transparent: true,
-      opacity: 0.18,
-      depthWrite: false,
-    });
-    for (let i = 0; i < 70; i += 1) {
-      if (i % 2 === 1) continue;
-      const angle = (i / 70) * Math.PI * 2;
-      const center = trackCenter(angle);
-      const tangent = trackTangent(angle);
-      const dash = new THREE.Mesh(
-        new THREE.BoxGeometry(0.09, 0.012, 0.95),
-        dashMaterial,
-      );
-      dash.position.set(center.x, 0.045, center.z);
-      dash.rotation.y = Math.atan2(tangent.x, tangent.z);
-      scene.add(dash);
-    }
-
-    // Low glowing barriers along the outside and infield.
-    for (let i = 0; i < 64; i += 1) {
-      const angle = (i / 64) * Math.PI * 2;
-      const center = trackCenter(angle);
-      const tangent = trackTangent(angle);
-      const nx = tangent.z;
-      const nz = -tangent.x;
-      for (const side of [-1, 1]) {
-        const lateral = side * (RACE_TRACK_HALF_WIDTH + 0.5);
-        const post = new THREE.Mesh(
-          new THREE.BoxGeometry(0.12, 0.5, 0.12),
-          side > 0 ? cyanRailMaterial : roseRailMaterial,
-        );
-        post.position.set(
-          center.x + nx * lateral,
-          0.25,
-          center.z + nz * lateral,
-        );
-        scene.add(post);
-      }
-    }
-    scene.add(createStartLine());
-
-    // Floodlight towers and distant stands give the ring a sense of speed.
-    const mastMaterial = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
-      metalness: 0.7,
-      roughness: 0.35,
-    });
-    const lampMaterial = new THREE.MeshBasicMaterial({ color: 0xbef264 });
-    for (let i = 0; i < 8; i += 1) {
-      const angle = (i / 8) * Math.PI * 2 + Math.PI / 8;
-      const radius = 33;
-      const x = Math.cos(angle) * radius;
-      const z = Math.sin(angle) * radius * 0.72;
-      const mast = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.15, 0.25, 11, 8),
-        mastMaterial,
-      );
-      mast.position.set(x, 5.5, z);
-      scene.add(mast);
-      const lamp = new THREE.Mesh(
-        new THREE.SphereGeometry(0.45, 12, 10),
-        lampMaterial,
-      );
-      lamp.position.set(x, 11.2, z);
-      scene.add(lamp);
-
-      const stand = new THREE.Mesh(
-        new THREE.BoxGeometry(7, 2.2, 2.4),
-        new THREE.MeshStandardMaterial({
-          color: 0x0b1220,
-          roughness: 0.8,
-          metalness: 0.2,
-        }),
-      );
-      stand.position.set(x * 1.02, 1.1, z * 1.06);
-      stand.rotation.y = -angle + Math.PI / 2;
-      scene.add(stand);
-      const trimColor = i % 2 === 0 ? 0x22d3ee : 0xf43f5e;
-      for (const side of [-1, 1]) {
-        const trim = new THREE.Mesh(
-          new THREE.BoxGeometry(7.06, 0.1, 0.08),
-          new THREE.MeshBasicMaterial({
-            color: trimColor,
-            transparent: true,
-            opacity: 0.65,
-          }),
-        );
-        trim.position.set(0, 1.16, side * 1.24);
-        stand.add(trim);
-      }
-    }
-
-    const stars = new THREE.BufferGeometry();
-    const starPositions: number[] = [];
-    for (let i = 0; i < 260; i += 1) {
-      const angle = (i / 260) * Math.PI * 2;
-      const radius = 55 + ((i * 37) % 55);
-      starPositions.push(
-        Math.cos(angle) * radius,
-        12 + ((i * 53) % 35),
-        Math.sin(angle) * radius * 0.75,
-      );
-    }
-    stars.setAttribute(
-      "position",
-      new THREE.Float32BufferAttribute(starPositions, 3),
-    );
-    scene.add(
-      new THREE.Points(
-        stars,
-        new THREE.PointsMaterial({
-          color: 0x93c5fd,
-          size: 0.3,
-          transparent: true,
-          opacity: 0.65,
-        }),
-      ),
-    );
 
     const carMeshes = {
-      w: createCarMesh(0x22d3ee),
-      b: createCarMesh(0xfb7185),
+      w: createRaceCarMesh(effectiveCarW),
+      b: createRaceCarMesh(effectiveCarB, {
+        rivalTint: effectiveCarW === effectiveCarB,
+      }),
     };
     scene.add(carMeshes.w, carMeshes.b);
 
-    const cars = createRaceCars();
+    const cars = createRaceCars(effectiveTrackId);
     const isSim = role !== "guest";
     const startAt = performance.now() + RACE_COUNTDOWN_MS;
     let winner: RaceColor | null = null;
@@ -572,9 +231,9 @@ export default function RacingArena({
     ): boolean {
       const forwardX = Math.sin(car.heading);
       const forwardZ = Math.cos(car.heading);
-      const desiredX = car.x - forwardX * 9.4;
-      const desiredY = 4.6;
-      const desiredZ = car.z - forwardZ * 9.4;
+      const desiredX = car.x - forwardX * 11.6;
+      const desiredY = 5.3;
+      const desiredZ = car.z - forwardZ * 11.6;
       if (!initialized) {
         position.set(desiredX, desiredY, desiredZ);
       } else {
@@ -585,9 +244,9 @@ export default function RacingArena({
       }
       camera.position.copy(position);
       camera.lookAt(
-        car.x + forwardX * 6,
+        car.x + forwardX * 7.4,
         1.15,
-        car.z + forwardZ * 6,
+        car.z + forwardZ * 7.4,
       );
       return true;
     }
@@ -608,7 +267,13 @@ export default function RacingArena({
           const controlW = freshRaceControl(controlsRef.current.w, now);
           let controlB: RaceControl;
           if (role === "practice") {
-            controlB = aiRaceControl(cars.b, now);
+            controlB = aiRaceControl(
+              cars.b,
+              now,
+              RACE_AI_MAX_SPEED,
+              effectiveTrackId,
+              cars.w,
+            );
             controlsRef.current.b = controlB;
           } else {
             controlB = freshRaceControl(controlsRef.current.b, now);
@@ -616,12 +281,22 @@ export default function RacingArena({
           let remaining = dt;
           while (remaining > 1e-6) {
             const slice = Math.min(remaining, 1 / 120);
-            stepRaceCar(cars.w, controlW, slice, RACE_MAX_SPEED);
+            stepRaceCar(
+              cars.w,
+              controlW,
+              slice,
+              RACE_MAX_SPEED * carSpecW.speedMul,
+              effectiveTrackId,
+              { accelMul: carSpecW.accelMul, steerMul: carSpecW.steerMul },
+            );
             stepRaceCar(
               cars.b,
               controlB,
               slice,
-              role === "practice" ? RACE_AI_MAX_SPEED : RACE_MAX_SPEED,
+              (role === "practice" ? RACE_AI_MAX_SPEED : RACE_MAX_SPEED) *
+                carSpecB.speedMul,
+              effectiveTrackId,
+              { accelMul: carSpecB.accelMul, steerMul: carSpecB.steerMul },
             );
             resolveCarCollision(cars.w, cars.b);
             remaining -= slice;
@@ -641,6 +316,10 @@ export default function RacingArena({
             countdownMs,
             raceKey,
             at: now,
+            trackId: effectiveTrackId,
+            envId: effectiveEnvId,
+            carW: effectiveCarW,
+            carB: effectiveCarB,
           });
         }
       } else {
@@ -839,7 +518,7 @@ export default function RacingArena({
       renderer.domElement.remove();
       renderer.dispose();
       renderer.forceContextLoss();
-      groundTexture?.dispose();
+      world.disposeTextures();
       scene.traverse((object) => {
         if (object instanceof THREE.Mesh || object instanceof THREE.Points) {
           object.geometry.dispose();
@@ -851,9 +530,18 @@ export default function RacingArena({
       });
       scene.clear();
     };
-    // Rebuild on a new race or when switching sides/modes.
+    // Rebuild on a new race or when switching sides/modes/maps/environments/cars.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, role, playerColor, raceKey]);
+  }, [
+    mode,
+    role,
+    playerColor,
+    raceKey,
+    effectiveTrackId,
+    effectiveEnvId,
+    effectiveCarW,
+    effectiveCarB,
+  ]);
 
   const leftLabel =
     mode === "split" ? "P1" : playerColor === "w" ? "You" : opponentName;
@@ -870,7 +558,10 @@ export default function RacingArena({
   const countdownSeconds = Math.ceil(hud.countdownMs / 1000);
 
   return (
-    <div className="relative h-screen w-screen touch-none overflow-hidden bg-[#04060d] text-white">
+    <div
+      className="relative h-screen w-screen touch-none overflow-hidden text-white"
+      style={{ backgroundColor: envTheme.skyTopCss }}
+    >
       <div ref={containerRef} className="absolute inset-0" />
 
       <div className="absolute left-4 top-4 z-20 flex flex-wrap items-center gap-2">
@@ -878,7 +569,7 @@ export default function RacingArena({
           ← All Games
         </Button>
         <Badge variant="accent" className="font-mono text-[10px]">
-          Racing · 1v1 {mode === "split" ? "Split Screen" : mode === "practice" ? "Practice" : "Online"}
+          {trackMeta.name} · {envTheme.name}
         </Badge>
         <Button variant="outline" size="sm" onClick={onRematch}>
           Rematch
@@ -919,12 +610,22 @@ export default function RacingArena({
             {mode === "split" ? "Split screen · two wheel controllers" : "First to 3 laps"}
           </div>
           <div className="mt-1 flex items-center justify-center gap-4 text-lg font-bold">
-            <span className="text-cyan-300">
-              {leftLabel} {Math.min(leftScore + 1, RACE_LAPS)}/{RACE_LAPS}
+            <span className="flex items-baseline gap-1.5 text-cyan-300">
+              <span>
+                {leftLabel} {Math.min(leftScore + 1, RACE_LAPS)}/{RACE_LAPS}
+              </span>
+              <span className="font-mono text-[10px] font-medium text-cyan-200/70">
+                {carSpecW.name}
+              </span>
             </span>
             <span className="text-zinc-600">·</span>
-            <span className="text-rose-300">
-              {rightLabel} {Math.min(rightScore + 1, RACE_LAPS)}/{RACE_LAPS}
+            <span className="flex items-baseline gap-1.5 text-rose-300">
+              <span>
+                {rightLabel} {Math.min(rightScore + 1, RACE_LAPS)}/{RACE_LAPS}
+              </span>
+              <span className="font-mono text-[10px] font-medium text-rose-200/70">
+                {carSpecB.name}
+              </span>
             </span>
           </div>
         </div>

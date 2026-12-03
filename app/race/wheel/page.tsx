@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useMultiplayer } from "@/hooks/useMultiplayer";
 import {
   tiltAxisForOrientation,
+  tiltSignForOrientation,
   tiltToSteer,
 } from "@/lib/tiltSteering";
 
@@ -27,7 +28,7 @@ function clamp(value: number, min: number, max: number): number {
  * needed, so this page is intentionally tiny and touch-first.
  */
 export default function RaceWheelPage() {
-  const multiplayer = useMultiplayer({ localStream: null });
+  const multiplayer = useMultiplayer({ localStream: null, dataRelay: true });
   const { phase, error, joinRoom, sendRelay } = multiplayer;
   const [code, setCode] = useState<string | null>(null);
   const [player, setPlayer] = useState(1);
@@ -45,13 +46,14 @@ export default function RaceWheelPage() {
   >("idle");
   const [secureContext, setSecureContext] = useState(true);
   const [gyroInvert, setGyroInvert] = useState(false);
-  const [gyroAxis, setGyroAxis] = useState<"auto" | "beta" | "gamma">("gamma");
+  const [gyroAxis, setGyroAxis] = useState<"auto" | "beta" | "gamma">("auto");
   const gyroRawRef = useRef<number | null>(null);
   const gyroNeutralRef = useRef<number | null>(null);
   const gyroSmoothRef = useRef(0);
   const gyroInvertRef = useRef(false);
-  const gyroAxisRef = useRef<"auto" | "beta" | "gamma">("gamma");
+  const gyroAxisRef = useRef<"auto" | "beta" | "gamma">("auto");
   const gyroUiAtRef = useRef(0);
+  const notifyInputRef = useRef<() => void>(() => {});
   const dragRef = useRef<{
     pointerId: number;
     startX: number;
@@ -60,11 +62,10 @@ export default function RaceWheelPage() {
   const [dragging, setDragging] = useState(false);
 
   const updateInput = useCallback((next: Partial<WheelInput>) => {
-    setInput((current) => {
-      const value = { ...current, ...next };
-      inputRef.current = value;
-      return value;
-    });
+    const value = { ...inputRef.current, ...next };
+    inputRef.current = value;
+    setInput(value);
+    notifyInputRef.current();
   }, []);
 
   useEffect(() => {
@@ -81,6 +82,7 @@ export default function RaceWheelPage() {
     if (!gyroEnabled) {
       gyroSmoothRef.current = 0;
       inputRef.current = { ...inputRef.current, steer: 0 };
+      notifyInputRef.current();
       setInput((current) =>
         current.steer === 0 ? current : { ...current, steer: 0 },
       );
@@ -96,10 +98,13 @@ export default function RaceWheelPage() {
       0;
 
     const onOrientation = (event: DeviceOrientationEvent) => {
+      const angle = orientationAngle();
       const axis =
         gyroAxisRef.current === "auto"
-          ? tiltAxisForOrientation(orientationAngle())
+          ? tiltAxisForOrientation(angle)
           : gyroAxisRef.current;
+      const orientationFlip =
+        gyroAxisRef.current === "auto" && tiltSignForOrientation(angle) < 0;
       const raw = axis === "beta" ? event.beta : event.gamma;
       if (raw === null || !Number.isFinite(raw)) return;
       seen = true;
@@ -108,14 +113,15 @@ export default function RaceWheelPage() {
         gyroNeutralRef.current = raw;
       }
       const target = tiltToSteer(raw, gyroNeutralRef.current, {
-        invert: gyroInvertRef.current,
+        invert: gyroInvertRef.current !== orientationFlip,
       });
       gyroSmoothRef.current +=
-        (target - gyroSmoothRef.current) * 0.35;
+        (target - gyroSmoothRef.current) * 0.72;
       const steer = gyroSmoothRef.current;
       inputRef.current = { ...inputRef.current, steer };
+      notifyInputRef.current();
       const now = performance.now();
-      if (now - gyroUiAtRef.current > 40) {
+      if (now - gyroUiAtRef.current > 32) {
         gyroUiAtRef.current = now;
         setInput((current) => ({ ...current, steer }));
       }
@@ -190,6 +196,7 @@ export default function RaceWheelPage() {
     gyroNeutralRef.current = gyroRawRef.current;
     gyroSmoothRef.current = 0;
     inputRef.current = { ...inputRef.current, steer: 0 };
+    notifyInputRef.current();
     setInput((current) => ({ ...current, steer: 0 }));
   }
 
@@ -213,23 +220,77 @@ export default function RaceWheelPage() {
 
   useEffect(() => {
     if (phase !== "ready" || localMode) return;
-    const timer = window.setInterval(() => {
+    let lastSentAt = 0;
+    let lastSent: WheelInput = { steer: 0, throttle: 0, brake: false };
+    let flushTimer: number | null = null;
+
+    const transmit = () => {
+      const cur = inputRef.current;
+      lastSentAt = performance.now();
+      lastSent = { ...cur };
       sendRelay({
         t: "race-input",
-        steer: inputRef.current.steer,
-        throttle: inputRef.current.throttle,
-        brake: inputRef.current.brake,
+        steer: cur.steer,
+        throttle: cur.throttle,
+        brake: cur.brake,
       });
-    }, 50);
-    return () => window.clearInterval(timer);
+    };
+
+    const scheduleEmit = () => {
+      const now = performance.now();
+      const cur = inputRef.current;
+      const discreteChanged =
+        cur.throttle !== lastSent.throttle || cur.brake !== lastSent.brake;
+      const steerDelta = Math.abs(cur.steer - lastSent.steer);
+      const elapsed = now - lastSentAt;
+
+      if (discreteChanged || (steerDelta >= 0.012 && elapsed >= 16)) {
+        if (flushTimer !== null) {
+          window.clearTimeout(flushTimer);
+          flushTimer = null;
+        }
+        transmit();
+        return;
+      }
+
+      if (steerDelta > 0.002 && flushTimer === null) {
+        flushTimer = window.setTimeout(() => {
+          flushTimer = null;
+          transmit();
+        }, Math.max(1, 16 - elapsed));
+      }
+    };
+
+    notifyInputRef.current = scheduleEmit;
+    transmit();
+    const heartbeat = window.setInterval(() => {
+      if (performance.now() - lastSentAt >= 160) {
+        transmit();
+      }
+    }, 160);
+
+    return () => {
+      notifyInputRef.current = () => {};
+      if (flushTimer !== null) window.clearTimeout(flushTimer);
+      window.clearInterval(heartbeat);
+    };
   }, [phase, sendRelay, localMode]);
 
   useEffect(() => {
     if (!localMode || !code) return;
     let cancelled = false;
     let timer = 0;
+    let inFlight = false;
+    let dirty = false;
 
     const send = async () => {
+      if (inFlight || cancelled) {
+        dirty = true;
+        return;
+      }
+      inFlight = true;
+      dirty = false;
+      window.clearTimeout(timer);
       try {
         const response = await fetch("/api/race-relay", {
           method: "POST",
@@ -252,13 +313,25 @@ export default function RaceWheelPage() {
           setLocalHostConnected(false);
           setLocalError("Could not reach the race host. Keep this page open.");
         }
+      } finally {
+        inFlight = false;
       }
-      if (!cancelled) timer = window.setTimeout(send, 45);
+      if (!cancelled) {
+        if (dirty) {
+          void send();
+        } else {
+          timer = window.setTimeout(send, 120);
+        }
+      }
     };
 
+    notifyInputRef.current = () => {
+      void send();
+    };
     void send();
     return () => {
       cancelled = true;
+      notifyInputRef.current = () => {};
       window.clearTimeout(timer);
     };
   }, [localMode, code, localRetry]);

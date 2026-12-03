@@ -65,7 +65,7 @@ const GAME_CATALOG: GameCatalogEntry[] = [
     category: "Board · 3D Hand Arena",
     controls: "Fist to grab · Open palm to drop · Click also works",
     blurb:
-      "Mandatory captures, kings, and multi-jumps on a 3D walnut board. Local pass-and-play or online rooms.",
+      "Mandatory captures, kings, and multi-jumps on a 3D walnut board. Practice vs AI, local pass-and-play, or online rooms.",
     cover: "/minigames/checkers.svg",
     accent: "#34d399",
     accentSoft: "rgba(52, 211, 153, 0.18)",

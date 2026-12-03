@@ -30,7 +30,7 @@ import {
 import {
   installMediaPipeConsoleFilter,
 } from "@/lib/mediapipe";
-import { loadVisionFileset } from "@/lib/mediapipeFileset";
+import { runMediaPipeInit } from "@/lib/mediapipeFileset";
 import { createVideoFrameScheduler } from "@/lib/videoFrameScheduler";
 import {
   createPrimaryHandSelector,
@@ -2200,9 +2200,6 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
       if (disposed || gesturesInitializing) return;
       gesturesInitializing = true;
       try {
-        const fileset = await loadVisionFileset();
-        if (disposed) return;
-
         const options = (delegate: "GPU" | "CPU") => ({
           baseOptions: {
             modelAssetPath:
@@ -2221,20 +2218,27 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
         // cheaper on the CPU. Fall back to CPU only when it cannot start or
         // fails repeatedly at runtime.
         let activeDelegate: "GPU" | "CPU" = "CPU";
-        let recognizer: GestureRecognizer;
-        if (supportsWebGl2()) {
-          try {
-            recognizer = await GestureRecognizer.createFromOptions(fileset, options("GPU"));
-            activeDelegate = "GPU";
-          } catch {
-            if (disposed) return;
-            recognizer = await GestureRecognizer.createFromOptions(fileset, options("CPU"));
+        const recognizer = await runMediaPipeInit(
+          async (fs) => {
+            if (supportsWebGl2()) {
+              try {
+                const gpuRecognizer = await GestureRecognizer.createFromOptions(
+                  fs,
+                  options("GPU"),
+                );
+                activeDelegate = "GPU";
+                return gpuRecognizer;
+              } catch {
+                if (disposed) {
+                  throw new Error("MediaPipe initialization cancelled");
+                }
+              }
+            }
             activeDelegate = "CPU";
-          }
-        } else {
-          recognizer = await GestureRecognizer.createFromOptions(fileset, options("CPU"));
-          activeDelegate = "CPU";
-        }
+            return GestureRecognizer.createFromOptions(fs, options("CPU"));
+          },
+          { shouldCancel: () => disposed },
+        );
         if (disposed) {
           recognizer.close();
           return;
@@ -2261,9 +2265,9 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
           try {
             gestureRecognizer?.close();
             gestureRecognizer = null;
-            const cpuRecognizer = await GestureRecognizer.createFromOptions(
-              fileset,
-              options("CPU"),
+            const cpuRecognizer = await runMediaPipeInit(
+              (fs) => GestureRecognizer.createFromOptions(fs, options("CPU")),
+              { shouldCancel: () => disposed },
             );
             if (disposed) {
               cpuRecognizer.close();

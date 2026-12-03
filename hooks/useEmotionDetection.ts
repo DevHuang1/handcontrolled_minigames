@@ -26,7 +26,7 @@ import {
 import {
   installMediaPipeConsoleFilter,
 } from "@/lib/mediapipe";
-import { loadVisionFileset } from "@/lib/mediapipeFileset";
+import { runMediaPipeInit } from "@/lib/mediapipeFileset";
 import { EMOTION_LABELS, type EmotionLabel } from "@/lib/engineProfiles";
 
 // MediaPipe logs internal INFO lines to stderr, which emscripten forwards to
@@ -449,19 +449,40 @@ export function useEmotionDetection(options: {
   const [faceCount, setFaceCount] = useState(0);
   const lastFaceCountRef = useRef(0);
 
+  const mountedRef = useRef(true);
+  const modelsRequestedRef = useRef(false);
+  const shouldLoadModels =
+    workspaceActive && auto && (!cameraPaused || forceActive);
+
   // The page owns viewport scrolling for the lifetime of this hook.
   useEffect(() => {
+    mountedRef.current = true;
     document.body.style.overflow = "hidden";
     return () => {
+      mountedRef.current = false;
+      modelsRequestedRef.current = false;
       document.body.style.overflow = "";
+      landmarkerRef.current?.close();
+      landmarkerRef.current = null;
+      faceapiRef.current = null;
     };
   }, []);
 
-  // Load the selected detector once. Workspace navigation should pause the
-  // camera, not repeatedly dispose and reload the model.
+  // Load the selected detector once emotion detection is actually needed
+  // (Chess active in Auto mood mode). Workspace navigation pauses the camera
+  // without repeatedly disposing and reloading the model, and waiting keeps
+  // minigame/hub loads from racing a 15MB WASM + model download.
   useEffect(() => {
-    if (isE2ETestRun()) return;
-    let cancelled = false;
+    if (
+      isE2ETestRun() ||
+      !shouldLoadModels ||
+      modelsRequestedRef.current ||
+      landmarkerRef.current ||
+      faceapiRef.current
+    ) {
+      return;
+    }
+    modelsRequestedRef.current = true;
 
     const loadFaceApi = (): void => {
       import("@vladmandic/face-api")
@@ -474,16 +495,18 @@ export function useEmotionDetection(options: {
             mod.nets.faceLandmark68Net.loadFromUri("/models"),
           ])
             .then(() => {
-              if (cancelled) return;
+              if (!mountedRef.current) return;
               faceapiRef.current = mod;
               setModelsLoaded(true);
             })
             .catch((loadErr) => {
+              modelsRequestedRef.current = false;
               console.error("Failed to load face-api models:", loadErr);
               onStatus?.("Emotion models failed to load.");
             });
         })
         .catch((importErr) => {
+          modelsRequestedRef.current = false;
           console.error("Failed to import face-api:", importErr);
         });
     };
@@ -491,13 +514,14 @@ export function useEmotionDetection(options: {
     if (EMOTION_BACKEND === "blendshapes") {
       import("@mediapipe/tasks-vision")
         .then(async (vision) => {
-          const fileset = await loadVisionFileset();
-          const landmarker = await vision.FaceLandmarker.createFromOptions(
-            fileset,
-            {
+          const createLandmarker = async (
+            fileset: Parameters<typeof vision.FaceLandmarker.createFromOptions>[0],
+            delegate: "GPU" | "CPU",
+          ) =>
+            vision.FaceLandmarker.createFromOptions(fileset, {
               baseOptions: {
                 modelAssetPath: "/models/face_landmarker.task",
-                delegate: "GPU",
+                delegate,
               },
               runningMode: "VIDEO",
               numFaces: FACE_LANDMARKER_MAX_FACES,
@@ -506,9 +530,22 @@ export function useEmotionDetection(options: {
               minFaceDetectionConfidence: FACE_LANDMARKER_CONFIDENCE,
               minFacePresenceConfidence: FACE_LANDMARKER_CONFIDENCE,
               minTrackingConfidence: FACE_LANDMARKER_CONFIDENCE,
+            });
+
+          const landmarker = await runMediaPipeInit(
+            async (fileset) => {
+              try {
+                return await createLandmarker(fileset, "GPU");
+              } catch {
+                if (!mountedRef.current) {
+                  throw new Error("MediaPipe initialization cancelled");
+                }
+                return createLandmarker(fileset, "CPU");
+              }
             },
+            { shouldCancel: () => !mountedRef.current },
           );
-          if (cancelled) {
+          if (!mountedRef.current) {
             landmarker.close();
             return;
           }
@@ -516,25 +553,22 @@ export function useEmotionDetection(options: {
           setModelsLoaded(true);
         })
         .catch((err) => {
+          if (!mountedRef.current) {
+            modelsRequestedRef.current = false;
+            return;
+          }
           console.error(
             "Blendshape backend unavailable; falling back to face-api:",
             err,
           );
-          if (!cancelled) loadFaceApi();
+          loadFaceApi();
         });
     } else {
       loadFaceApi();
     }
-
-    return () => {
-      cancelled = true;
-      landmarkerRef.current?.close();
-      landmarkerRef.current = null;
-      faceapiRef.current = null;
-    };
     // onStatus is a stable setState function; omitting it is intentional.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [shouldLoadModels]);
 
   // The Board workspace owns the webcam element. Stop the stream while that
   // element is unmounted, then acquire and attach a fresh stream when Board

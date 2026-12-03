@@ -11,6 +11,15 @@ export function tiltAxisForOrientation(orientationAngle: number): TiltAxis {
     : "gamma";
 }
 
+/**
+ * Expected sign multiplier for the active auto axis across 0/90/180/270°
+ * screen orientations so clockwise / right-tilting always maps to +steer.
+ */
+export function tiltSignForOrientation(orientationAngle: number): 1 | -1 {
+  const normalized = ((Math.round(orientationAngle / 90) * 90) % 360 + 360) % 360;
+  return normalized === 180 || normalized === 270 ? -1 : 1;
+}
+
 export function normalizeTiltDelta(delta: number): number {
   let value = delta;
   while (value > 180) value -= 360;

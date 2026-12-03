@@ -303,3 +303,63 @@ export function parseWandEvent(raw: unknown): WandEvent | null {
     at: value.at,
   };
 }
+
+/**
+ * Picks a tactical spell for the Wand Duel AI opponent while respecting every
+ * spell's cooldown:
+ *  - finishes low-HP unshielded players immediately;
+ *  - uses Frost Nova (or Fire Bolt) to break active player shields instead of
+ *    wasting high-damage Meteor/Lightning casts into a barrier;
+ *  - raises Shield and casts Arcane Heal when hurt;
+ *  - otherwise casts the highest-impact off-cooldown damage spell.
+ */
+export function chooseWandAiSpell(
+  state: WandState,
+  aiColor: WandColor,
+  lastCastAt: Record<Spell, number>,
+  now: number,
+): Spell | null {
+  if (state.winner) return null;
+  const isReady = (spell: Spell) =>
+    now >= (lastCastAt[spell] ?? 0) + SPELL_COOLDOWNS_MS[spell];
+
+  const opp = opponentColor(aiColor);
+  const myHp = state.health[aiColor];
+  const oppHp = state.health[opp];
+  const myShield = state.shield[aiColor];
+  const oppShield = state.shield[opp];
+
+  // 1. Immediate lethal if opponent is unshielded, or 6-HP Frost chip through shield.
+  if (!oppShield) {
+    for (const spell of ["bolt", "frost", "lightning", "meteor"] as const) {
+      if (isReady(spell) && SPELL_DAMAGE[spell] >= oppHp) {
+        return spell;
+      }
+    }
+  } else if (oppHp <= 6 && isReady("frost")) {
+    return "frost";
+  }
+
+  // 2. If opponent is shielded, shatter with Frost Nova or pop cheaply with Bolt.
+  if (oppShield) {
+    if (isReady("frost")) return "frost";
+    if (!myShield && isReady("shield") && myHp <= 95) return "shield";
+    if (myHp <= 65 && isReady("heal")) return "heal";
+    if (isReady("bolt")) return "bolt";
+    return null;
+  }
+
+  // 3. Survival & defense before getting bursted by Meteor/Lightning combos.
+  if (myHp <= 62 && isReady("heal")) return "heal";
+  if (!myShield && isReady("shield") && myHp <= 95) return "shield";
+
+  // 4. Highest-value offensive cast.
+  for (const spell of ["meteor", "lightning", "frost", "bolt"] as const) {
+    if (isReady(spell)) return spell;
+  }
+
+  // 5. Top off health (zero waste <= 84) or raise barrier between cooldowns.
+  if (myHp <= 84 && isReady("heal")) return "heal";
+  if (!myShield && isReady("shield")) return "shield";
+  return null;
+}

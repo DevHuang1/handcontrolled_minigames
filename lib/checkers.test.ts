@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   applyMove,
+  chooseCheckersAiMove,
   countPieces,
   getLegalMoves,
   initialCheckersState,
@@ -139,5 +140,30 @@ describe("checkers rules", () => {
     expect(parseCheckersState(wire)).toEqual(state);
     expect(parseCheckersState({ board: ["nope"], turn: "w" })).toBeNull();
     expect(parseCheckersState(null)).toBeNull();
+  });
+
+  it("picks winning captures, promotions, and avoids blunder traps in AI search", () => {
+    // Immediate winning capture for Black
+    const winBoard = emptyBoard();
+    winBoard[2][3] = { color: "b", king: false };
+    winBoard[3][4] = { color: "w", king: false };
+    const winMove = chooseCheckersAiMove(stateWith(winBoard, "b"), 4);
+    expect(winMove).not.toBeNull();
+    const afterWin = applyMove(stateWith(winBoard, "b"), winMove!);
+    expect(afterWin.winner).toBe("b");
+
+    // Chooses a safe promotion or avoids stepping directly into a forced jump
+    const trapBoard = emptyBoard();
+    // Black man at (2, 1) can move to (3, 0) safely or (3, 2) where White at (4, 3) captures it
+    trapBoard[2][1] = { color: "b", king: false };
+    trapBoard[4][3] = { color: "w", king: false };
+    trapBoard[6][5] = { color: "w", king: false };
+    const safeMove = chooseCheckersAiMove(stateWith(trapBoard, "b"), 4);
+    expect(safeMove).not.toBeNull();
+    expect(safeMove!.to).toEqual({ r: 3, c: 0 });
+
+    // Depth-6 default solves opening position quickly and returns a legal move
+    const openingMove = chooseCheckersAiMove(initialCheckersState());
+    expect(openingMove).not.toBeNull();
   });
 });

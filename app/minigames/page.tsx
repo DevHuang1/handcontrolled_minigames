@@ -1,31 +1,24 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { dynamicWithRetry } from "@/lib/dynamicWithRetry";
 
-const CheckersPage = dynamic(
+const CheckersPage = dynamicWithRetry(
   () => import("@/components/minigames/CheckersPage"),
-  { ssr: false },
 );
-const WandPage = dynamic(() => import("@/components/minigames/WandPage"), {
-  ssr: false,
-});
-const PingPongPage = dynamic(
+const WandPage = dynamicWithRetry(() => import("@/components/minigames/WandPage"));
+const PingPongPage = dynamicWithRetry(
   () => import("@/components/minigames/PingPongPage"),
-  { ssr: false },
 );
-const AirHockeyPage = dynamic(
+const AirHockeyPage = dynamicWithRetry(
   () => import("@/components/minigames/AirHockeyPage"),
-  { ssr: false },
 );
-const BadmintonPage = dynamic(
+const BadmintonPage = dynamicWithRetry(
   () => import("@/components/minigames/BadmintonPage"),
-  { ssr: false },
 );
-const RacingPage = dynamic(
+const RacingPage = dynamicWithRetry(
   () => import("@/components/minigames/RacingPage"),
-  { ssr: false },
 );
 
 type GameId =
@@ -71,13 +64,13 @@ const GAMES: GameEntry[] = [
     subtitle: "Classic strategy",
     genre: "Board game",
     players: "2 players",
-    mode: "Local · Online",
+    mode: "AI · Local · Online",
     cover: "/minigames/checkers.svg",
     accent: "#34d399",
     accentSoft: "rgba(52, 211, 153, 0.18)",
     description:
       "A full American draughts board in 3D. Grab with a fist, drop with an open palm, and play mandatory captures, chains and crowned kings.",
-    features: ["Hand tracking", "Local pass & play", "Online rooms"],
+    features: ["Hand tracking", "Checkers AI", "Online rooms"],
   },
   {
     id: "wand",
@@ -91,7 +84,7 @@ const GAMES: GameEntry[] = [
     accentSoft: "rgba(192, 132, 252, 0.18)",
     description:
       "Draw glyphs in the air with your wand hand. A circle raises a shield, a triangle hurls a bolt and a zigzag calls lightning.",
-    features: ["Glyph drawing", "Shields & counters", "Practice dummy"],
+    features: ["Glyph drawing", "Shields & counters", "AI duelist"],
   },
   {
     id: "pong",

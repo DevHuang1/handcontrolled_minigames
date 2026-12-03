@@ -380,3 +380,283 @@ export function countPieces(
 export function squareAt(r: number, c: number): CheckersSquare {
   return { r, c };
 }
+
+type CheckersTtEntry = {
+  depth: number;
+  flag: "exact" | "lower" | "upper";
+  value: number;
+  bestKey?: string;
+};
+
+const CHECKERS_TT_MAX = 30_000;
+const MATE_THRESHOLD = 90_000;
+
+function checkersMoveKey(move: CheckersMove): string {
+  return `${move.from.r},${move.from.c}->${move.to.r},${move.to.c}:${move.captures.length}`;
+}
+
+function hashCheckersBoard(state: CheckersState): string {
+  let out = state.turn;
+  for (let r = 0; r < CHECKERS_SIZE; r += 1) {
+    for (let c = 0; c < CHECKERS_SIZE; c += 1) {
+      const cell = state.board[r][c];
+      if (!cell) {
+        out += ".";
+      } else if (cell.color === "w") {
+        out += cell.king ? "W" : "w";
+      } else {
+        out += cell.king ? "B" : "b";
+      }
+    }
+  }
+  return out;
+}
+
+function toTtScore(score: number, ply: number): number {
+  if (score > MATE_THRESHOLD) return score + ply;
+  if (score < -MATE_THRESHOLD) return score - ply;
+  return score;
+}
+
+function fromTtScore(score: number, ply: number): number {
+  if (score > MATE_THRESHOLD) return score - ply;
+  if (score < -MATE_THRESHOLD) return score + ply;
+  return score;
+}
+
+function orderCheckersMoves(
+  moves: CheckersMove[],
+  ttBestKey?: string,
+): CheckersMove[] {
+  return [...moves].sort((a, b) => {
+    const aTt = ttBestKey && checkersMoveKey(a) === ttBestKey ? 50_000 : 0;
+    const bTt = ttBestKey && checkersMoveKey(b) === ttBestKey ? 50_000 : 0;
+    const scoreA =
+      aTt +
+      a.captures.length * 1000 +
+      (a.promotion ? 500 : 0) +
+      Math.round((3.5 - Math.abs(a.to.c - 3.5)) * 12) +
+      Math.round((3.5 - Math.abs(a.to.r - 3.5)) * 6);
+    const scoreB =
+      bTt +
+      b.captures.length * 1000 +
+      (b.promotion ? 500 : 0) +
+      Math.round((3.5 - Math.abs(b.to.c - 3.5)) * 12) +
+      Math.round((3.5 - Math.abs(b.to.r - 3.5)) * 6);
+    return scoreB - scoreA;
+  });
+}
+
+function evaluateCheckersBoard(
+  state: CheckersState,
+  perspective: CheckersColor,
+  ply: number,
+): number {
+  if (state.winner === perspective) return 100_000 - ply;
+  if (state.winner && state.winner !== "draw") return -100_000 + ply;
+  if (state.winner === "draw") return 0;
+
+  let score = 0;
+  let totalPieces = 0;
+  let oppPieces = 0;
+  const myKings: CheckersSquare[] = [];
+  const oppSquares: CheckersSquare[] = [];
+
+  for (let r = 0; r < CHECKERS_SIZE; r += 1) {
+    for (let c = 0; c < CHECKERS_SIZE; c += 1) {
+      const cell = state.board[r][c];
+      if (!cell) continue;
+      totalPieces += 1;
+      const sign = cell.color === perspective ? 1 : -1;
+      if (cell.color !== perspective) {
+        oppPieces += 1;
+        oppSquares.push({ r, c });
+      } else if (cell.king) {
+        myKings.push({ r, c });
+      }
+
+      if (cell.king) {
+        score += sign * 200;
+        let kingMob = 0;
+        for (const dr of [-1, 1]) {
+          for (const dc of [-1, 1]) {
+            const nr = r + dr;
+            const nc = c + dc;
+            if (
+              nr >= 0 &&
+              nr < CHECKERS_SIZE &&
+              nc >= 0 &&
+              nc < CHECKERS_SIZE &&
+              !state.board[nr][nc]
+            ) {
+              kingMob += 1;
+            }
+          }
+        }
+        score += sign * kingMob * 4;
+      } else {
+        const adv = cell.color === "w" ? 7 - r : r;
+        const preCrown = adv === 6 ? 18 : 0;
+        const homeGuard = adv === 0 ? 12 : 0;
+        score += sign * (100 + adv * 4 + preCrown + homeGuard);
+      }
+
+      // Diagonal phalanx support behind the piece protects against single jumps.
+      const backDr = cell.color === "w" ? 1 : -1;
+      const backR = r + backDr;
+      if (backR >= 0 && backR < CHECKERS_SIZE) {
+        for (const dc of [-1, 1]) {
+          const backC = c + dc;
+          if (backC >= 0 && backC < CHECKERS_SIZE) {
+            const supporter = state.board[backR][backC];
+            if (supporter && supporter.color === cell.color) {
+              score += sign * 6;
+            }
+          }
+        }
+      }
+
+      const centerBox = r >= 2 && r <= 5 && c >= 2 && c <= 5;
+      if (centerBox) score += sign * (cell.king ? 14 : 8);
+      else if (c === 0 || c === 7) score -= sign * 3;
+    }
+  }
+
+  // In sparse endgames when ahead, pull kings toward remaining enemy pieces.
+  if (totalPieces <= 8 && myKings.length > 0 && oppPieces > 0 && score > 40) {
+    let minDist = 16;
+    for (const king of myKings) {
+      for (const opp of oppSquares) {
+        const dist = Math.abs(king.r - opp.r) + Math.abs(king.c - opp.c);
+        if (dist < minDist) minDist = dist;
+      }
+    }
+    score += (14 - minDist) * 5;
+  }
+
+  return score;
+}
+
+function negamaxCheckers(
+  state: CheckersState,
+  depth: number,
+  alpha: number,
+  beta: number,
+  ply: number,
+  captureExt: number,
+  tt: Map<string, CheckersTtEntry>,
+): number {
+  if (state.winner) {
+    return evaluateCheckersBoard(state, state.turn, ply);
+  }
+  const moves = getLegalMoves(state);
+  if (moves.length === 0) {
+    return -100_000 + ply;
+  }
+  const hasCapture = moves[0].captures.length > 0;
+  if (depth <= 0 && (!hasCapture || captureExt >= 3)) {
+    return evaluateCheckersBoard(state, state.turn, ply);
+  }
+
+  const effectiveDepth = depth > 0 ? depth : -captureExt;
+  const useTt = state.halfmoveClock < 70;
+  const key = useTt ? hashCheckersBoard(state) : "";
+  const alphaOrig = alpha;
+  let ttBestKey: string | undefined;
+
+  if (useTt) {
+    const cached = tt.get(key);
+    if (cached) {
+      ttBestKey = cached.bestKey;
+      if (cached.depth >= effectiveDepth) {
+        const val = fromTtScore(cached.value, ply);
+        if (cached.flag === "exact") return val;
+        if (cached.flag === "lower") alpha = Math.max(alpha, val);
+        else if (cached.flag === "upper") beta = Math.min(beta, val);
+        if (alpha >= beta) return val;
+      }
+    }
+  }
+
+  const ordered = orderCheckersMoves(moves, ttBestKey);
+  let best = -Infinity;
+  let bestMoveKey: string | undefined;
+  let a = alpha;
+  const nextDepth = depth > 0 ? depth - 1 : 0;
+  const nextExt = depth <= 0 && hasCapture ? captureExt + 1 : captureExt;
+
+  for (const move of ordered) {
+    const next = applyMove(state, move);
+    const val = -negamaxCheckers(next, nextDepth, -beta, -a, ply + 1, nextExt, tt);
+    if (val > best) {
+      best = val;
+      bestMoveKey = checkersMoveKey(move);
+    }
+    if (val > a) a = val;
+    if (a >= beta) break;
+  }
+
+  if (useTt && bestMoveKey && tt.size < CHECKERS_TT_MAX) {
+    const flag: CheckersTtEntry["flag"] =
+      best <= alphaOrig ? "upper" : best >= beta ? "lower" : "exact";
+    tt.set(key, {
+      depth: effectiveDepth,
+      flag,
+      value: toTtScore(best, ply),
+      bestKey: bestMoveKey,
+    });
+  }
+
+  return best;
+}
+
+/**
+ * Selects a strong Checkers move using iterative-deepening alpha-beta negamax
+ * with transposition caching and capture extensions so the AI spots tactical
+ * shots, avoids multi-jump traps, and builds cohesive formations.
+ */
+export function chooseCheckersAiMove(
+  state: CheckersState,
+  maxDepth = 6,
+): CheckersMove | null {
+  if (state.winner) return null;
+  const moves = getLegalMoves(state);
+  if (moves.length === 0) return null;
+  if (moves.length === 1) return moves[0];
+
+  const tt = new Map<string, CheckersTtEntry>();
+  const startDepth = Math.min(2, Math.max(1, maxDepth));
+  let bestMove = moves[0];
+  let pvKey: string | undefined;
+
+  for (let depth = startDepth; depth <= maxDepth; depth += 1) {
+    const ordered = orderCheckersMoves(moves, pvKey);
+    let iterBest = ordered[0];
+    let iterBestScore = -Infinity;
+    let alpha = -Infinity;
+    const beta = Infinity;
+
+    for (const move of ordered) {
+      const next = applyMove(state, move);
+      const score = -negamaxCheckers(
+        next,
+        Math.max(0, depth - 1),
+        -beta,
+        -alpha,
+        1,
+        0,
+        tt,
+      );
+      if (score > iterBestScore) {
+        iterBestScore = score;
+        iterBest = move;
+      }
+      if (score > alpha) alpha = score;
+    }
+
+    bestMove = iterBest;
+    pvKey = checkersMoveKey(iterBest);
+  }
+
+  return bestMove;
+}

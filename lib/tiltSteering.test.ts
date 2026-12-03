@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   normalizeTiltDelta,
   tiltAxisForOrientation,
+  tiltSignForOrientation,
   tiltToSteer,
 } from "./tiltSteering";
 
@@ -12,6 +13,14 @@ describe("tilt steering", () => {
     expect(tiltAxisForOrientation(-90)).toBe("beta");
     expect(tiltAxisForOrientation(180)).toBe("gamma");
     expect(tiltAxisForOrientation(270)).toBe("beta");
+  });
+
+  it("flips sign only for inverted 180 and 270/-90 screen orientations", () => {
+    expect(tiltSignForOrientation(0)).toBe(1);
+    expect(tiltSignForOrientation(90)).toBe(1);
+    expect(tiltSignForOrientation(180)).toBe(-1);
+    expect(tiltSignForOrientation(270)).toBe(-1);
+    expect(tiltSignForOrientation(-90)).toBe(-1);
   });
 
   it("calibrates relative tilt to steering", () => {

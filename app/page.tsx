@@ -39,7 +39,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import dynamic from "next/dynamic";
+import { dynamicWithRetry } from "@/lib/dynamicWithRetry";
 import type { ReplayGame } from "@/components/Simulation3D";
 import GameOverOverlay from "@/components/GameOverOverlay";
 import GameReview, { type ReviewableGame } from "@/components/GameReview";
@@ -107,91 +107,73 @@ const GAME_LABELS: Record<PlayableGameId, string> = {
 // Three.js, MediaPipe GestureRecognizer, and the arena scene are heavy; keep
 // them out of the initial board bundle and load them only when the 3D/replay
 // overlay is opened.
-const Simulation3D = dynamic(() => import("@/components/Simulation3D"), {
-  ssr: false,
-  loading: () => (
+const Simulation3D = dynamicWithRetry(
+  () => import("@/components/Simulation3D"),
+  () => (
     <div className="fixed inset-0 z-50 grid place-items-center bg-background text-sm text-text-muted">
       Loading 3D arena…
     </div>
   ),
-});
+);
 
 // Non-game learning workspace (Prolog Rules, AI Lab, Train & Puzzles).
-const LearningLabWorkspace = dynamic(
+const LearningLabWorkspace = dynamicWithRetry(
   () => import("@/components/LearningLabWorkspace"),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="grid flex-1 place-items-center p-6 text-sm text-text-muted">
-        Loading Learning & AI Lab…
-      </div>
-    ),
-  },
+  () => (
+    <div className="grid flex-1 place-items-center p-6 text-sm text-text-muted">
+      Loading Learning & AI Lab…
+    </div>
+  ),
 );
 
 // Hand-controlled minigame arenas loaded on demand when chosen from GameHub.
-const CheckersPage = dynamic(
+const CheckersPage = dynamicWithRetry(
   () => import("@/components/minigames/CheckersPage"),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="grid flex-1 place-items-center p-6 text-sm text-text-muted">
-        Loading Checkers…
-      </div>
-    ),
-  },
+  () => (
+    <div className="grid flex-1 place-items-center p-6 text-sm text-text-muted">
+      Loading Checkers…
+    </div>
+  ),
 );
-const WandPage = dynamic(() => import("@/components/minigames/WandPage"), {
-  ssr: false,
-  loading: () => (
+const WandPage = dynamicWithRetry(
+  () => import("@/components/minigames/WandPage"),
+  () => (
     <div className="grid flex-1 place-items-center p-6 text-sm text-text-muted">
       Loading Wand Duel…
     </div>
   ),
-});
-const PingPongPage = dynamic(
+);
+const PingPongPage = dynamicWithRetry(
   () => import("@/components/minigames/PingPongPage"),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="grid flex-1 place-items-center p-6 text-sm text-text-muted">
-        Loading Ping Pong…
-      </div>
-    ),
-  },
+  () => (
+    <div className="grid flex-1 place-items-center p-6 text-sm text-text-muted">
+      Loading Ping Pong…
+    </div>
+  ),
 );
-const AirHockeyPage = dynamic(
+const AirHockeyPage = dynamicWithRetry(
   () => import("@/components/minigames/AirHockeyPage"),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="grid flex-1 place-items-center p-6 text-sm text-text-muted">
-        Loading Air Hockey…
-      </div>
-    ),
-  },
+  () => (
+    <div className="grid flex-1 place-items-center p-6 text-sm text-text-muted">
+      Loading Air Hockey…
+    </div>
+  ),
 );
-const BadmintonPage = dynamic(
+const BadmintonPage = dynamicWithRetry(
   () => import("@/components/minigames/BadmintonPage"),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="grid flex-1 place-items-center p-6 text-sm text-text-muted">
-        Loading Badminton…
-      </div>
-    ),
-  },
+  () => (
+    <div className="grid flex-1 place-items-center p-6 text-sm text-text-muted">
+      Loading Badminton…
+    </div>
+  ),
 );
-const RacingPage = dynamic(
+const RacingPage = dynamicWithRetry(
   () => import("@/components/minigames/RacingPage"),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="grid flex-1 place-items-center p-6 text-sm text-text-muted">
-        Loading Neon GP…
-      </div>
-    ),
-  },
+  () => (
+    <div className="grid flex-1 place-items-center p-6 text-sm text-text-muted">
+      Loading Neon GP…
+    </div>
+  ),
 );
 
 const COACH_API_URL = "/api/coach";

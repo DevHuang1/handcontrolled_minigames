@@ -8,13 +8,28 @@ import RacingArena from "@/components/minigames/RacingArena";
 import { useMultiplayer } from "@/hooks/useMultiplayer";
 import { useLocalRaceRelay } from "@/hooks/useLocalRaceRelay";
 import {
+  DEFAULT_PLAYER_CAR,
+  DEFAULT_RIVAL_CAR,
+  RACE_CAR_LIST,
+  isRaceCarId,
+  type RaceCarId,
+} from "@/lib/racingCars";
+import {
+  DEFAULT_RACE_ENV,
+  RACE_ENV_LIST,
+  type RaceEnvId,
+} from "@/lib/racingEnvironments";
+import {
+  DEFAULT_RACE_TRACK,
   RACE_LAPS,
+  RACE_TRACK_LIST,
   emptyRaceControl,
   parseRaceSnapshot,
   sanitizeRaceControl,
   type RaceColor,
   type RaceControl,
   type RaceSnapshot,
+  type RaceTrackId,
 } from "@/lib/racing";
 
 type RacingPageProps = {
@@ -47,8 +62,283 @@ async function createQrDataUrl(value: string): Promise<string> {
   return QRCode.toDataURL(value, QR_OPTIONS);
 }
 
+function StatBar({
+  label,
+  value,
+  accent,
+}: {
+  label: string;
+  value: number;
+  accent: "cyan" | "rose";
+}) {
+  return (
+    <div className="flex items-center gap-1.5">
+      <span className="w-6 font-mono text-[8px] uppercase text-white/45">
+        {label}
+      </span>
+      <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/10">
+        <div
+          className={`h-full rounded-full ${
+            accent === "cyan" ? "bg-cyan-400" : "bg-rose-400"
+          }`}
+          style={{ width: `${Math.min(100, Math.max(0, (value / 5) * 100))}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function TrackAndEnvPicker({
+  trackId,
+  envId,
+  carW,
+  carB,
+  onTrackChange,
+  onEnvChange,
+  onCarWChange,
+  onCarBChange,
+  carWLabel = "Your Car (P1)",
+  carBLabel = "Rival / P2 Car",
+  compact = false,
+}: {
+  trackId: RaceTrackId;
+  envId: RaceEnvId;
+  carW: RaceCarId;
+  carB: RaceCarId;
+  onTrackChange: (next: RaceTrackId) => void;
+  onEnvChange: (next: RaceEnvId) => void;
+  onCarWChange: (next: RaceCarId) => void;
+  onCarBChange: (next: RaceCarId) => void;
+  carWLabel?: string;
+  carBLabel?: string;
+  compact?: boolean;
+}) {
+  const carSlots = [
+    {
+      key: "w" as const,
+      label: carWLabel,
+      selected: carW,
+      onChange: onCarWChange,
+      accent: "cyan" as const,
+    },
+    {
+      key: "b" as const,
+      label: carBLabel,
+      selected: carB,
+      onChange: onCarBChange,
+      accent: "rose" as const,
+    },
+  ];
+
+  return (
+    <div className={compact ? "mt-5 space-y-3" : "mt-7 space-y-4"}>
+      <div>
+        <div className="mb-2 flex items-center justify-between">
+          <span className="font-mono text-[10px] uppercase tracking-[0.24em] text-white/55">
+            Circuit Map
+          </span>
+          <span className="font-mono text-[10px] text-white/40">
+            15m wide roads
+          </span>
+        </div>
+        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+          {RACE_TRACK_LIST.map((track) => {
+            const active = track.id === trackId;
+            return (
+              <button
+                key={track.id}
+                type="button"
+                onClick={() => onTrackChange(track.id)}
+                className={`flex items-center gap-3 rounded-xl border p-3 text-left transition ${
+                  active
+                    ? "border-cyan-300/70 bg-cyan-400/12 shadow-[0_0_24px_rgba(34,211,238,0.14)]"
+                    : "border-white/12 bg-white/[0.03] hover:border-white/25 hover:bg-white/[0.06]"
+                }`}
+              >
+                <svg
+                  viewBox="0 0 100 100"
+                  className="h-12 w-12 shrink-0 rounded-lg bg-black/40 p-1.5"
+                  aria-hidden="true"
+                >
+                  <path
+                    d={track.svgPath}
+                    fill="none"
+                    stroke={active ? "#22d3ee" : "#94a3b8"}
+                    strokeWidth="7"
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                  />
+                </svg>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="truncate text-xs font-bold text-white">
+                      {track.name}
+                    </span>
+                    <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[8px] uppercase text-white/70">
+                      {track.difficulty}
+                    </span>
+                  </div>
+                  {!compact && (
+                    <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-white/45">
+                      {track.tagline}
+                    </p>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div>
+        <div className="mb-2 flex items-center justify-between">
+          <span className="font-mono text-[10px] uppercase tracking-[0.24em] text-white/55">
+            World Environment
+          </span>
+          <span className="font-mono text-[10px] text-white/40">
+            Outdoor sky &amp; shadows
+          </span>
+        </div>
+        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+          {RACE_ENV_LIST.map((env) => {
+            const active = env.id === envId;
+            return (
+              <button
+                key={env.id}
+                type="button"
+                onClick={() => onEnvChange(env.id)}
+                className={`flex items-center gap-2.5 rounded-xl border p-3 text-left transition ${
+                  active
+                    ? "border-amber-300/70 bg-amber-400/12 shadow-[0_0_24px_rgba(251,191,36,0.12)]"
+                    : "border-white/12 bg-white/[0.03] hover:border-white/25 hover:bg-white/[0.06]"
+                }`}
+              >
+                <span
+                  className="h-7 w-7 shrink-0 rounded-lg border border-white/20"
+                  style={{
+                    background: `linear-gradient(135deg, ${env.swatch[0]}, ${env.swatch[1]})`,
+                  }}
+                />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="truncate text-xs font-bold text-white">
+                      {env.name}
+                    </span>
+                  </div>
+                  {!compact && (
+                    <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-white/45">
+                      {env.tagline}
+                    </p>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div>
+        <div className="mb-2 flex items-center justify-between">
+          <span className="font-mono text-[10px] uppercase tracking-[0.24em] text-white/55">
+            Car Garage
+          </span>
+          <span className="font-mono text-[10px] text-white/40">
+            4 chassis · distinct handling
+          </span>
+        </div>
+        <div className="grid gap-3 lg:grid-cols-2">
+          {carSlots.map((slot) => (
+            <div
+              key={slot.key}
+              className="rounded-xl border border-white/10 bg-black/25 p-3"
+            >
+              <div className="mb-2 flex items-center justify-between">
+                <span
+                  className={`font-mono text-[10px] font-semibold uppercase tracking-[0.2em] ${
+                    slot.accent === "cyan" ? "text-cyan-300" : "text-rose-300"
+                  }`}
+                >
+                  {slot.label}
+                </span>
+                <span className="font-mono text-[9px] text-white/40">
+                  {slot.key === "w" ? "Left grid slot" : "Right grid slot"}
+                </span>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {RACE_CAR_LIST.map((car) => {
+                  const active = car.id === slot.selected;
+                  const activeStyle =
+                    slot.accent === "cyan"
+                      ? "border-cyan-300/70 bg-cyan-400/12 shadow-[0_0_20px_rgba(34,211,238,0.12)]"
+                      : "border-rose-300/70 bg-rose-400/12 shadow-[0_0_20px_rgba(251,113,133,0.12)]";
+                  return (
+                    <button
+                      key={car.id}
+                      type="button"
+                      onClick={() => slot.onChange(car.id)}
+                      className={`rounded-xl border p-2.5 text-left transition ${
+                        active
+                          ? activeStyle
+                          : "border-white/10 bg-white/[0.03] hover:border-white/25 hover:bg-white/[0.06]"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="h-5 w-7 shrink-0 rounded-md border border-white/20"
+                          style={{
+                            background: `linear-gradient(135deg, ${car.swatch[0]}, ${car.swatch[1]})`,
+                          }}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-xs font-bold text-white">
+                            {car.name}
+                          </div>
+                          <div className="font-mono text-[8px] uppercase tracking-[0.14em] text-white/50">
+                            {car.classLabel}
+                          </div>
+                        </div>
+                      </div>
+                      {!compact && (
+                        <div className="mt-2 space-y-1">
+                          <StatBar
+                            label="SPD"
+                            value={car.stats.speed}
+                            accent={slot.accent}
+                          />
+                          <StatBar
+                            label="ACC"
+                            value={car.stats.accel}
+                            accent={slot.accent}
+                          />
+                          <StatBar
+                            label="GRP"
+                            value={car.stats.grip}
+                            accent={slot.accent}
+                          />
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function RacingPage({ onExit }: RacingPageProps) {
   const [screen, setScreen] = useState<Screen>("menu");
+  const [selectedTrack, setSelectedTrack] =
+    useState<RaceTrackId>(DEFAULT_RACE_TRACK);
+  const [selectedEnv, setSelectedEnv] = useState<RaceEnvId>(DEFAULT_RACE_ENV);
+  const [selectedCarW, setSelectedCarW] =
+    useState<RaceCarId>(DEFAULT_PLAYER_CAR);
+  const [selectedCarB, setSelectedCarB] =
+    useState<RaceCarId>(DEFAULT_RIVAL_CAR);
+  const [guestCarB, setGuestCarB] = useState<RaceCarId | null>(null);
   const [splitStarted, setSplitStarted] = useState(false);
   const [practiceStarted, setPracticeStarted] = useState(false);
   const [raceKey, setRaceKey] = useState(0);
@@ -68,6 +358,7 @@ export default function RacingPage({ onExit }: RacingPageProps) {
   });
   const keysRef = useRef(new Set<string>());
   const splitCreatedRef = useRef(false);
+  const practiceCreatedRef = useRef(false);
   const splitStartedRef = useRef(false);
   const screenRef = useRef<Screen>("menu");
   const onlineSendRef = useRef<(payload: Record<string, unknown>) => void>(
@@ -103,14 +394,22 @@ export default function RacingPage({ onExit }: RacingPageProps) {
 
   const splitA = useMultiplayer({
     localStream: null,
+    dataRelay: true,
     onRelay: handleSplitRelayA,
   });
   const splitB = useMultiplayer({
     localStream: null,
+    dataRelay: true,
     onRelay: handleSplitRelayB,
   });
+  const practiceWs = useMultiplayer({
+    localStream: null,
+    dataRelay: true,
+    onRelay: handleSplitRelayA,
+  });
+  const practiceUsingLocal = practiceWs.phase === "error";
   const practiceRelay = useLocalRaceRelay({
-    enabled: screen === "practice",
+    enabled: screen === "practice" && practiceUsingLocal,
     onInput: (payload) => setRelayControl("w", payload),
   });
 
@@ -118,6 +417,12 @@ export default function RacingPage({ onExit }: RacingPageProps) {
     (payload: Record<string, unknown>, from: "w" | "b") => {
       if (payload.t === "race-input" && from === "b") {
         setRelayControl("b", payload);
+        return;
+      }
+      if (payload.t === "race-config" && from === "b") {
+        if (isRaceCarId(payload.carId)) {
+          setGuestCarB(payload.carId);
+        }
         return;
       }
       if (payload.t === "race-snapshot" && from === "w") {
@@ -141,9 +446,11 @@ export default function RacingPage({ onExit }: RacingPageProps) {
 
   const online = useMultiplayer({
     localStream: null,
+    dataRelay: true,
     onReady: () => {
       setLobbyOpen(false);
       setSnapshot(null);
+      setGuestCarB(null);
       setScreen("online");
       setRaceKey((value) => value + 1);
     },
@@ -163,10 +470,16 @@ export default function RacingPage({ onExit }: RacingPageProps) {
   } = online;
   const createSplitRoomA = splitA.createRoom;
   const createSplitRoomB = splitB.createRoom;
+  const createPracticeRoom = practiceWs.createRoom;
 
   useEffect(() => {
     onlineSendRef.current = sendRelay;
   }, [sendRelay]);
+
+  useEffect(() => {
+    if (screen !== "online" || color !== "b") return;
+    sendRelay({ t: "race-config", carId: selectedCarW });
+  }, [color, peerConnected, raceKey, screen, selectedCarW, sendRelay]);
 
   useEffect(() => {
     let cancelled = false;
@@ -235,13 +548,27 @@ export default function RacingPage({ onExit }: RacingPageProps) {
   }, [hostOrigin, screen, splitA.roomCode, splitB.roomCode, splitStarted]);
 
   useEffect(() => {
-    if (screen !== "practice" || practiceStarted) return;
-    const code = practiceRelay.code;
-    if (!code || !hostOrigin) return;
+    if (screen !== "practice" || practiceCreatedRef.current || !hostOrigin) return;
+    practiceCreatedRef.current = true;
+    createPracticeRoom("Wheel 1");
+  }, [createPracticeRoom, hostOrigin, screen]);
+
+  const practiceCode = practiceUsingLocal
+    ? practiceRelay.code
+    : practiceWs.roomCode;
+  const practiceConnected = practiceUsingLocal
+    ? practiceRelay.connected
+    : practiceWs.peerConnected;
+  const practiceError = practiceUsingLocal ? practiceRelay.error : null;
+
+  useEffect(() => {
+    if (screen !== "practice") return;
+    if (!practiceCode || !hostOrigin) return;
     let cancelled = false;
-    createQrDataUrl(
-      `${hostOrigin}/race/wheel?room=${code}&player=1&local=1`,
-    )
+    const wheelUrl = practiceUsingLocal
+      ? `${hostOrigin}/race/wheel?room=${practiceCode}&player=1&local=1`
+      : `${hostOrigin}/race/wheel?room=${practiceCode}&player=1`;
+    createQrDataUrl(wheelUrl)
       .then((qr) => {
         if (!cancelled) {
           setPracticeQr(qr);
@@ -254,7 +581,7 @@ export default function RacingPage({ onExit }: RacingPageProps) {
     return () => {
       cancelled = true;
     };
-  }, [hostOrigin, practiceRelay.code, practiceStarted, screen]);
+  }, [hostOrigin, practiceCode, practiceUsingLocal, screen]);
 
   useEffect(() => {
     if (
@@ -386,6 +713,7 @@ export default function RacingPage({ onExit }: RacingPageProps) {
   function startPractice(): void {
     setScreen("practice");
     setPracticeStarted(false);
+    practiceCreatedRef.current = false;
     setPracticeQr(null);
     setQrError(null);
     practiceRelay.reset();
@@ -398,6 +726,8 @@ export default function RacingPage({ onExit }: RacingPageProps) {
   }
 
   function leavePractice(): void {
+    practiceWs.leaveRoom();
+    practiceCreatedRef.current = false;
     practiceRelay.reset();
     setPracticeStarted(false);
     setPracticeQr(null);
@@ -420,12 +750,14 @@ export default function RacingPage({ onExit }: RacingPageProps) {
   }
 
   function startOnline(): void {
+    setGuestCarB(null);
     setLobbyOpen(true);
     setScreen("menu");
   }
 
   function closeLobby(): void {
     leaveRoom();
+    setGuestCarB(null);
     setLobbyOpen(false);
     setScreen("menu");
   }
@@ -442,8 +774,11 @@ export default function RacingPage({ onExit }: RacingPageProps) {
   function handleExit(): void {
     splitA.leaveRoom();
     splitB.leaveRoom();
+    practiceWs.leaveRoom();
+    practiceCreatedRef.current = false;
     practiceRelay.reset();
     leaveRoom();
+    setGuestCarB(null);
     onExit();
   }
 
@@ -480,6 +815,14 @@ export default function RacingPage({ onExit }: RacingPageProps) {
             : undefined
         }
         raceKey={raceKey}
+        trackId={selectedTrack}
+        envId={selectedEnv}
+        carW={onlineRole === "host" ? selectedCarW : DEFAULT_PLAYER_CAR}
+        carB={
+          onlineRole === "host"
+            ? (guestCarB ?? DEFAULT_RIVAL_CAR)
+            : selectedCarW
+        }
         opponentName={peerName ?? "Opponent"}
         onExit={handleExit}
         onRematch={rematch}
@@ -501,6 +844,10 @@ export default function RacingPage({ onExit }: RacingPageProps) {
         playerColor="w"
         controlsRef={controlsRef}
         raceKey={raceKey}
+        trackId={selectedTrack}
+        envId={selectedEnv}
+        carW={selectedCarW}
+        carB={selectedCarB}
         opponentName="Player 2"
         onExit={handleExit}
         onRematch={rematch}
@@ -517,12 +864,16 @@ export default function RacingPage({ onExit }: RacingPageProps) {
         playerColor="w"
         controlsRef={controlsRef}
         raceKey={raceKey}
+        trackId={selectedTrack}
+        envId={selectedEnv}
+        carW={selectedCarW}
+        carB={selectedCarB}
         opponentName="AI"
         onExit={handleExit}
         onRematch={rematch}
         phone={{
-          connected: practiceRelay.connected,
-          roomCode: practiceRelay.code,
+          connected: practiceConnected,
+          roomCode: practiceCode,
           qr: practiceQr,
         }}
       />
@@ -530,8 +881,8 @@ export default function RacingPage({ onExit }: RacingPageProps) {
   }
 
   if (screen === "practice") {
-    const code = practiceRelay.code;
-    const connected = practiceRelay.connected;
+    const code = practiceCode;
+    const connected = practiceConnected;
     return (
       <div className="min-h-full sentio-bg px-4 py-6 text-zinc-100 light:text-foreground sm:px-8">
         <div className="mx-auto max-w-2xl">
@@ -605,18 +956,36 @@ export default function RacingPage({ onExit }: RacingPageProps) {
           {qrError && (
             <p className="mt-3 text-center text-xs text-rose-300">{qrError}</p>
           )}
-          {practiceRelay.error && (
+          {practiceError && (
             <div className="mt-3 text-center text-xs text-rose-300">
-              {practiceRelay.error}
+              {practiceError}
               <button
                 type="button"
                 className="ml-2 underline decoration-dotted"
-                onClick={() => practiceRelay.reset()}
+                onClick={() => {
+                  practiceCreatedRef.current = true;
+                  practiceWs.createRoom("Wheel 1");
+                  practiceRelay.reset();
+                }}
               >
                 Retry room
               </button>
             </div>
           )}
+
+          <TrackAndEnvPicker
+            trackId={selectedTrack}
+            envId={selectedEnv}
+            carW={selectedCarW}
+            carB={selectedCarB}
+            onTrackChange={setSelectedTrack}
+            onEnvChange={setSelectedEnv}
+            onCarWChange={setSelectedCarW}
+            onCarBChange={setSelectedCarB}
+            carWLabel="Your Car"
+            carBLabel="AI Rival Car"
+            compact
+          />
 
           <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
             <Button
@@ -779,6 +1148,20 @@ export default function RacingPage({ onExit }: RacingPageProps) {
             </div>
           )}
 
+          <TrackAndEnvPicker
+            trackId={selectedTrack}
+            envId={selectedEnv}
+            carW={selectedCarW}
+            carB={selectedCarB}
+            onTrackChange={setSelectedTrack}
+            onEnvChange={setSelectedEnv}
+            onCarWChange={setSelectedCarW}
+            onCarBChange={setSelectedCarB}
+            carWLabel="Player 1 Car"
+            carBLabel="Player 2 Car"
+            compact
+          />
+
           <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
             <Button
               variant="accent"
@@ -860,7 +1243,20 @@ export default function RacingPage({ onExit }: RacingPageProps) {
           </Badge>
         </div>
 
-        <div className="mt-7 grid gap-3 md:grid-cols-3">
+        <TrackAndEnvPicker
+          trackId={selectedTrack}
+          envId={selectedEnv}
+          carW={selectedCarW}
+          carB={selectedCarB}
+          onTrackChange={setSelectedTrack}
+          onEnvChange={setSelectedEnv}
+          onCarWChange={setSelectedCarW}
+          onCarBChange={setSelectedCarB}
+          carWLabel="Your Car (P1)"
+          carBLabel="P2 / AI Car"
+        />
+
+        <div className="mt-6 grid gap-3 md:grid-cols-3">
           <button
             type="button"
             onClick={startSplit}

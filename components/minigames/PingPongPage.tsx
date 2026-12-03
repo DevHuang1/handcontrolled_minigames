@@ -8,6 +8,7 @@ import MultiplayerLobby from "@/components/MultiplayerLobby";
 import PingPongArena from "@/components/minigames/PingPongArena";
 import { useMultiplayer } from "@/hooks/useMultiplayer";
 import {
+  PONG_PADDLE_MAX_X,
   PONG_WIN_SCORE,
   initialPongScores,
   matchWinner,
@@ -89,7 +90,9 @@ export default function PingPongPage({ onExit }: PingPongPageProps) {
     if (modeRef.current !== "online") return;
     if (payload.t === "pong-paddle" && from === "b" && color === "w") {
       if (typeof payload.x === "number" && Number.isFinite(payload.x)) {
-        setRemotePaddle(Math.max(-1.05, Math.min(1.05, payload.x)));
+        setRemotePaddle(
+          Math.max(-PONG_PADDLE_MAX_X, Math.min(PONG_PADDLE_MAX_X, payload.x)),
+        );
       }
       return;
     }

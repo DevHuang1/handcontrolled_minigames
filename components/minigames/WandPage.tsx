@@ -10,6 +10,7 @@ import { useMultiplayer } from "@/hooks/useMultiplayer";
 import {
   SPELL_COOLDOWNS_MS,
   applySpell,
+  chooseWandAiSpell,
   initialWandState,
   isSpell,
   parseWandEvent,
@@ -35,7 +36,8 @@ function emptyCooldowns(): CooldownMap {
 }
 
 export default function WandPage({ onExit }: WandPageProps) {
-  const [mode, setMode] = useState<"menu" | "practice" | "online">("menu");
+  const [mode, setMode] = useState<"menu" | "practice" | "dummy" | "online">("menu");
+  const [practiceMatchId, setPracticeMatchId] = useState(0);
   const [lobbyOpen, setLobbyOpen] = useState(false);
   const [duel, setDuel] = useState<WandState>(initialWandState);
   const [event, setEvent] = useState<WandEvent | null>(null);
@@ -153,12 +155,56 @@ export default function WandPage({ onExit }: WandPageProps) {
     sendRelay({ t: "wand-state", state: duel });
   }, [mode, color, peerConnected, duel, sendRelay]);
 
+  // Practice vs AI: tactical AI duelist casts spells back while respecting
+  // cooldowns and countering shields with Frost Nova / Fire Bolt.
+  useEffect(() => {
+    if (mode !== "practice") return;
+    let lastAiCastAt = Date.now() - 950;
+    const timer = window.setInterval(() => {
+      const current = stateRef.current;
+      if (current.winner) return;
+      const now = Date.now();
+      if (now - lastAiCastAt < 1650) return;
+      const spell = chooseWandAiSpell(
+        current,
+        "b",
+        lastCastRef.current.b,
+        now,
+      );
+      if (!spell) return;
+      lastAiCastAt = now;
+      lastCastRef.current.b[spell] = now;
+      const result = applySpell(
+        current,
+        "b",
+        spell,
+        now,
+        ++eventIdRef.current,
+      );
+      if (result.event) {
+        stateRef.current = result.state;
+        setDuel(result.state);
+        setEvent(result.event);
+      }
+    }, 350);
+    return () => window.clearInterval(timer);
+  }, [mode, practiceMatchId]);
+
   function startPractice(): void {
     lastCastRef.current = emptyCooldowns();
     setEvent(null);
     setDuel(initialWandState());
+    setPracticeMatchId((id) => id + 1);
     setMode("practice");
-    setStatus("Practice duel — the training dummy does not cast back.");
+    setStatus("Practice vs AI — draw glyphs to defeat the AI duelist.");
+  }
+
+  function startDummy(): void {
+    lastCastRef.current = emptyCooldowns();
+    setEvent(null);
+    setDuel(initialWandState());
+    setMode("dummy");
+    setStatus("Training dummy — practice your glyph shapes freely.");
   }
 
   function startOnline(): void {
@@ -177,7 +223,7 @@ export default function WandPage({ onExit }: WandPageProps) {
   }
 
   function handleCast(spell: Spell): void {
-    if (mode === "practice") {
+    if (mode === "practice" || mode === "dummy") {
       hostSpell("w", spell);
       return;
     }
@@ -193,9 +239,10 @@ export default function WandPage({ onExit }: WandPageProps) {
   function handleRematch(): void {
     lastCastRef.current = emptyCooldowns();
     setEvent(null);
-    if (mode === "practice") {
+    if (mode === "practice" || mode === "dummy") {
       setDuel(initialWandState());
-      setStatus("Practice reset.");
+      if (mode === "practice") setPracticeMatchId((id) => id + 1);
+      setStatus(mode === "practice" ? "New duel vs AI." : "Practice reset.");
       return;
     }
     if (mode !== "online" || !color) return;
@@ -220,9 +267,10 @@ export default function WandPage({ onExit }: WandPageProps) {
   }
 
   const online = mode === "online";
-  const myColor: WandColor | null = online ? color : mode === "practice" ? "w" : null;
+  const solo = mode === "practice" || mode === "dummy";
+  const myColor: WandColor | null = online ? color : solo ? "w" : null;
   const showArena =
-    mode === "practice" || (online && Boolean(color) && phase !== "idle");
+    solo || (online && Boolean(color) && phase !== "idle");
   const gameResult: GameResult | null = duel.winner
     ? duel.winner === myColor
       ? "win"
@@ -230,17 +278,23 @@ export default function WandPage({ onExit }: WandPageProps) {
     : null;
   const canCast =
     !duel.winner &&
-    (mode === "practice" || (online && peerConnected && Boolean(color)));
+    (solo || (online && peerConnected && Boolean(color)));
   const statusMessage =
-    mode === "practice"
-      ? "Practice — draw with your index finger or mouse."
-      : online && !peerConnected
-        ? "Waiting for your opponent…"
-        : duel.winner
+    mode === "dummy"
+      ? "Training dummy — draw with your index finger or mouse."
+      : mode === "practice"
+        ? duel.winner
           ? duel.winner === myColor
             ? "You win the duel."
-            : "You lost the duel."
-          : "Draw a glyph to cast.";
+            : "AI wins the duel."
+          : "Duel vs AI — draw glyphs to outcast your opponent."
+        : online && !peerConnected
+          ? "Waiting for your opponent…"
+          : duel.winner
+            ? duel.winner === myColor
+              ? "You win the duel."
+              : "You lost the duel."
+            : "Draw a glyph to cast.";
 
   if (showArena && myColor) {
     return (
@@ -255,7 +309,13 @@ export default function WandPage({ onExit }: WandPageProps) {
           onExit={handleExit}
           onRematch={handleRematch}
           statusMessage={statusMessage}
-          opponentName={mode === "practice" ? "Training dummy" : peerName ?? "Opponent"}
+          opponentName={
+            mode === "practice"
+              ? "AI"
+              : mode === "dummy"
+                ? "Training dummy"
+                : peerName ?? "Opponent"
+          }
           online={
             online
               ? {
@@ -315,9 +375,12 @@ export default function WandPage({ onExit }: WandPageProps) {
               </Badge>
             </div>
 
-            <div className="mt-6 grid gap-3 sm:grid-cols-2">
+            <div className="mt-6 grid gap-3 sm:grid-cols-3">
               <Button variant="accent" onClick={startPractice}>
-                Practice
+                Practice vs AI
+              </Button>
+              <Button variant="outline" onClick={startDummy}>
+                Training dummy
               </Button>
               <Button variant="outline" onClick={startOnline}>
                 Play online

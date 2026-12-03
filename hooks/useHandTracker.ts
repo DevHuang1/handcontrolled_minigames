@@ -12,7 +12,7 @@ import {
   type LandmarkPoint,
 } from "@/lib/handGesture";
 import { installMediaPipeConsoleFilter } from "@/lib/mediapipe";
-import { loadVisionFileset } from "@/lib/mediapipeFileset";
+import { runMediaPipeInit } from "@/lib/mediapipeFileset";
 import { OneEuroFilter } from "@/lib/oneEuroFilter";
 import {
   createPointerPredictor,
@@ -227,7 +227,6 @@ export function useHandTracker({
 
     let cancelled = false;
     let stream: MediaStream | null = null;
-    let fileset: Awaited<ReturnType<typeof loadVisionFileset>> | null = null;
     let recognizer: GestureRecognizer | null = null;
     let activeDelegate: "GPU" | "CPU" = "GPU";
     let consecutiveErrors = 0;
@@ -288,16 +287,17 @@ export function useHandTracker({
     }
 
     async function fallbackToCpu() {
-      if (cancelled || switchingDelegate || !fileset || activeDelegate === "CPU") {
+      if (cancelled || switchingDelegate || activeDelegate === "CPU") {
         return;
       }
       switchingDelegate = true;
       try {
         recognizer?.close();
         recognizer = null;
-        const cpuRecognizer = await GestureRecognizer.createFromOptions(
-          fileset,
-          recognizerOptions("CPU"),
+        const cpuRecognizer = await runMediaPipeInit(
+          (fs) =>
+            GestureRecognizer.createFromOptions(fs, recognizerOptions("CPU")),
+          { shouldCancel: () => cancelled },
         );
         if (cancelled) {
           cpuRecognizer.close();
@@ -551,22 +551,27 @@ export function useHandTracker({
         if (cancelled) return;
         onStreamRef.current?.(media);
 
-        fileset = await loadVisionFileset();
-        if (cancelled) return;
-        try {
-          activeDelegate = "GPU";
-          recognizer = await GestureRecognizer.createFromOptions(
-            fileset,
-            recognizerOptions("GPU"),
-          );
-        } catch {
-          if (cancelled) return;
-          activeDelegate = "CPU";
-          recognizer = await GestureRecognizer.createFromOptions(
-            fileset,
-            recognizerOptions("CPU"),
-          );
-        }
+        recognizer = await runMediaPipeInit(
+          async (fs) => {
+            try {
+              activeDelegate = "GPU";
+              return await GestureRecognizer.createFromOptions(
+                fs,
+                recognizerOptions("GPU"),
+              );
+            } catch {
+              if (cancelled) {
+                throw new Error("MediaPipe initialization cancelled");
+              }
+              activeDelegate = "CPU";
+              return GestureRecognizer.createFromOptions(
+                fs,
+                recognizerOptions("CPU"),
+              );
+            }
+          },
+          { shouldCancel: () => cancelled },
+        );
         if (cancelled) {
           recognizer.close();
           recognizer = null;

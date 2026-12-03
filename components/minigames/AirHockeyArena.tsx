@@ -16,6 +16,7 @@ import { createAvatarPresence } from "@/lib/avatarPresence3D";
 import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
 import {
   AIR_GOAL_HALF_WIDTH,
+  AIR_MALLET_MAX_X,
   AIR_MALLET_MAX_Z,
   AIR_MALLET_MIN_Z,
   AIR_MALLET_RADIUS,
@@ -23,6 +24,7 @@ import {
   AIR_TABLE_HALF_LENGTH,
   AIR_TABLE_HALF_WIDTH,
   AIR_WIN_SCORE,
+  airHockeyAiTarget,
   airOpponent,
   type AirColor,
   type AirMallet,
@@ -145,9 +147,17 @@ export default function AirHockeyArena({
 
     const scene = new THREE.Scene();
     const localSign = playerColor === "w" ? 1 : -1;
-    const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 100);
-    camera.position.set(0, 6.2, localSign * 7.4);
-    camera.lookAt(0, 0.4, 0);
+    const camera = new THREE.PerspectiveCamera(44, width / height, 0.1, 100);
+    const placeCamera = () => {
+      const aspect = host.clientWidth / Math.max(1, host.clientHeight);
+      const framing = Math.min(
+        1.8,
+        Math.max(1.06, 1.42 / Math.max(0.45, aspect)),
+      );
+      camera.position.set(0, 7.2 * framing, localSign * 8.6 * framing);
+      camera.lookAt(0, 0.4, 0);
+    };
+    placeCamera();
 
     let renderer: THREE.WebGLRenderer;
     const quality = getRenderQuality(1.5);
@@ -394,8 +404,8 @@ export default function AirHockeyArena({
       puckState.z += nz * overlap;
       const approach = puckState.vx * nx + puckState.vz * nz;
       const speed = Math.min(
-        5,
-        2.2 + Math.hypot(velX, velZ) * 0.35,
+        8.4,
+        2.8 + Math.hypot(velX, velZ) * 0.46,
       );
       if (approach < 0.4) {
         puckState.vx = nx * speed + velX * 0.4;
@@ -459,6 +469,12 @@ export default function AirHockeyArena({
         remoteVel.z,
       );
 
+      if (puckState.x > sideLimit) {
+        puckState.x = sideLimit;
+      } else if (puckState.x < -sideLimit) {
+        puckState.x = -sideLimit;
+      }
+
       puck.position.set(puckState.x, tableY + 0.07, puckState.z);
     }
 
@@ -491,7 +507,11 @@ export default function AirHockeyArena({
       let targetX = localPos.x;
       let targetZ = localPos.z;
       if (frame.active) {
-        targetX = clamp(frame.ndcX * localSign, -0.96, 0.96) * 1.0;
+        targetX = clamp(
+          frame.ndcX * localSign * AIR_MALLET_MAX_X,
+          -AIR_MALLET_MAX_X,
+          AIR_MALLET_MAX_X,
+        );
         // Blend real tilt-compensated hand push/pull depth (primary) with
         // gentle vertical screen Y assist so pushing toward the camera drives
         // the mallet forward toward the center line.
@@ -500,7 +520,11 @@ export default function AirHockeyArena({
         targetZ =
           localSign * (AIR_MALLET_MIN_Z + depth * (AIR_MALLET_MAX_Z - AIR_MALLET_MIN_Z));
       } else if (manual) {
-        targetX = clamp(manual.x * localSign, -0.96, 0.96);
+        targetX = clamp(
+          manual.x * localSign * AIR_MALLET_MAX_X,
+          -AIR_MALLET_MAX_X,
+          AIR_MALLET_MAX_X,
+        );
         const depth = clamp((1 - manual.y) / 2, 0, 1);
         targetZ =
           localSign * (AIR_MALLET_MIN_Z + depth * (AIR_MALLET_MAX_Z - AIR_MALLET_MIN_Z));
@@ -513,28 +537,20 @@ export default function AirHockeyArena({
       previousLocal = { ...localPos };
 
       if (role === "practice") {
-        let targetAiX = 0;
-        if (puckState.z < 0) {
-          if (puckState.vz < 0) {
-            const travel = Math.max(
-              0,
-              (aiZ - puckState.z) / Math.min(-0.01, puckState.vz),
-            );
-            const predicted = puckState.x + puckState.vx * travel;
-            targetAiX = clamp(predicted * 0.95, -0.9, 0.9);
-          } else {
-            targetAiX = clamp(puckState.x * 0.4, -0.7, 0.7);
-          }
-        }
-        const targetAiZ =
-          puckState.z < 0 ? clamp(puckState.z, -1.8, -0.6) : -1.4;
-        const aiSpeed = 2.3;
-        aiX += clamp(targetAiX - aiX, -aiSpeed * dt, aiSpeed * dt);
-        aiZ += clamp(targetAiZ - aiZ, -aiSpeed * dt, aiSpeed * dt);
+        const aiColor = airOpponent(playerColor);
+        const aiTarget = airHockeyAiTarget(
+          puckState,
+          { x: aiX, z: aiZ },
+          localPos,
+          aiColor,
+          localVel,
+        );
+        aiX += clamp(aiTarget.x - aiX, -aiTarget.speed * dt, aiTarget.speed * dt);
+        aiZ += clamp(aiTarget.z - aiZ, -aiTarget.speed * dt, aiTarget.speed * dt);
         remotePos = { x: aiX, z: aiZ };
       } else {
         remotePos = {
-          x: clamp(remoteMalletRef.current.x, -0.96, 0.96),
+          x: clamp(remoteMalletRef.current.x, -AIR_MALLET_MAX_X, AIR_MALLET_MAX_X),
           z: clamp(
             remoteMalletRef.current.z,
             -AIR_MALLET_MAX_Z,
@@ -661,6 +677,7 @@ export default function AirHockeyArena({
       if (!w || !h) return;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      placeCamera();
       renderer.setSize(w, h);
     };
     const observer = new ResizeObserver(resize);
