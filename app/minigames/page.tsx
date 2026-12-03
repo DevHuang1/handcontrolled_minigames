@@ -136,7 +136,20 @@ export default function MinigamesPage() {
   const [game, setGame] = useState<GameId | null>(null);
   const [selected, setSelected] = useState(0);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const current = GAMES[selected];
+
+  function exitGame(): void {
+    setGame(null);
+    setLibraryOpen(false);
+  }
+
+  function openLibrary(): void {
+    playUiClick();
+    // Let games clear held keys before their handlers are blocked.
+    window.dispatchEvent(new Event("blur"));
+    setLibraryOpen(true);
+  }
 
   useEffect(() => {
     if (game) return;
@@ -152,6 +165,7 @@ export default function MinigamesPage() {
       } else if (event.key === "Enter") {
         playUiConfirm();
         setGame(current.id);
+        setLibraryOpen(false);
       } else if (event.key === "Escape") {
         playUiBack();
         setDetailsOpen(false);
@@ -161,15 +175,64 @@ export default function MinigamesPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, [current.id, game]);
 
-  if (game === "checkers") return <CheckersPage onExit={() => setGame(null)} />;
-  if (game === "wand") return <WandPage onExit={() => setGame(null)} />;
-  if (game === "pong") return <PingPongPage onExit={() => setGame(null)} />;
-  if (game === "airHockey") return <AirHockeyPage onExit={() => setGame(null)} />;
-  if (game === "badminton") return <BadmintonPage onExit={() => setGame(null)} />;
-  if (game === "racing") return <RacingPage onExit={() => setGame(null)} />;
+  // While the library overlay covers a running game, stop the game's own
+  // window key handlers and drive the library from the capture phase.
+  useEffect(() => {
+    if (!game || !libraryOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      event.stopImmediatePropagation();
+      if (event.key === "ArrowRight") {
+        playUiHover();
+        setSelected((index) => (index + 1) % GAMES.length);
+        setDetailsOpen(false);
+      } else if (event.key === "ArrowLeft") {
+        playUiHover();
+        setSelected((index) => (index - 1 + GAMES.length) % GAMES.length);
+        setDetailsOpen(false);
+      } else if (event.key === "Enter") {
+        playUiConfirm();
+        setGame(current.id);
+        setLibraryOpen(false);
+      } else if (event.key === "Escape") {
+        playUiBack();
+        setLibraryOpen(false);
+      }
+    };
+    const blockKeyUp = (event: KeyboardEvent) => event.stopImmediatePropagation();
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", blockKeyUp, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("keyup", blockKeyUp, true);
+    };
+  }, [current.id, game, libraryOpen]);
+
+  const gameView =
+    game === "checkers" ? (
+      <CheckersPage onExit={exitGame} />
+    ) : game === "wand" ? (
+      <WandPage onExit={exitGame} />
+    ) : game === "pong" ? (
+      <PingPongPage onExit={exitGame} />
+    ) : game === "airHockey" ? (
+      <AirHockeyPage onExit={exitGame} />
+    ) : game === "badminton" ? (
+      <BadmintonPage onExit={exitGame} />
+    ) : game === "racing" ? (
+      <RacingPage onExit={exitGame} />
+    ) : null;
 
   return (
-    <main className="relative flex min-h-screen flex-col overflow-hidden bg-[#05070f] text-white">
+    <>
+      <main
+        className={`${
+          game
+            ? libraryOpen
+              ? "fixed inset-0 z-[100] overflow-y-auto overflow-x-hidden"
+              : "hidden"
+            : "relative overflow-hidden"
+        } flex min-h-screen flex-col bg-[#05070f] text-white`}
+      >
       <style>{`
         @keyframes sentio-cover-in { from { opacity: 0; transform: scale(1.04); } to { opacity: 1; transform: scale(1.0); } }
         @keyframes sentio-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
@@ -222,6 +285,15 @@ export default function MinigamesPage() {
         </nav>
 
         <div className="flex items-center gap-3 text-sm text-white/70">
+          {game && (
+            <button
+              type="button"
+              onClick={() => setLibraryOpen(false)}
+              className="rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/80 transition hover:border-white/40 hover:bg-white/20"
+            >
+              ▶ Resume Game
+            </button>
+          )}
           <SoundToggleButton variant="outline" size="sm" showLabel className="border-white/20 bg-black/30 text-white hover:bg-white/10" />
           <span className="hidden rounded-full border border-white/15 bg-black/30 px-3 py-1 text-[11px] uppercase tracking-[0.18em] sm:inline">
             2-player local &amp; online
@@ -269,6 +341,7 @@ export default function MinigamesPage() {
               onClick={() => {
                 playUiConfirm();
                 setGame(current.id);
+                setLibraryOpen(false);
               }}
               className="group flex items-center gap-3 rounded-full px-7 py-3.5 text-sm font-bold uppercase tracking-[0.16em] text-[#05070f] shadow-[0_12px_40px_rgba(0,0,0,0.5)] transition hover:scale-[1.03]"
               style={{ backgroundColor: current.accent }}
@@ -347,6 +420,7 @@ export default function MinigamesPage() {
                   if (active) {
                     playUiConfirm();
                     setGame(entry.id);
+                    setLibraryOpen(false);
                   } else {
                     playUiClick();
                     setSelected(index);
@@ -374,6 +448,28 @@ export default function MinigamesPage() {
           })}
         </div>
       </section>
-    </main>
+      </main>
+
+      {game && (
+        <div
+          className={`fixed inset-0 z-50 ${
+            libraryOpen ? "pointer-events-none" : ""
+          }`}
+        >
+          {gameView}
+          <button
+            type="button"
+            aria-label="Open game library"
+            onClick={openLibrary}
+            className="group fixed left-3 top-1/2 z-[90] flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/25 bg-black/65 text-sm font-black text-white shadow-[0_8px_30px_rgba(0,0,0,0.6)] backdrop-blur-md transition hover:scale-105 hover:border-white/50 hover:bg-white/10"
+          >
+            S
+            <span className="pointer-events-none absolute left-full ml-2 whitespace-nowrap rounded-full border border-white/15 bg-black/75 px-2.5 py-1 text-[9px] font-medium uppercase tracking-[0.18em] text-white/70 opacity-0 backdrop-blur-md transition group-hover:opacity-100">
+              Library
+            </span>
+          </button>
+        </div>
+      )}
+    </>
   );
 }
