@@ -1,10 +1,22 @@
 export type RaceCarId =
-  | "apex-f1"
+  | "mclaren-w1"
+  | "citroen-c5-aircross"
+  | "toyota-iq-ev"
+  | "toyota-hiace"
+  | "ferrari-sf90"
+  | "hellcat-srt"
   | "gt-viper"
-  | "rally-turbo"
-  | "hyper-cyber";
+  | "hyper-cyber"
+  | "apex-f1"
+  | "rally-turbo";
 
-export type RaceCarBodyStyle = "formula" | "gt" | "rally" | "prototype";
+export type RaceCarBodyStyle =
+  | "ferrari"
+  | "hellcat"
+  | "gt"
+  | "prototype"
+  | "formula"
+  | "rally";
 
 export type RaceCarSpec = {
   id: RaceCarId;
@@ -12,6 +24,12 @@ export type RaceCarSpec = {
   classLabel: string;
   tagline: string;
   bodyStyle: RaceCarBodyStyle;
+  /** Public URL to a 3D GLB model if available. */
+  modelUrl?: string;
+  /** Y-axis rotation (radians) needed so the GLB car faces +Z forward. */
+  modelYawOffset?: number;
+  /** Target car length in world units when normalized for the track. */
+  targetLength?: number;
   primaryHex: number;
   rivalHex: number;
   accentHex: number;
@@ -26,10 +44,142 @@ export type RaceCarSpec = {
   };
 };
 
-export const DEFAULT_PLAYER_CAR: RaceCarId = "apex-f1";
-export const DEFAULT_RIVAL_CAR: RaceCarId = "gt-viper";
+export const DEFAULT_PLAYER_CAR: RaceCarId = "mclaren-w1";
+export const DEFAULT_RIVAL_CAR: RaceCarId = "citroen-c5-aircross";
 
 export const RACE_CARS: Record<RaceCarId, RaceCarSpec> = {
+  "mclaren-w1": {
+    id: "mclaren-w1",
+    name: "McLaren W1",
+    classLabel: "2025 Hypercar",
+    tagline: "Active-aero hybrid V8 flagship with razor downforce and blistering top speed",
+    bodyStyle: "prototype",
+    modelUrl: "/models/cars/2025_mclaren_w1.glb",
+    modelYawOffset: 0,
+    targetLength: 3.7,
+    primaryHex: 0xf97316,
+    rivalHex: 0x38bdf8,
+    accentHex: 0x0f172a,
+    swatch: ["#f97316", "#ea580c"],
+    speedMul: 1.09,
+    accelMul: 1.07,
+    steerMul: 1.05,
+    stats: { speed: 5, accel: 5, grip: 5 },
+  },
+  "citroen-c5-aircross": {
+    id: "citroen-c5-aircross",
+    name: "Citroën C5 Aircross",
+    classLabel: "Crossover SUV",
+    tagline: "Planted wide stance with steady cornering balance and strong mid-range pull",
+    bodyStyle: "rally",
+    modelUrl: "/models/cars/citroen_c5_aircross.glb",
+    modelYawOffset: 0,
+    targetLength: 3.7,
+    primaryHex: 0x38bdf8,
+    rivalHex: 0xf43f5e,
+    accentHex: 0x1e293b,
+    swatch: ["#38bdf8", "#0284c7"],
+    speedMul: 1.01,
+    accelMul: 1.0,
+    steerMul: 1.01,
+    stats: { speed: 4, accel: 4, grip: 4 },
+  },
+  "toyota-iq-ev": {
+    id: "toyota-iq-ev",
+    name: "Toyota iQ EV",
+    classLabel: "Electric Micro",
+    tagline: "Instant electric torque and featherweight hairpin agility in tight chicanes",
+    bodyStyle: "rally",
+    modelUrl: "/models/cars/toyota_iq_ev.glb",
+    modelYawOffset: 0,
+    targetLength: 3.15,
+    primaryHex: 0x34d399,
+    rivalHex: 0xa855f7,
+    accentHex: 0x0f172a,
+    swatch: ["#34d399", "#059669"],
+    speedMul: 0.96,
+    accelMul: 1.09,
+    steerMul: 1.1,
+    stats: { speed: 3, accel: 5, grip: 5 },
+  },
+  "toyota-hiace": {
+    id: "toyota-hiace",
+    name: "2005 Toyota HiAce",
+    classLabel: "Street Van",
+    tagline: "Iconic boxy sleeper van with unstoppable momentum and heavy-duty presence",
+    bodyStyle: "gt",
+    modelUrl: "/models/cars/2005_toyota_hiace.glb",
+    modelYawOffset: Math.PI / 2,
+    targetLength: 3.85,
+    primaryHex: 0xe2e8f0,
+    rivalHex: 0xf59e0b,
+    accentHex: 0x334155,
+    swatch: ["#e2e8f0", "#94a3b8"],
+    speedMul: 0.99,
+    accelMul: 0.96,
+    steerMul: 0.95,
+    stats: { speed: 4, accel: 3, grip: 3 },
+  },
+  "ferrari-sf90": {
+    id: "ferrari-sf90",
+    name: "Ferrari SF90",
+    classLabel: "Italian Supercar",
+    tagline: "Mid-engine Rosso Corsa wedge with twin-turbo V8 fury & razor aero",
+    bodyStyle: "ferrari",
+    primaryHex: 0xdc2626,
+    rivalHex: 0xfacc15,
+    accentHex: 0x111318,
+    swatch: ["#dc2626", "#991b1b"],
+    speedMul: 1.07,
+    accelMul: 1.05,
+    steerMul: 1.03,
+    stats: { speed: 5, accel: 5, grip: 4 },
+  },
+  "hellcat-srt": {
+    id: "hellcat-srt",
+    name: "SRT Hellcat",
+    classLabel: "Widebody Muscle",
+    tagline: "Supercharged widebody coupe with quad halo lamps & brutal launch",
+    bodyStyle: "hellcat",
+    primaryHex: 0x3b4252,
+    rivalHex: 0x7e22ce,
+    accentHex: 0x090b10,
+    swatch: ["#475569", "#1e293b"],
+    speedMul: 1.08,
+    accelMul: 1.07,
+    steerMul: 0.94,
+    stats: { speed: 5, accel: 5, grip: 3 },
+  },
+  "gt-viper": {
+    id: "gt-viper",
+    name: "Viper GT",
+    classLabel: "V10 Supercar",
+    tagline: "Blistering straight-line punch with sculpted wide-body poise",
+    bodyStyle: "gt",
+    primaryHex: 0x0284c7,
+    rivalHex: 0xf43f5e,
+    accentHex: 0x0f172a,
+    swatch: ["#0284c7", "#0369a1"],
+    speedMul: 1.06,
+    accelMul: 0.98,
+    steerMul: 0.97,
+    stats: { speed: 5, accel: 4, grip: 3 },
+  },
+  "hyper-cyber": {
+    id: "hyper-cyber",
+    name: "Hyper Prototype",
+    classLabel: "Le Mans LMH",
+    tagline: "Low-drag teardrop canopy & high-speed downforce stability",
+    bodyStyle: "prototype",
+    primaryHex: 0xa855f7,
+    rivalHex: 0xc084fc,
+    accentHex: 0x09090b,
+    swatch: ["#a855f7", "#6366f1"],
+    speedMul: 1.05,
+    accelMul: 1.03,
+    steerMul: 1.02,
+    stats: { speed: 5, accel: 4, grip: 5 },
+  },
   "apex-f1": {
     id: "apex-f1",
     name: "Apex Formula",
@@ -40,59 +190,34 @@ export const RACE_CARS: Record<RaceCarId, RaceCarSpec> = {
     rivalHex: 0x38bdf8,
     accentHex: 0x0f172a,
     swatch: ["#22d3ee", "#0ea5e9"],
-    speedMul: 1.0,
-    accelMul: 1.0,
-    steerMul: 1.02,
+    speedMul: 1.01,
+    accelMul: 1.02,
+    steerMul: 1.06,
     stats: { speed: 4, accel: 4, grip: 5 },
-  },
-  "gt-viper": {
-    id: "gt-viper",
-    name: "Viper GT",
-    classLabel: "Supercar",
-    tagline: "Blistering straight-line punch with wide-body poise",
-    bodyStyle: "gt",
-    primaryHex: 0xf43f5e,
-    rivalHex: 0xfb7185,
-    accentHex: 0x18181b,
-    swatch: ["#f43f5e", "#be123c"],
-    speedMul: 1.06,
-    accelMul: 0.97,
-    steerMul: 0.96,
-    stats: { speed: 5, accel: 4, grip: 3 },
   },
   "rally-turbo": {
     id: "rally-turbo",
     name: "Drift Rally",
-    classLabel: "Rally Spec",
+    classLabel: "WRC Turbo",
     tagline: "Explosive corner-exit launch & nimble hairpin agility",
     bodyStyle: "rally",
     primaryHex: 0xf59e0b,
     rivalHex: 0xfbbf24,
     accentHex: 0x1e293b,
     swatch: ["#f59e0b", "#ea580c"],
-    speedMul: 0.96,
+    speedMul: 0.97,
     accelMul: 1.08,
     steerMul: 1.08,
     stats: { speed: 3, accel: 5, grip: 5 },
   },
-  "hyper-cyber": {
-    id: "hyper-cyber",
-    name: "Hyper Prototype",
-    classLabel: "Le Mans",
-    tagline: "Low-drag canopy & high-speed downforce stability",
-    bodyStyle: "prototype",
-    primaryHex: 0xa855f7,
-    rivalHex: 0xc084fc,
-    accentHex: 0x09090b,
-    swatch: ["#a855f7", "#6366f1"],
-    speedMul: 1.04,
-    accelMul: 1.02,
-    steerMul: 1.01,
-    stats: { speed: 5, accel: 4, grip: 4 },
-  },
 };
 
 export const RACE_CAR_LIST: RaceCarSpec[] = Object.values(RACE_CARS);
+
+/** Featured 3D GLB cars shown in the interactive swipe showroom. */
+export const SHOWROOM_CAR_LIST: RaceCarSpec[] = RACE_CAR_LIST.filter((car) =>
+  Boolean(car.modelUrl),
+);
 
 export function isRaceCarId(raw: unknown): raw is RaceCarId {
   return typeof raw === "string" && raw in RACE_CARS;

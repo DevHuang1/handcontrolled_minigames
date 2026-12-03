@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import SoundToggleButton from "@/components/SoundToggleButton";
@@ -15,6 +16,7 @@ import {
   playRaceWallScrape,
 } from "@/lib/audio";
 import { buildRacingWorld } from "@/lib/racingScene3D";
+import { upgradeCarMeshWithGlb } from "@/lib/racingCarGlb";
 import {
   createRaceCarMesh,
   type RaceCarWheelRig,
@@ -70,6 +72,7 @@ type RacingArenaProps = {
   envId?: RaceEnvId;
   carW?: RaceCarId;
   carB?: RaceCarId;
+  targetLaps?: number;
   opponentName: string;
   onExit: () => void;
   onRematch: () => void;
@@ -162,6 +165,7 @@ export default function RacingArena({
   envId = DEFAULT_RACE_ENV,
   carW = DEFAULT_PLAYER_CAR,
   carB = DEFAULT_RIVAL_CAR,
+  targetLaps = RACE_LAPS,
   opponentName,
   onExit,
   onRematch,
@@ -176,6 +180,8 @@ export default function RacingArena({
     role === "guest" && snapshot?.carW ? snapshot.carW : carW;
   const effectiveCarB =
     role === "guest" && snapshot?.carB ? snapshot.carB : carB;
+  const effectiveTargetLaps =
+    role === "guest" && snapshot?.targetLaps ? snapshot.targetLaps : targetLaps;
   const carSpecW = resolveRaceCar(effectiveCarW, DEFAULT_PLAYER_CAR);
   const carSpecB = resolveRaceCar(effectiveCarB, DEFAULT_RIVAL_CAR);
   const trackMeta = RACE_TRACKS[effectiveTrackId];
@@ -242,6 +248,11 @@ export default function RacingArena({
       cameraFar,
     );
 
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    scene.environment = envTarget.texture;
+    pmrem.dispose();
+
     const world = buildRacingWorld({
       scene,
       trackId: effectiveTrackId,
@@ -255,6 +266,8 @@ export default function RacingArena({
       }),
     };
     scene.add(carMeshes.w, carMeshes.b);
+    const cancelGlbW = upgradeCarMeshWithGlb(carMeshes.w, effectiveCarW);
+    const cancelGlbB = upgradeCarMeshWithGlb(carMeshes.b, effectiveCarB);
 
     const cars = createRaceCars(effectiveTrackId);
     const isSim = role !== "guest";
@@ -347,6 +360,7 @@ export default function RacingArena({
               RACE_MAX_SPEED * carSpecW.speedMul,
               effectiveTrackId,
               { accelMul: carSpecW.accelMul, steerMul: carSpecW.steerMul },
+              effectiveTargetLaps,
             );
             const hitB = stepRaceCar(
               cars.b,
@@ -356,6 +370,7 @@ export default function RacingArena({
                 carSpecB.speedMul,
               effectiveTrackId,
               { accelMul: carSpecB.accelMul, steerMul: carSpecB.steerMul },
+              effectiveTargetLaps,
             );
             const bump = resolveCarCollision(cars.w, cars.b);
             const localWallHit = mode === "split" ? Math.max(hitW, hitB) : playerColor === "w" ? hitW : hitB;
@@ -384,6 +399,7 @@ export default function RacingArena({
             envId: effectiveEnvId,
             carW: effectiveCarW,
             carB: effectiveCarB,
+            targetLaps: effectiveTargetLaps,
           });
         }
       } else {
@@ -522,10 +538,10 @@ export default function RacingArena({
       }
       const myLaps = playerColor === "w" ? cars.w.laps : cars.b.laps;
       const otherLaps = playerColor === "w" ? cars.b.laps : cars.w.laps;
-      if (myLaps > lastPlayerLaps && myLaps < RACE_LAPS) {
-        playRaceLap(myLaps === RACE_LAPS - 1);
-      } else if (mode === "split" && otherLaps > lastRivalLaps && otherLaps < RACE_LAPS) {
-        playRaceLap(otherLaps === RACE_LAPS - 1);
+      if (myLaps > lastPlayerLaps && myLaps < effectiveTargetLaps) {
+        playRaceLap(myLaps === effectiveTargetLaps - 1);
+      } else if (mode === "split" && otherLaps > lastRivalLaps && otherLaps < effectiveTargetLaps) {
+        playRaceLap(otherLaps === effectiveTargetLaps - 1);
       }
       lastPlayerLaps = myLaps;
       lastRivalLaps = otherLaps;
@@ -594,7 +610,7 @@ export default function RacingArena({
         forceWinner: (color: RaceColor) => {
           cars[color].finished = true;
           cars[color].finishAt = performance.now();
-          cars[color].laps = RACE_LAPS;
+          cars[color].laps = effectiveTargetLaps;
           winner = color;
         },
       };
@@ -618,6 +634,8 @@ export default function RacingArena({
 
     return () => {
       disposed = true;
+      cancelGlbW();
+      cancelGlbB();
       engineAudio.dispose();
       if (typeof window !== "undefined") {
         delete (window as unknown as { __raceDebug?: unknown }).__raceDebug;
@@ -625,6 +643,7 @@ export default function RacingArena({
       cancelAnimationFrame(animationFrame);
       observer.disconnect();
       renderer.domElement.remove();
+      envTarget.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
       world.disposeTextures();
@@ -650,6 +669,7 @@ export default function RacingArena({
     effectiveEnvId,
     effectiveCarW,
     effectiveCarB,
+    effectiveTargetLaps,
   ]);
 
   const leftLabel =
@@ -732,13 +752,13 @@ export default function RacingArena({
               <div className="mx-auto w-fit rounded-xl border border-cyan-400/20 bg-black/60 px-5 py-2 text-center backdrop-blur-md">
                 <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-zinc-400">
                   {mode === "split"
-                    ? "Split screen · two wheel controllers"
-                    : "First to 3 laps"}
+                    ? `Split screen · ${effectiveTargetLaps} laps`
+                    : `First to ${effectiveTargetLaps} laps`}
                 </div>
                 <div className="mt-1 flex items-center justify-center gap-4 text-lg font-bold">
                   <span className="flex items-baseline gap-1.5 text-cyan-300">
                     <span>
-                      {leftLabel} {Math.min(leftScore + 1, RACE_LAPS)}/{RACE_LAPS}
+                      {leftLabel} {Math.min(leftScore + 1, effectiveTargetLaps)}/{effectiveTargetLaps}
                     </span>
                     <span className="font-mono text-[10px] font-medium text-cyan-200/70">
                       {carSpecW.name}
@@ -747,7 +767,7 @@ export default function RacingArena({
                   <span className="text-zinc-600">·</span>
                   <span className="flex items-baseline gap-1.5 text-rose-300">
                     <span>
-                      {rightLabel} {Math.min(rightScore + 1, RACE_LAPS)}/{RACE_LAPS}
+                      {rightLabel} {Math.min(rightScore + 1, effectiveTargetLaps)}/{effectiveTargetLaps}
                     </span>
                     <span className="font-mono text-[10px] font-medium text-rose-200/70">
                       {carSpecB.name}

@@ -72,10 +72,12 @@ export type RaceSnapshot = {
   envId?: RaceEnvId;
   carW?: RaceCarId;
   carB?: RaceCarId;
+  targetLaps?: number;
 };
 
-export const RACE_LAPS = 3;
+export const RACE_LAPS = 10;
 export const RACE_WIN_LAPS = RACE_LAPS;
+export const RACE_LAP_OPTIONS = [5, 10, 15, 20] as const;
 export const RACE_MAX_SPEED = 44;
 export const RACE_AI_MAX_SPEED = 43.5;
 export const RACE_ACCEL = 26;
@@ -83,9 +85,9 @@ export const RACE_BRAKE = 46;
 export const RACE_DRAG = 0.48;
 export const RACE_STEER_RATE = 1.9;
 
-export const RACE_TRACK_RX = 112;
-export const RACE_TRACK_RZ = 75;
-export const RACE_TRACK_HALF_WIDTH = 24;
+export const RACE_TRACK_RX = 180;
+export const RACE_TRACK_RZ = 122;
+export const RACE_TRACK_HALF_WIDTH = 28;
 export const RACE_CAR_HALF_WIDTH = 0.78;
 export const RACE_WALL_LIMIT = RACE_TRACK_HALF_WIDTH - RACE_CAR_HALF_WIDTH;
 export const RACE_START_ANGLE = -0.26;
@@ -283,58 +285,58 @@ function compileTrack(spec: {
 }
 
 const SERPENT_POINTS = [
-  [190, -90],
-  [190, 0],
-  [190, 90],
-  [142, 166],
-  [68, 166],
-  [8, 98],
-  [-68, 166],
-  [-160, 152],
-  [-212, 68],
-  [-138, 0],
-  [-212, -84],
-  [-128, -174],
-  [-22, -106],
-  [68, -166],
-  [160, -142],
+  [295, -140],
+  [295, 0],
+  [295, 140],
+  [220, 258],
+  [105, 258],
+  [12, 152],
+  [-105, 258],
+  [-248, 236],
+  [-329, 105],
+  [-214, 0],
+  [-329, -130],
+  [-198, -270],
+  [-34, -164],
+  [105, -258],
+  [248, -220],
 ] as const;
 
 const CHICANE_POINTS = [
-  [196, -84],
-  [196, 0],
-  [196, 90],
-  [120, 160],
-  [30, 106],
-  [-30, 166],
-  [-128, 166],
-  [-204, 90],
-  [-128, 14],
-  [-212, -62],
-  [-166, -160],
-  [-54, -166],
-  [22, -84],
-  [106, -152],
-  [174, -138],
+  [304, -130],
+  [304, 0],
+  [304, 140],
+  [186, 248],
+  [47, 164],
+  [-47, 258],
+  [-198, 258],
+  [-316, 140],
+  [-198, 22],
+  [-329, -96],
+  [-258, -248],
+  [-84, -258],
+  [34, -130],
+  [164, -236],
+  [270, -214],
 ] as const;
 
 const SWITCHBACK_POINTS = [
-  [212, -98],
-  [212, 0],
-  [204, 98],
-  [138, 182],
-  [30, 166],
-  [-22, 84],
-  [-90, 76],
-  [-142, 160],
-  [-240, 114],
-  [-240, 8],
-  [-166, -44],
-  [-236, -128],
-  [-120, -190],
-  [-14, -120],
-  [84, -182],
-  [182, -152],
+  [329, -152],
+  [329, 0],
+  [316, 152],
+  [214, 282],
+  [47, 258],
+  [-34, 130],
+  [-140, 118],
+  [-220, 248],
+  [-372, 177],
+  [-372, 12],
+  [-258, -68],
+  [-366, -198],
+  [-186, -295],
+  [-22, -186],
+  [130, -282],
+  [282, -236],
 ] as const;
 
 const COMPILED_TRACKS: Record<RaceTrackId, CompiledTrack> = {
@@ -633,6 +635,7 @@ export function stepRaceCar(
   maxSpeed = RACE_MAX_SPEED,
   trackId: RaceTrackId = DEFAULT_RACE_TRACK,
   handling: { accelMul?: number; steerMul?: number } = {},
+  targetLaps = RACE_LAPS,
 ): number {
   if (car.finished) return 0;
   const track = getCompiledTrack(trackId);
@@ -696,7 +699,7 @@ export function stepRaceCar(
   car.laps = Math.max(0, Math.floor(completed / TWO_PI));
   const fraction = completed / TWO_PI - Math.floor(completed / TWO_PI);
   car.progress = car.laps + clamp(fraction, 0, 0.9999);
-  if (car.laps >= RACE_LAPS) {
+  if (car.laps >= targetLaps) {
     car.finished = true;
     car.finishAt = car.finishAt ?? performance.now();
   }
@@ -735,7 +738,7 @@ export function aiRaceControl(
 ): RaceControl {
   const track = getCompiledTrack(trackId);
   const speed = Math.min(car.speed, maxSpeed);
-  const trackScale = clamp(track.totalLength / 520, 1, 1.9);
+  const trackScale = clamp(track.totalLength / 520, 1, 2.9);
   const lookAheadMeters = (8 + speed * 0.45) * trackScale;
   const lookAheadAngle = (lookAheadMeters / track.totalLength) * TWO_PI;
   const curSample = sampleTrackAt(car.angle, trackId);
@@ -984,6 +987,10 @@ export function parseRaceSnapshot(raw: unknown): RaceSnapshot | null {
     typeof value.at === "number" && Number.isFinite(value.at)
       ? value.at
       : 0;
+  const targetLaps =
+    typeof value.targetLaps === "number" && Number.isFinite(value.targetLaps)
+      ? Math.max(1, Math.min(50, Math.round(value.targetLaps)))
+      : undefined;
   return {
     cars: { w, b },
     winner,
@@ -994,5 +1001,6 @@ export function parseRaceSnapshot(raw: unknown): RaceSnapshot | null {
     envId: isRaceEnvId(value.envId) ? value.envId : undefined,
     carW: isRaceCarId(value.carW) ? value.carW : undefined,
     carB: isRaceCarId(value.carB) ? value.carB : undefined,
+    targetLaps,
   };
 }

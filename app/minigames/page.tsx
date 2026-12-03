@@ -57,7 +57,7 @@ const GAMES: GameEntry[] = [
     accent: "#22d3ee",
     accentSoft: "rgba(34, 211, 238, 0.18)",
     description:
-      "Three laps around a neon ring. Split screen gives each player a phone steering wheel, or race a friend across two devices with host-authoritative physics.",
+      "Ten laps around expanded high-speed circuits. Split screen gives each player a phone steering wheel, or race a friend across two devices with host-authoritative physics.",
     features: ["Two QR wheels", "Split-screen 3D", "Online races"],
   },
   {

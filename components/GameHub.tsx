@@ -53,7 +53,7 @@ const GAME_CATALOG: GameCatalogEntry[] = [
     category: "Racing · 1v1 Split & Online",
     controls: "Phone steering wheel · W/S/A/D fallback",
     blurb:
-      "Three laps around a neon ring. Split screen puts two phone steering wheels on one display, or race a friend across two devices with host-authoritative physics.",
+      "Ten laps around expanded high-speed circuits. Split screen puts two phone steering wheels on one display, or race a friend across two devices with host-authoritative physics.",
     cover: "/minigames/racing.svg",
     accent: "#22d3ee",
     accentSoft: "rgba(34, 211, 238, 0.18)",

@@ -187,26 +187,28 @@ describe("racing rules", () => {
     expect(Math.hypot(trackTangent(0).x, trackTangent(0).z)).toBeCloseTo(1, 5);
   });
 
-  it("builds much longer and wider circuits", () => {
+  it("builds expanded, wider circuits", () => {
     for (const track of RACE_TRACK_LIST) {
-      expect(track.halfWidth * 2).toBeGreaterThanOrEqual(48);
-      expect(track.totalLength).toBeGreaterThan(560);
-      expect(track.maxExtent).toBeGreaterThan(140);
+      expect(track.halfWidth * 2).toBeGreaterThanOrEqual(56);
+      expect(track.totalLength).toBeGreaterThan(900);
+      expect(track.maxExtent).toBeGreaterThan(210);
     }
   });
 
-  it("lets the AI complete a three-lap race across every circuit without pinching", () => {
+  it("lets the AI complete a multi-lap race across every expanded circuit without pinching", () => {
     for (const track of RACE_TRACK_LIST) {
       expect(track.minCurvatureRadius).toBeGreaterThan(track.halfWidth + 0.5);
       expect(track.svgPath.startsWith("M")).toBe(true);
       const car = createRaceCar("b", track.id);
-      for (let i = 0; i < 120 * 300 && !car.finished; i += 1) {
+      for (let i = 0; i < 120 * 360 && !car.finished; i += 1) {
         stepRaceCar(
           car,
           aiRaceControl(car, i * (1000 / 120), RACE_AI_MAX_SPEED, track.id),
           1 / 120,
           RACE_AI_MAX_SPEED,
           track.id,
+          {},
+          3,
         );
       }
       expect(car.finished).toBe(true);
@@ -231,6 +233,7 @@ describe("racing rules", () => {
       envId: "sunset-canyon",
       carW: "apex-f1",
       carB: "rally-turbo",
+      targetLaps: 15,
     };
     const parsed = parseRaceSnapshot(snapshot);
     expect(parsed?.countdownMs).toBe(1200);
@@ -239,6 +242,7 @@ describe("racing rules", () => {
     expect(parsed?.envId).toBe("sunset-canyon");
     expect(parsed?.carW).toBe("apex-f1");
     expect(parsed?.carB).toBe("rally-turbo");
+    expect(parsed?.targetLaps).toBe(15);
 
     const invalidCarParsed = parseRaceSnapshot({
       ...snapshot,

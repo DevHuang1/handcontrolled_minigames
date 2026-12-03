@@ -5,13 +5,14 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { playUiClick } from "@/lib/audio";
 import MultiplayerLobby from "@/components/MultiplayerLobby";
+import CarShowroom3D from "@/components/minigames/CarShowroom3D";
 import RacingArena from "@/components/minigames/RacingArena";
 import { storedMultiplayerName, useMultiplayer } from "@/hooks/useMultiplayer";
 import { useLocalRaceRelay } from "@/hooks/useLocalRaceRelay";
 import {
   DEFAULT_PLAYER_CAR,
   DEFAULT_RIVAL_CAR,
-  RACE_CAR_LIST,
+  SHOWROOM_CAR_LIST,
   isRaceCarId,
   type RaceCarId,
 } from "@/lib/racingCars";
@@ -23,6 +24,7 @@ import {
 import {
   DEFAULT_RACE_TRACK,
   RACE_LAPS,
+  RACE_LAP_OPTIONS,
   RACE_TRACK_HALF_WIDTH,
   RACE_TRACK_LIST,
   emptyRaceControl,
@@ -40,7 +42,7 @@ type RacingPageProps = {
   onInviteCodeConsumed?: () => void;
 };
 
-type Screen = "menu" | "practice" | "split" | "online";
+type Screen = "garage" | "menu" | "practice" | "split" | "online";
 type ControlSource = "none" | "keyboard" | "relay";
 
 function clamp(value: number, min: number, max: number): number {
@@ -97,10 +99,13 @@ function TrackAndEnvPicker({
   envId,
   carW,
   carB,
+  laps,
   onTrackChange,
   onEnvChange,
   onCarWChange,
   onCarBChange,
+  onLapsChange,
+  onOpenShowroom,
   carWLabel = "Your Car (P1)",
   carBLabel = "Rival / P2 Car",
   compact = false,
@@ -109,10 +114,13 @@ function TrackAndEnvPicker({
   envId: RaceEnvId;
   carW: RaceCarId;
   carB: RaceCarId;
+  laps: number;
   onTrackChange: (next: RaceTrackId) => void;
   onEnvChange: (next: RaceEnvId) => void;
   onCarWChange: (next: RaceCarId) => void;
   onCarBChange: (next: RaceCarId) => void;
+  onLapsChange: (next: number) => void;
+  onOpenShowroom?: () => void;
   carWLabel?: string;
   carBLabel?: string;
   compact?: boolean;
@@ -255,9 +263,22 @@ function TrackAndEnvPicker({
           <span className="font-mono text-[10px] uppercase tracking-[0.24em] text-white/55">
             Car Garage
           </span>
-          <span className="font-mono text-[10px] text-white/40">
-            4 chassis · distinct handling
-          </span>
+          {onOpenShowroom ? (
+            <button
+              type="button"
+              onClick={() => {
+                playUiClick();
+                onOpenShowroom();
+              }}
+              className="font-mono text-[10px] uppercase tracking-[0.18em] text-cyan-300 transition hover:text-cyan-200"
+            >
+              Open 3D Showroom →
+            </button>
+          ) : (
+            <span className="font-mono text-[10px] text-white/40">
+              4 3D cars · distinct handling
+            </span>
+          )}
         </div>
         <div className="grid gap-3 lg:grid-cols-2">
           {carSlots.map((slot) => (
@@ -278,7 +299,7 @@ function TrackAndEnvPicker({
                 </span>
               </div>
               <div className="grid gap-2 sm:grid-cols-2">
-                {RACE_CAR_LIST.map((car) => {
+                {SHOWROOM_CAR_LIST.map((car) => {
                   const active = car.id === slot.selected;
                   const activeStyle =
                     slot.accent === "cyan"
@@ -341,6 +362,39 @@ function TrackAndEnvPicker({
           ))}
         </div>
       </div>
+
+      <div>
+        <div className="mb-2 flex items-center justify-between">
+          <span className="font-mono text-[10px] uppercase tracking-[0.24em] text-white/55">
+            Race Distance
+          </span>
+          <span className="font-mono text-[10px] text-white/40">
+            Endurance lap count
+          </span>
+        </div>
+        <div className="grid grid-cols-4 gap-2">
+          {RACE_LAP_OPTIONS.map((option) => {
+            const active = option === laps;
+            return (
+              <button
+                key={option}
+                type="button"
+                onClick={() => {
+                  playUiClick();
+                  onLapsChange(option);
+                }}
+                className={`rounded-xl border px-3 py-2 text-center font-mono text-xs font-bold transition ${
+                  active
+                    ? "border-cyan-300/70 bg-cyan-400/15 text-cyan-200 shadow-[0_0_20px_rgba(34,211,238,0.12)]"
+                    : "border-white/12 bg-white/[0.03] text-white/70 hover:border-white/25 hover:bg-white/[0.06]"
+                }`}
+              >
+                {option} Laps
+              </button>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 }
@@ -350,7 +404,9 @@ export default function RacingPage({
   initialInviteCode = null,
   onInviteCodeConsumed,
 }: RacingPageProps) {
-  const [screen, setScreen] = useState<Screen>("menu");
+  const [screen, setScreen] = useState<Screen>(
+    initialInviteCode ? "menu" : "garage",
+  );
   const [selectedTrack, setSelectedTrack] =
     useState<RaceTrackId>(DEFAULT_RACE_TRACK);
   const [selectedEnv, setSelectedEnv] = useState<RaceEnvId>(DEFAULT_RACE_ENV);
@@ -358,6 +414,7 @@ export default function RacingPage({
     useState<RaceCarId>(DEFAULT_PLAYER_CAR);
   const [selectedCarB, setSelectedCarB] =
     useState<RaceCarId>(DEFAULT_RIVAL_CAR);
+  const [selectedLaps, setSelectedLaps] = useState<number>(RACE_LAPS);
   const [guestCarB, setGuestCarB] = useState<RaceCarId | null>(null);
   const [splitStarted, setSplitStarted] = useState(false);
   const [practiceStarted, setPracticeStarted] = useState(false);
@@ -686,6 +743,7 @@ export default function RacingPage({
 
   useEffect(() => {
     if (
+      screen === "garage" ||
       screen === "menu" ||
       (screen === "split" && !splitStarted) ||
       (screen === "practice" && !practiceStarted) ||
@@ -913,6 +971,19 @@ export default function RacingPage({
   const onlineActive = screen === "online" && Boolean(color);
   const splitReady = splitA.peerConnected && splitB.peerConnected;
 
+  if (screen === "garage") {
+    return (
+      <CarShowroom3D
+        carW={selectedCarW}
+        carB={selectedCarB}
+        onCarWChange={setSelectedCarW}
+        onCarBChange={setSelectedCarB}
+        onContinue={() => setScreen("menu")}
+        onExit={handleExit}
+      />
+    );
+  }
+
   if (onlineActive) {
     return (
       <RacingArena
@@ -936,6 +1007,7 @@ export default function RacingPage({
             ? (guestCarB ?? DEFAULT_RIVAL_CAR)
             : selectedCarW
         }
+        targetLaps={selectedLaps}
         opponentName={peerName ?? "Opponent"}
         onExit={handleExit}
         onRematch={rematch}
@@ -966,6 +1038,7 @@ export default function RacingPage({
         envId={selectedEnv}
         carW={selectedCarW}
         carB={selectedCarB}
+        targetLaps={selectedLaps}
         opponentName="Player 2"
         onExit={handleExit}
         onRematch={rematch}
@@ -986,6 +1059,7 @@ export default function RacingPage({
         envId={selectedEnv}
         carW={selectedCarW}
         carB={selectedCarB}
+        targetLaps={selectedLaps}
         opponentName="AI"
         onExit={handleExit}
         onRematch={rematch}
@@ -1096,10 +1170,13 @@ export default function RacingPage({
             envId={selectedEnv}
             carW={selectedCarW}
             carB={selectedCarB}
+            laps={selectedLaps}
             onTrackChange={setSelectedTrack}
             onEnvChange={setSelectedEnv}
             onCarWChange={setSelectedCarW}
             onCarBChange={setSelectedCarB}
+            onLapsChange={setSelectedLaps}
+            onOpenShowroom={() => setScreen("garage")}
             carWLabel="Your Car"
             carBLabel="AI Rival Car"
             compact
@@ -1271,10 +1348,13 @@ export default function RacingPage({
             envId={selectedEnv}
             carW={selectedCarW}
             carB={selectedCarB}
+            laps={selectedLaps}
             onTrackChange={setSelectedTrack}
             onEnvChange={setSelectedEnv}
             onCarWChange={setSelectedCarW}
             onCarBChange={setSelectedCarB}
+            onLapsChange={setSelectedLaps}
+            onOpenShowroom={() => setScreen("garage")}
             carWLabel="Player 1 Car"
             carBLabel="Player 2 Car"
             compact
@@ -1339,9 +1419,21 @@ export default function RacingPage({
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_20%_20%,rgba(34,211,238,0.12),transparent_40%),linear-gradient(90deg,rgba(5,7,15,0.96),rgba(5,7,15,0.55))]" />
 
       <div className="relative mx-auto max-w-4xl">
-        <Button variant="outline" size="sm" onClick={onExit}>
-          ← All Games
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" onClick={onExit}>
+            ← All Games
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              playUiClick();
+              setScreen("garage");
+            }}
+          >
+            ← 3D Car Showroom
+          </Button>
+        </div>
         <div className="mt-5 flex flex-wrap items-start justify-between gap-3">
           <div>
             <p className="font-mono text-[10px] uppercase tracking-[0.35em] text-cyan-300/70">
@@ -1351,13 +1443,14 @@ export default function RacingPage({
               Neon Grand Prix
             </h1>
             <p className="mt-3 max-w-2xl text-sm leading-relaxed text-white/60 light:text-stone-600">
-              Three laps, two cars, one checkered flag. Drive with a phone
-              steering wheel on split screen, race a friend on two devices, or
-              take on the AI. The host owns the physics.
+              {selectedLaps} laps around expanded high-speed circuits, two
+              cars, one checkered flag. Drive with a phone steering wheel on
+              split screen, race a friend on two devices, or take on the AI.
+              The host owns the physics.
             </p>
           </div>
           <Badge variant="accent" className="font-mono text-[10px]">
-            {RACE_LAPS} laps · 2 players
+            {selectedLaps} laps · 2 players
           </Badge>
         </div>
 
@@ -1366,10 +1459,13 @@ export default function RacingPage({
           envId={selectedEnv}
           carW={selectedCarW}
           carB={selectedCarB}
+          laps={selectedLaps}
           onTrackChange={setSelectedTrack}
           onEnvChange={setSelectedEnv}
           onCarWChange={setSelectedCarW}
           onCarBChange={setSelectedCarB}
+          onLapsChange={setSelectedLaps}
+          onOpenShowroom={() => setScreen("garage")}
           carWLabel="Your Car (P1)"
           carBLabel="P2 / AI Car"
         />
