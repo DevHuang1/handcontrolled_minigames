@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { clone as cloneSkinnedModel } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { resolveRaceCar, type RaceCarId, type RaceCarSpec } from "./racingCars";
 
 const gltfCache = new Map<string, Promise<THREE.Group>>();
@@ -44,7 +45,10 @@ export async function loadNormalizedCarGlb(
 ): Promise<THREE.Group | null> {
   if (!spec.modelUrl) return null;
   const raw = await loadRawGlb(spec.modelUrl);
-  const clone = raw.clone(true);
+  // These GLBs contain skinned meshes (wheels/body rigs). A plain
+  // Object3D.clone keeps the original skeleton, so every car renders at the
+  // raw scene's origin. SkeletonUtils clones the bones too.
+  const clone = cloneSkinnedModel(raw);
 
   const inner = new THREE.Group();
   inner.add(clone);
