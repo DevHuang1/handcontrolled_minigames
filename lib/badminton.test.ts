@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  BAD_RACKET_Z,
   BAD_WIN_SCORE,
   badMatchWinner,
   badOpponent,
+  badmintonAiTarget,
   initialBadScores,
   parseBadSnapshot,
 } from "./badminton";
@@ -32,5 +34,34 @@ describe("badminton helpers", () => {
     expect(parseBadSnapshot(null)).toBeNull();
     expect(parseBadSnapshot({ ...snapshot, shuttle: { x: 0 } })).toBeNull();
     expect(parseBadSnapshot({ ...snapshot, server: "x" })).toBeNull();
+  });
+
+  it("predicts a reachable shuttle and rejects net/floor balls", () => {
+    const incoming = {
+      x: 0.3,
+      y: 2.4,
+      z: 1.6,
+      vx: 0.4,
+      vy: 3.6,
+      vz: -4.5,
+    };
+    const target = badmintonAiTarget(incoming, -BAD_RACKET_Z);
+    expect(target).not.toBeNull();
+    expect(target!.x).toBeGreaterThan(0.3);
+    expect(target!.y).toBeGreaterThan(0.8);
+    expect(target!.y).toBeLessThan(2.5);
+
+    const netBall = {
+      x: 0,
+      y: 0.6,
+      z: 1.2,
+      vx: 0,
+      vy: -0.5,
+      vz: -4,
+    };
+    expect(badmintonAiTarget(netBall, -BAD_RACKET_Z)).toBeNull();
+
+    const outbound = { ...incoming, vz: 4.2 };
+    expect(badmintonAiTarget(outbound, -BAD_RACKET_Z)).toBeNull();
   });
 });

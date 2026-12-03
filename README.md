@@ -200,6 +200,12 @@ npm run dev
 
 Open **[http://localhost:3000](http://localhost:3000)** in your browser.
 
+> The dev script runs Next inside `scripts/dev-watchdog.mjs`. Direct
+> `next dev` is blocked by the local guard because Turbopack compilation can
+> spike to 100% CPU. The watchdog stops the dev process group above 65% CPU or
+> 1.5 GB RSS. For the lowest CPU/RAM footprint, use
+> `npm run build && npx next start` instead of the dev compiler.
+
 Check backend readiness (including local Whisper model status):
 
 ```bash
@@ -453,6 +459,33 @@ Operational notes:
   `backend/models/`; the compose file mounts that folder read-only. The app
   falls back to cloud transcription (or disables the feature) without it.
 
+## 🐳 Z.com / generic Docker VPS
+
+`deploy/docker-compose.zcom.yml` is a self-contained stack: Next.js, FastAPI and
+Caddy with automatic HTTPS. It publishes 80/443 and does not need an existing
+Caddy container.
+
+```bash
+cp deploy/zcom.settings.example deploy/zcom.settings
+# edit DOMAIN, PUBLIC_ORIGIN and optional keys
+docker compose -f deploy/docker-compose.zcom.yml \
+  --env-file deploy/zcom.settings up -d --build
+```
+
+See [`deploy/ZCOM.md`](deploy/ZCOM.md) for DNS, ARM and update notes. The HTTPS
+origin is required for iPhone gyro steering.
+
+## 🚂 Railway
+
+Railway uses two services from this repository:
+
+- Frontend: `Dockerfile`, config path `deploy/railway/frontend.railway.json`
+- Backend: `Dockerfile.backend`, config path `deploy/railway/backend.railway.json`
+
+Full service variables, private networking URLs and the build-time
+`NEXT_PUBLIC_MULTIPLAYER_WS_URL` requirement are in
+[`deploy/railway/README.md`](deploy/railway/README.md).
+
 ## 🎮 3D Hand Minigames
 
 Open **`/minigames`** (linked from the landing page) for the camera-tracked
@@ -477,6 +510,10 @@ game hub.
   - **Circle** → 🛡️ Shield (absorbs the next spell)
   - **Triangle** → 🔥 Bolt (12 damage)
   - **Zigzag** → 🌩️ Lightning (20 damage)
+- Live preview matching runs in a Web Worker. An optional Rust/WASM core can
+  take over the matching hot path: run `npm run build:glyph-wasm` (requires the
+  `wasm32-unknown-unknown` target) or build the production Docker image, which
+  compiles it automatically. The TypeScript recognizer remains the fallback.
 - Practice mode gives you a stationary training dummy so you can learn the
   glyphs without a second player.
 - Online duels are host-authoritative: White owns health, shields and

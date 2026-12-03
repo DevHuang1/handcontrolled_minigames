@@ -1,0 +1,39 @@
+# Copy to deploy/zcom.settings and edit. Never commit the real file.
+#
+# Point the DNS A/AAAA record for DOMAIN at this Z.com / Linux VPS before the
+# first boot so Caddy can complete the ACME challenge.
+
+DOMAIN=z.com
+PUBLIC_ORIGIN=https://z.com
+
+# Same-origin WebSocket through Caddy needs no override. Leave empty.
+NEXT_PUBLIC_MULTIPLAYER_WS_URL=
+NEXT_PUBLIC_EMOTION_BACKEND=blendshapes
+
+# Keep the small-VPS profile.
+STOCKFISH_POOL_SIZE=1
+STOCKFISH_THREADS=1
+STOCKFISH_HASH_MB=8
+WHISPER_IDLE_UNLOAD_SECONDS=300
+OMP_NUM_THREADS=1
+BACKEND_MEMORY_LIMIT=768m
+FRONTEND_MEMORY_LIMIT=640m
+NODE_OPTIONS=--max-old-space-size=512
+SAVE_RECORDINGS=0
+
+# Optional LLM coach
+COACH_LLM_ENABLED=false
+COACH_LLM_BASE_URL=
+COACH_LLM_MODEL=
+COACH_LLM_API_KEY=
+
+# Optional cloud providers
+GROQ_API_KEY=
+COACH_GROQ_MODEL=llama-3.3-70b-versatile
+GEMINI_API_KEY=
+GEMINI_MODEL=gemini-3.8-flash
+ELEVENLABS_API_KEY=
+ELEVENLABS_MODEL=scribe_v2
+ELEVENLABS_TTS_MODEL=eleven_multilingual_v2
+ELEVENLABS_TTS_VOICE_ID=
+ASSEMBLYAI_API_KEY=

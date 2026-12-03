@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { FilesetResolver, GestureRecognizer } from "@mediapipe/tasks-vision";
+import { GestureRecognizer } from "@mediapipe/tasks-vision";
 import { createHandDepthTracker } from "@/lib/handDepth";
 import {
   classifyHandGesture,
@@ -11,11 +11,15 @@ import {
   type HandGesture,
   type LandmarkPoint,
 } from "@/lib/handGesture";
-import {
-  MEDIAPIPE_WASM_PATH,
-  installMediaPipeConsoleFilter,
-} from "@/lib/mediapipe";
+import { installMediaPipeConsoleFilter } from "@/lib/mediapipe";
+import { loadVisionFileset } from "@/lib/mediapipeFileset";
 import { OneEuroFilter } from "@/lib/oneEuroFilter";
+import {
+  createPointerPredictor,
+  type PointerPredictor,
+} from "@/lib/pointerDynamics";
+import { getRenderQuality } from "@/lib/renderQuality";
+import { createVideoFrameScheduler } from "@/lib/videoFrameScheduler";
 import {
   createPrimaryHandSelector,
   palmCenter,
@@ -40,6 +44,15 @@ export type HandTrackerFrame = {
   /** Filtered physical distance from the webcam in meters. */
   distanceMeters: number;
   gesture: HandGesture;
+  /** Confidence of the current gesture classification in [0, 1]. */
+  gestureScore: number;
+  /** Composite tracking quality in [0, 1] (span stability, depth and gesture confidence). */
+  quality: number;
+  /** Smoothed screen-space cursor velocity in NDC units/second. */
+  velocityX: number;
+  velocityY: number;
+  /** Approximate inference + render latency in milliseconds. */
+  latencyMs: number;
   handCount: number;
   /** Latest 21 normalized camera-space landmarks (unmirrored) for overlay rendering. */
   landmarks: LandmarkPoint[] | null;
@@ -54,20 +67,12 @@ const GESTURE_MODEL_URL =
   "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task";
 
 /**
- * Progressive getUserMedia constraint ladder. MediaPipe downscales to 224x224
- * internally, so 640x480@30fps gives maximum frame rate with low decode cost.
- * Falling back prevents OverconstrainedError on external/virtual webcams.
+ * Camera constraints are chosen from a progressive ladder. MediaPipe
+ * downscales to 224x224 internally, so low-power devices do not need a
+ * 640x480 decode; falling back prevents OverconstrainedError on
+ * external/virtual webcams.
  */
-const VIDEO_CONSTRAINT_CANDIDATES: MediaStreamConstraints[] = [
-  {
-    video: {
-      width: { ideal: 640 },
-      height: { ideal: 480 },
-      frameRate: { ideal: 30 },
-      facingMode: "user",
-    },
-    audio: false,
-  },
+const VIDEO_CONSTRAINT_FALLBACKS: MediaStreamConstraints[] = [
   {
     video: { facingMode: "user" },
     audio: false,
@@ -78,11 +83,11 @@ const VIDEO_CONSTRAINT_CANDIDATES: MediaStreamConstraints[] = [
   },
 ];
 
-const DETECT_MIN_INTERVAL_MS = 28;
-const DETECT_MAX_INTERVAL_MS = 90;
+const DETECT_MIN_INTERVAL_MS = 33;
+const DETECT_MAX_INTERVAL_MS = 100;
 const DETECT_HEADROOM = 1.8;
-const IDLE_DETECT_INTERVAL_MS = 70;
-const HIDDEN_DETECT_INTERVAL_MS = 200;
+const IDLE_DETECT_INTERVAL_MS = 90;
+const HIDDEN_DETECT_INTERVAL_MS = 300;
 const HAND_LOST_GRACE_MS = 380;
 
 // Palm-span outlier rejection: ignore 1-2 frame landmark glitches without
@@ -97,8 +102,21 @@ const PALM_FILTER_OPTIONS = { minCutoff: 1.4, beta: 6.0, dCutoff: 1.5 };
 const TIP_FILTER_OPTIONS = { minCutoff: 1.6, beta: 7.5, dCutoff: 1.5 };
 
 async function openCameraStream(): Promise<MediaStream> {
+  const quality = getRenderQuality(1.5);
+  const candidates: MediaStreamConstraints[] = [
+    {
+      video: {
+        width: { ideal: quality.lowPower ? 480 : 640 },
+        height: { ideal: quality.lowPower ? 360 : 480 },
+        frameRate: { ideal: quality.lowPower ? 24 : 30 },
+        facingMode: "user",
+      },
+      audio: false,
+    },
+    ...VIDEO_CONSTRAINT_FALLBACKS,
+  ];
   let lastError: unknown;
-  for (const constraints of VIDEO_CONSTRAINT_CANDIDATES) {
+  for (const constraints of candidates) {
     try {
       return await navigator.mediaDevices.getUserMedia(constraints);
     } catch (error) {
@@ -146,7 +164,7 @@ function recognizerOptions(delegate: "GPU" | "CPU") {
       delegate,
     },
     runningMode: "VIDEO" as const,
-    numHands: 2,
+    numHands: 1,
     minHandDetectionConfidence: 0.35,
     minHandPresenceConfidence: 0.35,
     minTrackingConfidence: 0.35,
@@ -185,6 +203,11 @@ export function useHandTracker({
     depthVelocity: 0,
     distanceMeters: 0.55,
     gesture: "none",
+    gestureScore: 0,
+    quality: 0,
+    velocityX: 0,
+    velocityY: 0,
+    latencyMs: 0,
     handCount: 0,
     landmarks: null,
     palm: null,
@@ -204,13 +227,12 @@ export function useHandTracker({
 
     let cancelled = false;
     let stream: MediaStream | null = null;
-    let fileset: Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>> | null =
-      null;
+    let fileset: Awaited<ReturnType<typeof loadVisionFileset>> | null = null;
     let recognizer: GestureRecognizer | null = null;
     let activeDelegate: "GPU" | "CPU" = "GPU";
     let consecutiveErrors = 0;
     let switchingDelegate = false;
-    let detectTimer = 0;
+    const frameScheduler = createVideoFrameScheduler(() => videoRef.current);
     let detectInterval = DETECT_MIN_INTERVAL_MS;
     let lastVideoTime = -1;
     let lastTimestampMs = 0;
@@ -226,6 +248,7 @@ export function useHandTracker({
     const palmFilterY = new OneEuroFilter(PALM_FILTER_OPTIONS);
     const tipFilterX = new OneEuroFilter(TIP_FILTER_OPTIONS);
     const tipFilterY = new OneEuroFilter(TIP_FILTER_OPTIONS);
+    const pointerPredictor: PointerPredictor = createPointerPredictor();
     const spanGuard = { value: 0, ready: false, rejects: 0 };
 
     function resetFilters() {
@@ -233,6 +256,7 @@ export function useHandTracker({
       palmFilterY.reset();
       tipFilterX.reset();
       tipFilterY.reset();
+      pointerPredictor.reset();
       depthTracker.reset();
       spanGuard.ready = false;
       spanGuard.rejects = 0;
@@ -260,8 +284,7 @@ export function useHandTracker({
 
     function scheduleNext(delayMs: number) {
       if (cancelled) return;
-      window.clearTimeout(detectTimer);
-      detectTimer = window.setTimeout(detect, Math.max(16, delayMs));
+      frameScheduler.schedule(detect, Math.max(16, delayMs));
     }
 
     async function fallbackToCpu() {
@@ -360,6 +383,11 @@ export function useHandTracker({
             depth: 0.5,
             depthVelocity: 0,
             gesture: "none",
+            gestureScore: 0,
+            quality: 0,
+            velocityX: 0,
+            velocityY: 0,
+            latencyMs: 0,
             handCount: count,
             landmarks: null,
             palm: null,
@@ -370,6 +398,7 @@ export function useHandTracker({
         } else {
           frameRef.current = {
             ...frameRef.current,
+            quality: frameRef.current.quality * 0.82,
             handCount: count,
             at: now,
           };
@@ -426,6 +455,7 @@ export function useHandTracker({
 
       const palmNdc = mapCameraToNdc(smoothX, smoothY);
       const tipNdc = mapCameraToNdc(smoothTipX, smoothTipY);
+      const pointer = pointerPredictor.update(palmNdc.ndcX, palmNdc.ndcY, now);
       const aspectRatio =
         video.videoWidth > 0 && video.videoHeight > 0
           ? video.videoWidth / video.videoHeight
@@ -451,16 +481,48 @@ export function useHandTracker({
         now,
       );
 
+      const spanStability = Math.max(
+        0.25,
+        Math.min(
+          1,
+          1 -
+            (Math.abs(candidate.span - spanGuard.value) /
+              Math.max(1e-4, spanGuard.value)) *
+              2.2,
+        ),
+      );
+      const detectionHealth = Math.max(
+        0.2,
+        Math.min(1, 1 - inferenceMs / 85),
+      );
+      const gestureConfidence =
+        classified.gesture === "none" ? 0.55 : Math.min(1, classified.score);
+      const quality = Math.max(
+        0,
+        Math.min(
+          1,
+          0.34 * spanStability +
+            0.24 * depthSample.confidence +
+            0.24 * gestureConfidence +
+            0.18 * detectionHealth,
+        ),
+      );
+
       frameRef.current = {
         active: true,
-        ndcX: palmNdc.ndcX,
-        ndcY: palmNdc.ndcY,
+        ndcX: pointer.x,
+        ndcY: pointer.y,
         tipNdcX: tipNdc.ndcX,
         tipNdcY: tipNdc.ndcY,
         depth: depthSample.depth,
         depthVelocity: depthSample.depthVelocity,
         distanceMeters: depthSample.distanceMeters,
         gesture: confirmed,
+        gestureScore: classified.score,
+        quality,
+        velocityX: pointer.vx,
+        velocityY: pointer.vy,
+        latencyMs: Math.round(inferenceMs + 1000 / 60),
         handCount: count,
         landmarks: selectedHand.map((pt) => ({ x: pt.x, y: pt.y })),
         palm: { x: smoothX, y: smoothY },
@@ -489,7 +551,7 @@ export function useHandTracker({
         if (cancelled) return;
         onStreamRef.current?.(media);
 
-        fileset = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_PATH);
+        fileset = await loadVisionFileset();
         if (cancelled) return;
         try {
           activeDelegate = "GPU";
@@ -521,8 +583,8 @@ export function useHandTracker({
 
     return () => {
       cancelled = true;
+      frameScheduler.dispose();
       window.clearTimeout(startTimer);
-      window.clearTimeout(detectTimer);
       recognizer?.close();
       recognizer = null;
       if (stream) {
@@ -540,6 +602,11 @@ export function useHandTracker({
         depthVelocity: 0,
         distanceMeters: 0.55,
         gesture: "none",
+        gestureScore: 0,
+        quality: 0,
+        velocityX: 0,
+        velocityY: 0,
+        latencyMs: 0,
         handCount: 0,
         landmarks: null,
         palm: null,

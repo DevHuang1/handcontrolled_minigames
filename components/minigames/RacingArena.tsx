@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { createStudioFloorTexture } from "@/lib/arenaEnvironment3D";
+import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
 import {
   RACE_AI_MAX_SPEED,
   RACE_COUNTDOWN_MS,
@@ -48,6 +49,11 @@ type RacingArenaProps = {
     roomCode: string | null;
     connected: boolean;
     onLeave: () => void;
+  };
+  phone?: {
+    roomCode: string | null;
+    connected: boolean;
+    qr?: string | null;
   };
 };
 
@@ -269,6 +275,7 @@ export default function RacingArena({
   onExit,
   onRematch,
   online,
+  phone,
 }: RacingArenaProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const snapshotRef = useRef<RaceSnapshot | null>(snapshot);
@@ -298,15 +305,16 @@ export default function RacingArena({
     scene.fog = new THREE.Fog(0x04060d, 42, 115);
 
     let renderer: THREE.WebGLRenderer;
+    const quality = getRenderQuality(1.5);
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: true,
+        antialias: quality.antialias,
         powerPreference: "high-performance",
       });
     } catch {
       return;
     }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.6));
+    renderer.setPixelRatio(quality.pixelRatio);
     renderer.setSize(width, height);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
@@ -551,6 +559,7 @@ export default function RacingArena({
     const cameraBPos = new THREE.Vector3();
     let animationFrame = 0;
     let lastFrame = performance.now();
+    let lastRenderedAt = 0;
     let disposed = false;
     const viewport = { w: width, h: height };
 
@@ -587,6 +596,8 @@ export default function RacingArena({
       if (disposed) return;
       animationFrame = requestAnimationFrame(animate);
       const now = performance.now();
+      if (!shouldRenderFrame(lastRenderedAt, quality, now)) return;
+      lastRenderedAt = now;
       const dt = Math.min(0.05, Math.max(0.001, (now - lastFrame) / 1000));
       lastFrame = now;
 
@@ -827,6 +838,7 @@ export default function RacingArena({
       observer.disconnect();
       renderer.domElement.remove();
       renderer.dispose();
+      renderer.forceContextLoss();
       groundTexture?.dispose();
       scene.traverse((object) => {
         if (object instanceof THREE.Mesh || object instanceof THREE.Points) {
@@ -876,7 +888,30 @@ export default function RacingArena({
             {online.roomCode ?? "Room"} · {online.connected ? "connected" : "waiting"}
           </Badge>
         )}
+        {phone && (
+          <Badge variant="outline" className="font-mono text-[10px]">
+            {phone.roomCode ?? "Phone room"} ·{" "}
+            {phone.connected ? "phone connected" : "phone waiting"}
+          </Badge>
+        )}
       </div>
+
+      {phone && !phone.connected && phone.qr && (
+        <div className="pointer-events-none absolute bottom-5 left-4 z-20 rounded-xl border border-amber-300/30 bg-black/70 p-2 text-center backdrop-blur-md">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={phone.qr}
+            alt="QR code for the phone steering wheel"
+            className="h-28 w-28 rounded-lg bg-white p-1"
+          />
+          <div className="mt-1 font-mono text-[9px] uppercase tracking-[0.18em] text-amber-200">
+            Scan to drive
+          </div>
+          <div className="font-mono text-[10px] text-white/60">
+            {phone.roomCode ?? "—"}
+          </div>
+        </div>
+      )}
 
       <div className="pointer-events-none absolute left-1/2 top-4 z-20 w-[min(88vw,42rem)] -translate-x-1/2">
         <div className="mx-auto w-fit rounded-xl border border-cyan-400/20 bg-black/60 px-5 py-2 text-center backdrop-blur-md">

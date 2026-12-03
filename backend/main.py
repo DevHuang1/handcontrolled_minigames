@@ -15,10 +15,10 @@ Once the profile is determined, the module acquires a Stockfish instance from
 a small persistent pool (size configurable via STOCKFISH_POOL_SIZE) and fully
 reconfigures it for the request — set_depth, update_engine_parameters, and
 set_fen_position reset all search state, so no state leaks between moves.
-Stockfish is configured with the profile parameters plus Threads=2. The FEN is
-validated
+Stockfish is configured with the profile parameters plus the configurable
+Threads/Hash budget. The FEN is validated
 (using set_fen_position as the source of truth, since is_fen_valid can be
-unreliable in certain positions), and get_best_move() is called. Stockfish
+unreliable in certain positions), and a single search is run. Stockfish
 performs its search using a negamax framework with alpha-beta pruning,
 iterative deepening, and transposition tables — the same algorithm that makes
 it the strongest open-source chess engine in the world, now constrained to
@@ -581,11 +581,11 @@ def resolve_strength_profile(emotion: str, purpose: str = "play"):
 # update_engine_parameters / set_fen_position fully reset search state).
 # ---------------------------------------------------------------------------
 
-MAX_ENGINE_POOL_SIZE = max(1, int(os.environ.get("STOCKFISH_POOL_SIZE", "4")))
+MAX_ENGINE_POOL_SIZE = max(1, int(os.environ.get("STOCKFISH_POOL_SIZE", "2")))
 # Each Stockfish process carries its own hash table and threads. On a small
-# VPS, one engine with one thread and an 8-16 MB hash is usually the right
+# VPS, one engine with one thread and a 16 MB hash is usually the right
 # trade-off; raise these only when concurrent analysis needs more throughput.
-STOCKFISH_THREADS = max(1, int(os.environ.get("STOCKFISH_THREADS", "2")))
+STOCKFISH_THREADS = max(1, int(os.environ.get("STOCKFISH_THREADS", "1")))
 STOCKFISH_HASH_MB = max(1, int(os.environ.get("STOCKFISH_HASH_MB", "16")))
 _engine_pool: "queue.Queue" = queue.Queue()
 _engine_pool_lock = threading.Lock()
@@ -676,7 +676,7 @@ async def get_bot_move(request: MoveRequest):
         engine.set_depth(profile["depth"])
         engine.update_engine_parameters(
             {
-                "Threads": 2,
+                "Threads": STOCKFISH_THREADS,
                 "Skill Level": profile["skillLevel"],
                 "UCI_LimitStrength": True,
                 "UCI_Elo": profile["elo"],
@@ -694,6 +694,7 @@ async def get_bot_move(request: MoveRequest):
         search_time_ms = (time.perf_counter() - search_start) * 1000.0
         engine_healthy = True
 
+
         engine_profile = {
             "emotion": emotion,
             "depth": profile["depth"],
@@ -703,8 +704,8 @@ async def get_bot_move(request: MoveRequest):
 
         # Structured latency/identity metadata (never includes secrets). Node
         # counts and versions come straight from the live engine process.
-        # Parse completed depth and real node count from the raw Stockfish output
-        # since python-stockfish's info() method was removed in recent versions.
+        # raw_stockfish_output does not run a second search; it returns the UCI
+        # lines captured from the get_best_move() call above.
         completed_depth = profile["depth"]
         nodes_visited = 0
         try:

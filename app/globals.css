@@ -270,6 +270,13 @@ body {
   scrollbar-color: rgba(63, 63, 70, 0.6) transparent;
 }
 
+/* Long move/review lists: skip layout/paint for rows far outside the
+   viewport while preserving an estimated row height for the scrollbar. */
+.cv-list-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 1.65rem;
+}
+
 .light .chat-scroll {
   scrollbar-color: rgba(140, 120, 86, 0.55) transparent;
 }

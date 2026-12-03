@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import MultiplayerLobby from "@/components/MultiplayerLobby";
 import RacingArena from "@/components/minigames/RacingArena";
 import { useMultiplayer } from "@/hooks/useMultiplayer";
+import { useLocalRaceRelay } from "@/hooks/useLocalRaceRelay";
 import {
   RACE_LAPS,
   emptyRaceControl,
@@ -34,9 +35,22 @@ function neutralControls(): Record<RaceColor, RaceControl> {
   };
 }
 
+const QR_OPTIONS = {
+  margin: 1,
+  width: 360,
+  errorCorrectionLevel: "M" as const,
+  color: { dark: "#05070f", light: "#f8fafc" },
+};
+
+async function createQrDataUrl(value: string): Promise<string> {
+  const QRCode = (await import("qrcode")).default;
+  return QRCode.toDataURL(value, QR_OPTIONS);
+}
+
 export default function RacingPage({ onExit }: RacingPageProps) {
   const [screen, setScreen] = useState<Screen>("menu");
   const [splitStarted, setSplitStarted] = useState(false);
+  const [practiceStarted, setPracticeStarted] = useState(false);
   const [raceKey, setRaceKey] = useState(0);
   const [lobbyOpen, setLobbyOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<RaceSnapshot | null>(null);
@@ -45,6 +59,7 @@ export default function RacingPage({ onExit }: RacingPageProps) {
   const [qrCodes, setQrCodes] = useState<{ w: string | null; b: string | null }>(
     { w: null, b: null },
   );
+  const [practiceQr, setPracticeQr] = useState<string | null>(null);
   const [qrError, setQrError] = useState<string | null>(null);
   const controlsRef = useRef<Record<RaceColor, RaceControl>>(neutralControls());
   const sourceRef = useRef<Record<RaceColor, ControlSource>>({
@@ -93,6 +108,10 @@ export default function RacingPage({ onExit }: RacingPageProps) {
   const splitB = useMultiplayer({
     localStream: null,
     onRelay: handleSplitRelayB,
+  });
+  const practiceRelay = useLocalRaceRelay({
+    enabled: screen === "practice",
+    onInput: (payload) => setRelayControl("w", payload),
   });
 
   const handleOnlineRelay = useCallback(
@@ -193,43 +212,55 @@ export default function RacingPage({ onExit }: RacingPageProps) {
     const codeB = splitB.roomCode;
     if (!codeW || !codeB || !hostOrigin) return;
     let cancelled = false;
-    async function build() {
-      try {
-        const QRCode = (await import("qrcode")).default;
-        const options = {
-          margin: 1,
-          width: 360,
-          errorCorrectionLevel: "M" as const,
-          color: { dark: "#05070f", light: "#f8fafc" },
-        };
-        const [w, b] = await Promise.all([
-          QRCode.toDataURL(
-            `${hostOrigin}/race/wheel?room=${codeW}&player=1`,
-            options,
-          ),
-          QRCode.toDataURL(
-            `${hostOrigin}/race/wheel?room=${codeB}&player=2`,
-            options,
-          ),
-        ]);
+    Promise.all([
+      createQrDataUrl(
+        `${hostOrigin}/race/wheel?room=${codeW}&player=1`,
+      ),
+      createQrDataUrl(
+        `${hostOrigin}/race/wheel?room=${codeB}&player=2`,
+      ),
+    ])
+      .then(([w, b]) => {
         if (!cancelled) {
           setQrCodes({ w, b });
           setQrError(null);
         }
-      } catch {
+      })
+      .catch(() => {
         if (!cancelled) setQrError("Could not generate the QR codes.");
-      }
-    }
-    void build();
+      });
     return () => {
       cancelled = true;
     };
   }, [hostOrigin, screen, splitA.roomCode, splitB.roomCode, splitStarted]);
 
   useEffect(() => {
+    if (screen !== "practice" || practiceStarted) return;
+    const code = practiceRelay.code;
+    if (!code || !hostOrigin) return;
+    let cancelled = false;
+    createQrDataUrl(
+      `${hostOrigin}/race/wheel?room=${code}&player=1&local=1`,
+    )
+      .then((qr) => {
+        if (!cancelled) {
+          setPracticeQr(qr);
+          setQrError(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setQrError("Could not generate the QR code.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hostOrigin, practiceRelay.code, practiceStarted, screen]);
+
+  useEffect(() => {
     if (
       screen === "menu" ||
       (screen === "split" && !splitStarted) ||
+      (screen === "practice" && !practiceStarted) ||
       (screen === "online" && !color)
     ) {
       return;
@@ -273,7 +304,9 @@ export default function RacingPage({ onExit }: RacingPageProps) {
         const hasLeft = left.some((key) => keys.has(key));
         const hasRight = right.some((key) => keys.has(key));
         const hasAny = hasUp || hasDown || hasLeft || hasRight;
-        if (screenRef.current === "split") {
+        const relayDriven =
+          screenRef.current === "split" || screenRef.current === "practice";
+        if (relayDriven) {
           if (!hasAny && sourceRef.current[target] === "relay") return;
           if (hasAny) sourceRef.current[target] = "keyboard";
         }
@@ -299,6 +332,14 @@ export default function RacingPage({ onExit }: RacingPageProps) {
           ["ArrowDown"],
           ["ArrowLeft"],
           ["ArrowRight"],
+        );
+      } else if (screenRef.current === "practice") {
+        update(
+          "w",
+          ["KeyW", "ArrowUp"],
+          ["KeyS", "ArrowDown"],
+          ["KeyA", "ArrowLeft"],
+          ["KeyD", "ArrowRight"],
         );
       } else {
         const local =
@@ -329,7 +370,7 @@ export default function RacingPage({ onExit }: RacingPageProps) {
       window.clearInterval(timer);
       keys.clear();
     };
-  }, [color, peerConnected, screen, sendRelay, splitStarted]);
+  }, [color, peerConnected, practiceStarted, screen, sendRelay, splitStarted]);
 
   function resetControls(): void {
     controlsRef.current = neutralControls();
@@ -344,7 +385,24 @@ export default function RacingPage({ onExit }: RacingPageProps) {
 
   function startPractice(): void {
     setScreen("practice");
+    setPracticeStarted(false);
+    setPracticeQr(null);
+    setQrError(null);
+    practiceRelay.reset();
     resetRace();
+  }
+
+  function beginPracticeRace(): void {
+    setPracticeStarted(true);
+    resetRace();
+  }
+
+  function leavePractice(): void {
+    practiceRelay.reset();
+    setPracticeStarted(false);
+    setPracticeQr(null);
+    setScreen("menu");
+    resetControls();
   }
 
   function startSplit(): void {
@@ -384,6 +442,7 @@ export default function RacingPage({ onExit }: RacingPageProps) {
   function handleExit(): void {
     splitA.leaveRoom();
     splitB.leaveRoom();
+    practiceRelay.reset();
     leaveRoom();
     onExit();
   }
@@ -449,7 +508,7 @@ export default function RacingPage({ onExit }: RacingPageProps) {
     );
   }
 
-  if (screen === "practice") {
+  if (screen === "practice" && practiceStarted) {
     return (
       <RacingArena
         key={`practice-${raceKey}`}
@@ -461,7 +520,152 @@ export default function RacingPage({ onExit }: RacingPageProps) {
         opponentName="AI"
         onExit={handleExit}
         onRematch={rematch}
+        phone={{
+          connected: practiceRelay.connected,
+          roomCode: practiceRelay.code,
+          qr: practiceQr,
+        }}
       />
+    );
+  }
+
+  if (screen === "practice") {
+    const code = practiceRelay.code;
+    const connected = practiceRelay.connected;
+    return (
+      <div className="min-h-full sentio-bg px-4 py-6 text-zinc-100 light:text-foreground sm:px-8">
+        <div className="mx-auto max-w-2xl">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" onClick={handleExit}>
+                ← All Games
+              </Button>
+              <Button variant="ghost" size="sm" onClick={leavePractice}>
+                Modes
+              </Button>
+            </div>
+            <Badge variant="accent" className="font-mono text-[10px]">
+              Practice · phone wheel
+            </Badge>
+          </div>
+
+          <div className="mt-6 text-center">
+            <p className="font-mono text-[10px] uppercase tracking-[0.35em] text-amber-300/80">
+              Solo vs AI
+            </p>
+            <h1 className="mt-2 text-4xl font-black tracking-tight text-white lg:text-5xl light:text-stone-900">
+              Scan to race the bot
+            </h1>
+            <p className="mx-auto mt-3 max-w-xl text-sm leading-relaxed text-white/55 light:text-stone-600">
+              Turn your phone into a steering wheel with gas and brake. Both the
+              phone and this screen must be on the same Wi-Fi. You can also
+              start with the keyboard — W/S/A/D or the arrow keys.
+            </p>
+          </div>
+
+          <div className="mx-auto mt-6 max-w-md rounded-2xl border border-amber-400/30 bg-amber-400/[0.04] p-4">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="font-mono text-[10px] uppercase tracking-[0.24em] text-white/45">
+                  Player 1
+                </div>
+                <div className="text-lg font-bold text-white">Your car</div>
+              </div>
+              <Badge variant={connected ? "success" : "warning"}>
+                {connected
+                  ? "Phone connected"
+                  : "Waiting for phone"}
+              </Badge>
+            </div>
+
+            <div className="mt-4 flex flex-col items-center gap-3">
+              {practiceQr ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={practiceQr}
+                  alt="QR code for the phone steering wheel"
+                  className="h-52 w-52 rounded-xl border border-white/20 bg-white p-2 shadow-2xl"
+                />
+              ) : (
+                <div className="flex h-52 w-52 items-center justify-center rounded-xl border border-dashed border-white/20 bg-black/30 text-center font-mono text-[10px] uppercase tracking-[0.2em] text-white/40">
+                  {code ? "Building QR…" : "Creating room…"}
+                </div>
+              )}
+              <div className="text-center">
+                <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/40">
+                  Room code
+                </div>
+                <div className="font-mono text-2xl font-black tracking-[0.28em] text-white">
+                  {code ?? "—"}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {qrError && (
+            <p className="mt-3 text-center text-xs text-rose-300">{qrError}</p>
+          )}
+          {practiceRelay.error && (
+            <div className="mt-3 text-center text-xs text-rose-300">
+              {practiceRelay.error}
+              <button
+                type="button"
+                className="ml-2 underline decoration-dotted"
+                onClick={() => practiceRelay.reset()}
+              >
+                Retry room
+              </button>
+            </div>
+          )}
+
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+            <Button
+              variant="accent"
+              disabled={!connected}
+              onClick={beginPracticeRace}
+              className="min-w-44"
+            >
+              Start race
+            </Button>
+            <Button variant="outline" onClick={beginPracticeRace}>
+              Start with keyboard only
+            </Button>
+          </div>
+          <p className="mt-3 text-center font-mono text-[10px] uppercase tracking-[0.2em] text-white/35">
+            {connected
+              ? "Phone connected — ready to race"
+              : "Start becomes available when your phone connects"}
+          </p>
+
+          <div className="mx-auto mt-4 flex max-w-xl flex-col items-center gap-1">
+            <label className="flex w-full items-center gap-2 rounded-lg border border-white/10 bg-black/30 px-3 py-2">
+              <span className="shrink-0 font-mono text-[9px] uppercase tracking-[0.18em] text-white/35">
+                Controller host
+              </span>
+              <input
+                value={originDraft}
+                onChange={(event) => setOriginDraft(event.target.value)}
+                onBlur={() => {
+                  const next = originDraft.trim().replace(/\/+$/, "");
+                  if (next) setHostOrigin(next);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    const next = originDraft.trim().replace(/\/+$/, "");
+                    if (next) setHostOrigin(next);
+                  }
+                }}
+                spellCheck={false}
+                className="min-w-0 flex-1 bg-transparent text-right font-mono text-[10px] text-white/60 outline-none"
+                aria-label="Controller host URL"
+              />
+            </label>
+            <p className="text-center font-mono text-[9px] uppercase tracking-[0.16em] text-white/25">
+              Wrong address? Use your Mac&apos;s LAN IP, then scan again.
+            </p>
+          </div>
+        </div>
+      </div>
     );
   }
 
@@ -712,8 +916,8 @@ export default function RacingPage({ onExit }: RacingPageProps) {
               Practice vs AI
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-white/55">
-              Learn the racing line against a clean AI driver. W/S/A/D or arrow
-              keys.
+              Learn the racing line against a clean AI driver. Scan a QR to
+              steer from your phone, or use W/S/A/D and the arrow keys.
             </p>
           </button>
         </div>

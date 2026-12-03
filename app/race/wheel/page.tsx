@@ -2,6 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useMultiplayer } from "@/hooks/useMultiplayer";
+import {
+  tiltAxisForOrientation,
+  tiltToSteer,
+} from "@/lib/tiltSteering";
 
 type WheelInput = {
   steer: number;
@@ -13,13 +17,6 @@ const EMPTY_INPUT: WheelInput = { steer: 0, throttle: 0, brake: false };
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
-}
-
-function normalizeAngle(value: number): number {
-  let angle = value;
-  while (angle > Math.PI) angle -= Math.PI * 2;
-  while (angle < -Math.PI) angle += Math.PI * 2;
-  return angle;
 }
 
 /**
@@ -34,13 +31,30 @@ export default function RaceWheelPage() {
   const { phase, error, joinRoom, sendRelay } = multiplayer;
   const [code, setCode] = useState<string | null>(null);
   const [player, setPlayer] = useState(1);
+  const [localMode, setLocalMode] = useState(false);
+  const [localHostConnected, setLocalHostConnected] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [localRetry, setLocalRetry] = useState(0);
   const [input, setInput] = useState<WheelInput>(EMPTY_INPUT);
   const inputRef = useRef<WheelInput>(EMPTY_INPUT);
   const joinAttempted = useRef(false);
   const wheelRef = useRef<HTMLDivElement | null>(null);
+  const [gyroEnabled, setGyroEnabled] = useState(false);
+  const [gyroStatus, setGyroStatus] = useState<
+    "idle" | "denied" | "unsupported" | "insecure" | "error"
+  >("idle");
+  const [secureContext, setSecureContext] = useState(true);
+  const [gyroInvert, setGyroInvert] = useState(false);
+  const [gyroAxis, setGyroAxis] = useState<"auto" | "beta" | "gamma">("gamma");
+  const gyroRawRef = useRef<number | null>(null);
+  const gyroNeutralRef = useRef<number | null>(null);
+  const gyroSmoothRef = useRef(0);
+  const gyroInvertRef = useRef(false);
+  const gyroAxisRef = useRef<"auto" | "beta" | "gamma">("gamma");
+  const gyroUiAtRef = useRef(0);
   const dragRef = useRef<{
     pointerId: number;
-    startAngle: number;
+    startX: number;
     startSteer: number;
   } | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -54,23 +68,151 @@ export default function RaceWheelPage() {
   }, []);
 
   useEffect(() => {
+    gyroInvertRef.current = gyroInvert;
+  }, [gyroInvert]);
+
+  useEffect(() => {
+    gyroAxisRef.current = gyroAxis;
+    gyroNeutralRef.current = null;
+    gyroSmoothRef.current = 0;
+  }, [gyroAxis]);
+
+  useEffect(() => {
+    if (!gyroEnabled) {
+      gyroSmoothRef.current = 0;
+      inputRef.current = { ...inputRef.current, steer: 0 };
+      setInput((current) =>
+        current.steer === 0 ? current : { ...current, steer: 0 },
+      );
+      return;
+    }
+
+    let seen = false;
+    let disposed = false;
+    let timeout = 0;
+    const orientationAngle = () =>
+      screen.orientation?.angle ??
+      (window as Window & { orientation?: number }).orientation ??
+      0;
+
+    const onOrientation = (event: DeviceOrientationEvent) => {
+      const axis =
+        gyroAxisRef.current === "auto"
+          ? tiltAxisForOrientation(orientationAngle())
+          : gyroAxisRef.current;
+      const raw = axis === "beta" ? event.beta : event.gamma;
+      if (raw === null || !Number.isFinite(raw)) return;
+      seen = true;
+      gyroRawRef.current = raw;
+      if (gyroNeutralRef.current === null) {
+        gyroNeutralRef.current = raw;
+      }
+      const target = tiltToSteer(raw, gyroNeutralRef.current, {
+        invert: gyroInvertRef.current,
+      });
+      gyroSmoothRef.current +=
+        (target - gyroSmoothRef.current) * 0.35;
+      const steer = gyroSmoothRef.current;
+      inputRef.current = { ...inputRef.current, steer };
+      const now = performance.now();
+      if (now - gyroUiAtRef.current > 40) {
+        gyroUiAtRef.current = now;
+        setInput((current) => ({ ...current, steer }));
+      }
+    };
+
+    const recalibrateOnRotate = () => {
+      gyroNeutralRef.current = null;
+      gyroSmoothRef.current = 0;
+    };
+
+    window.addEventListener("deviceorientation", onOrientation, true);
+    window.addEventListener(
+      "deviceorientationabsolute",
+      onOrientation as EventListener,
+      true,
+    );
+    window.addEventListener("orientationchange", recalibrateOnRotate);
+    screen.orientation?.addEventListener?.("change", recalibrateOnRotate);
+    timeout = window.setTimeout(() => {
+      if (!disposed && !seen) {
+        setGyroStatus("unsupported");
+        setGyroEnabled(false);
+      }
+    }, 1800);
+
+    return () => {
+      disposed = true;
+      window.clearTimeout(timeout);
+      window.removeEventListener("deviceorientation", onOrientation, true);
+      window.removeEventListener(
+        "deviceorientationabsolute",
+        onOrientation as EventListener,
+        true,
+      );
+      window.removeEventListener("orientationchange", recalibrateOnRotate);
+      screen.orientation?.removeEventListener?.("change", recalibrateOnRotate);
+    };
+  }, [gyroEnabled]);
+
+  async function enableGyro(): Promise<void> {
+    setGyroStatus("idle");
+    const isIOS =
+      /iPad|iPhone|iPod/i.test(navigator.userAgent) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    if (isIOS && !window.isSecureContext) {
+      setGyroStatus("insecure");
+      return;
+    }
+    try {
+      const orientationEvent = window.DeviceOrientationEvent as
+        | (typeof DeviceOrientationEvent & {
+            requestPermission?: () => Promise<"granted" | "denied">;
+          })
+        | undefined;
+      if (typeof orientationEvent?.requestPermission === "function") {
+        const permission = await orientationEvent.requestPermission();
+        if (permission !== "granted") {
+          setGyroStatus("denied");
+          return;
+        }
+      }
+      gyroNeutralRef.current = null;
+      gyroSmoothRef.current = 0;
+      setGyroEnabled(true);
+    } catch {
+      setGyroStatus("error");
+    }
+  }
+
+  function calibrateGyro(): void {
+    if (gyroRawRef.current === null) return;
+    gyroNeutralRef.current = gyroRawRef.current;
+    gyroSmoothRef.current = 0;
+    inputRef.current = { ...inputRef.current, steer: 0 };
+    setInput((current) => ({ ...current, steer: 0 }));
+  }
+
+  useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
       const params = new URLSearchParams(window.location.search);
       setCode((params.get("room") ?? "").toUpperCase());
       setPlayer(params.get("player") === "2" ? 2 : 1);
+      setLocalMode(params.get("local") === "1");
+      setSecureContext(window.isSecureContext);
     });
     return () => window.cancelAnimationFrame(frame);
   }, []);
 
   useEffect(() => {
-    if (!code || joinAttempted.current) return;
+    if (!code || joinAttempted.current || localMode) return;
     if (phase !== "idle") return;
     joinAttempted.current = true;
     joinRoom(code, `Wheel ${player}`);
-  }, [code, joinRoom, phase, player]);
+  }, [code, joinRoom, phase, player, localMode]);
 
   useEffect(() => {
-    if (phase !== "ready") return;
+    if (phase !== "ready" || localMode) return;
     const timer = window.setInterval(() => {
       sendRelay({
         t: "race-input",
@@ -80,24 +222,59 @@ export default function RaceWheelPage() {
       });
     }, 50);
     return () => window.clearInterval(timer);
-  }, [phase, sendRelay]);
+  }, [phase, sendRelay, localMode]);
+
+  useEffect(() => {
+    if (!localMode || !code) return;
+    let cancelled = false;
+    let timer = 0;
+
+    const send = async () => {
+      try {
+        const response = await fetch("/api/race-relay", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            room: code,
+            role: "phone",
+            input: inputRef.current,
+          }),
+          cache: "no-store",
+        });
+        if (!response.ok) throw new Error("relay unavailable");
+        const data = (await response.json()) as { hostConnected?: boolean };
+        if (!cancelled) {
+          setLocalHostConnected(Boolean(data.hostConnected));
+          setLocalError(null);
+        }
+      } catch {
+        if (!cancelled) {
+          setLocalHostConnected(false);
+          setLocalError("Could not reach the race host. Keep this page open.");
+        }
+      }
+      if (!cancelled) timer = window.setTimeout(send, 45);
+    };
+
+    void send();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [localMode, code, localRetry]);
 
   function retryJoin(): void {
     if (!code) return;
+    if (localMode) {
+      setLocalRetry((value) => value + 1);
+      return;
+    }
     joinAttempted.current = true;
     joinRoom(code, `Wheel ${player}`);
   }
 
-  function wheelAngle(event: React.PointerEvent<HTMLDivElement>): number {
-    const rect = wheelRef.current?.getBoundingClientRect();
-    if (!rect) return 0;
-    return Math.atan2(
-      event.clientY - (rect.top + rect.height / 2),
-      event.clientX - (rect.left + rect.width / 2),
-    );
-  }
-
   function onWheelDown(event: React.PointerEvent<HTMLDivElement>): void {
+    if (gyroEnabled) return;
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
     } catch {
@@ -105,7 +282,7 @@ export default function RaceWheelPage() {
     }
     dragRef.current = {
       pointerId: event.pointerId,
-      startAngle: wheelAngle(event),
+      startX: event.clientX,
       startSteer: inputRef.current.steer,
     };
     setDragging(true);
@@ -114,10 +291,14 @@ export default function RaceWheelPage() {
   function onWheelMove(event: React.PointerEvent<HTMLDivElement>): void {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    const delta = normalizeAngle(wheelAngle(event) - drag.startAngle);
-    updateInput({
-      steer: clamp(drag.startSteer + delta / 1.85, -1, 1),
-    });
+    const rect = wheelRef.current?.getBoundingClientRect();
+    const span = Math.max(120, (rect?.width ?? 280) * 0.34);
+    const steer = clamp(
+      drag.startSteer + (event.clientX - drag.startX) / span,
+      -1,
+      1,
+    );
+    updateInput({ steer });
   }
 
   function endWheel(event: React.PointerEvent<HTMLDivElement>): void {
@@ -155,15 +336,23 @@ export default function RaceWheelPage() {
     );
   }
 
-  const connected = phase === "ready";
+  const connected = localMode ? localHostConnected : phase === "ready";
   const status =
-    phase === "error"
-      ? error ?? "Could not reach the race host."
-      : connected
-        ? "Connected — hold GAS and steer."
-        : code
-          ? "Connecting to the race…"
-          : "Missing room code. Scan the QR code again.";
+    localMode
+      ? localError
+        ? localError
+        : connected
+          ? "Connected — hold GAS and steer."
+          : code
+            ? "Connecting to the race host…"
+            : "Missing room code. Scan the QR code again."
+      : phase === "error"
+        ? error ?? "Could not reach the race host."
+        : connected
+          ? "Connected — hold GAS and steer."
+          : code
+            ? "Connecting to the race…"
+            : "Missing room code. Scan the QR code again.";
 
   return (
     <main className="fixed inset-0 flex touch-none select-none flex-col overflow-hidden bg-[#05070f] text-white [padding:env(safe-area-inset-top)_env(safe-area-inset-right)_env(safe-area-inset-bottom)_env(safe-area-inset-left)]">
@@ -196,6 +385,110 @@ export default function RaceWheelPage() {
           <div className="mt-2 text-white/45">Room {code || "—"}</div>
         </div>
       </header>
+
+      <div className="absolute inset-x-4 top-[5.4rem] z-20 mx-auto max-w-sm rounded-2xl border border-cyan-400/25 bg-black/65 p-3 text-center backdrop-blur-md">
+        {gyroEnabled ? (
+          <>
+            <div className="flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.18em] text-cyan-200">
+              <span>Tilt steering active</span>
+              <span className="text-emerald-300">Gyro</span>
+            </div>
+            <p className="mt-1 text-[11px] leading-snug text-white/55">
+              Hold the phone sideways and tilt it left/right. Keep it level, then
+              calibrate.
+            </p>
+            <div className="relative mt-2 h-2 rounded-full bg-white/10">
+              <div
+                className="absolute top-1/2 h-4 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-cyan-300 shadow-[0_0_12px_rgba(34,211,238,0.8)]"
+                style={{ left: `${50 + input.steer * 45}%` }}
+              />
+            </div>
+            <div className="mt-2 flex flex-wrap justify-center gap-1.5">
+              <button
+                type="button"
+                onClick={calibrateGyro}
+                className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-white/75"
+              >
+                Calibrate
+              </button>
+              <button
+                type="button"
+                onClick={() => setGyroInvert((value) => !value)}
+                className={`rounded-full border px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] ${
+                  gyroInvert
+                    ? "border-amber-300/60 bg-amber-300/15 text-amber-200"
+                    : "border-white/15 bg-white/5 text-white/75"
+                }`}
+              >
+                Invert
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setGyroAxis((value) =>
+                    value === "auto"
+                      ? "gamma"
+                      : value === "gamma"
+                        ? "beta"
+                        : "auto",
+                  )
+                }
+                className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-white/75"
+              >
+                Axis {gyroAxis === "auto" ? "Auto" : gyroAxis === "beta" ? "β" : "γ"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setGyroEnabled(false)}
+                className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-white/75"
+              >
+                Wheel
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => void enableGyro()}
+              className="w-full rounded-xl border border-cyan-300/40 bg-cyan-400/15 px-4 py-2 text-sm font-bold text-cyan-100"
+            >
+              Use tilt / gyro steering
+            </button>
+            <p className="mt-1.5 text-[10px] leading-snug text-white/45">
+              Turn the phone sideways. Steering uses the motion sensor; GAS and
+              BRAKE stay on screen.
+            </p>
+            {!secureContext && (
+              <p className="mt-1 text-[10px] text-amber-200">
+                iPhone motion usually requires HTTPS. This page is on HTTP — use
+                the wheel or the HTTPS deployment.
+              </p>
+            )}
+            {gyroStatus === "denied" && (
+              <p className="mt-1 text-[10px] text-rose-300">
+                Motion permission denied. Allow motion or use the wheel.
+              </p>
+            )}
+            {gyroStatus === "unsupported" && (
+              <p className="mt-1 text-[10px] text-amber-200">
+                No motion sensor detected. Use the wheel.
+              </p>
+            )}
+            {gyroStatus === "insecure" && (
+              <p className="mt-1 text-[10px] text-amber-200">
+                iPhone motion requires HTTPS. Open the HTTPS deployment or use
+                the wheel.
+              </p>
+            )}
+            {gyroStatus === "error" && (
+              <p className="mt-1 text-[10px] text-rose-300">
+                Motion sensor unavailable. Use the wheel.
+              </p>
+            )}
+          </>
+        )}
+      </div>
 
       <div className="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center px-4">
         <div
@@ -252,8 +545,9 @@ export default function RaceWheelPage() {
         </div>
 
         <p className="mt-4 max-w-[19rem] text-center text-[11px] leading-relaxed text-white/45">
-          Drag the wheel to steer. Hold GAS with your other thumb. Release the
-          wheel and it centers itself.
+          {gyroEnabled
+            ? "Tilt the sideways phone to steer. Calibrate while level; use Invert or Axis if the response feels wrong."
+            : "Drag left/right on the wheel to steer. Hold GAS with your other thumb. Release and it centers itself."}
         </p>
       </div>
 

@@ -20,6 +20,10 @@
 # generated MediaPipe runtime (copied from node_modules before dev/build)
 /public/mediapipe/
 
+# generated Rust/WASM glyph recognizer (npm run build:glyph-wasm)
+/public/wasm/glyph_recognizer.wasm
+/rust/**/target/
+
 # production
 /build
 
@@ -62,5 +66,6 @@ playwright-report/
 
 # VPS deployment settings (copy from the tracked example)
 /deploy/vps.settings
+/deploy/zcom.settings
 # Patched SWI-Prolog dylibs (rebuilt by backend/start-backend.sh)
 backend/lib/

@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { useHandTracker } from "@/hooks/useHandTracker";
 import { createArenaEnvironment } from "@/lib/arenaEnvironment3D";
 import { createHuman } from "@/lib/avatarModels3D";
+import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
+import { createGlyphRecognizerWorker } from "@/lib/glyphRecognizerClient";
 import {
   GLYPHS,
   recognizeGlyphDetailed,
@@ -137,7 +139,7 @@ export default function WandArena({
     if (event) triggerEventRef.current(event);
   }, [event]);
   useEffect(() => {
-    const timer = window.setInterval(() => setClock(Date.now()), 250);
+    const timer = window.setInterval(() => setClock(Date.now()), 500);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -161,10 +163,11 @@ export default function WandArena({
     camera.position.set(0, 7.2, 13.8);
     camera.lookAt(0, 1.25, 0);
 
+    const quality = getRenderQuality(1.5);
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: true,
+        antialias: quality.antialias,
         powerPreference: "high-performance",
       });
     } catch {
@@ -174,10 +177,10 @@ export default function WandArena({
         return;
       }
     }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(quality.pixelRatio);
     renderer.setSize(width, height);
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.enabled = quality.shadows;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     host.appendChild(renderer.domElement);
 
     const arenaEnv = createArenaEnvironment(scene, "wand", {
@@ -471,13 +474,16 @@ export default function WandArena({
     triggerEventRef.current = triggerEvent;
 
     const ctx = canvas.getContext("2d");
+    const glyphWorker = createGlyphRecognizerWorker();
+    let previewToken = 0;
+    let previewInFlight = false;
     let stroke: GlyphPoint[] = [];
     let strokeMode: StrokeMode = null;
     let pointerDown = false;
     let lastHandDrawAt = 0;
     let lastPreviewAt = 0;
     let livePreview: { glyph: GlyphKind; score: number } | null = null;
-    const dpr = Math.min(window.devicePixelRatio, 2);
+    const dpr = quality.pixelRatio;
 
     function resizeOverlay() {
       const w = host.clientWidth;
@@ -502,6 +508,7 @@ export default function WandArena({
     }
 
     function clearStroke() {
+      previewToken += 1;
       stroke = [];
       strokeMode = null;
       livePreview = null;
@@ -608,11 +615,14 @@ export default function WandArena({
     let animationFrame = 0;
     let disposed = false;
     let lastFrameAt = performance.now();
+    let lastRenderedAt = 0;
 
     function animate() {
       if (disposed) return;
       animationFrame = requestAnimationFrame(animate);
       const now = performance.now();
+      if (!shouldRenderFrame(lastRenderedAt, quality, now)) return;
+      lastRenderedAt = now;
       const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameAt) / 1000));
       lastFrameAt = now;
       const nowSec = now * 0.001;
@@ -715,10 +725,34 @@ export default function WandArena({
         }
       }
 
-      // Live real-time spell preview while drawing
-      if (stroke.length >= 14 && now - lastPreviewAt > 85) {
+      // Live real-time spell preview while drawing. The template matcher runs
+      // in a worker so a long stroke never stalls the arena animation.
+      if (
+        stroke.length >= 14 &&
+        now - lastPreviewAt > 85 &&
+        !previewInFlight
+      ) {
         lastPreviewAt = now;
-        livePreview = recognizeGlyphDetailed(normalizeStrokeIsotropic(stroke));
+        const token = previewToken + 1;
+        previewToken = token;
+        const points = normalizeStrokeIsotropic(stroke);
+        if (glyphWorker) {
+          previewInFlight = true;
+          void glyphWorker
+            .recognize(points)
+            .then((match) => {
+              previewInFlight = false;
+              if (!disposed && token === previewToken) livePreview = match;
+            })
+            .catch(() => {
+              previewInFlight = false;
+              if (!disposed && token === previewToken) {
+                livePreview = recognizeGlyphDetailed(points);
+              }
+            });
+        } else {
+          livePreview = recognizeGlyphDetailed(points);
+        }
       }
 
       if (ctx) {
@@ -882,6 +916,7 @@ export default function WandArena({
     return () => {
       disposed = true;
       castSpellRef.current = () => {};
+      glyphWorker?.dispose();
       cancelAnimationFrame(animationFrame);
       observer.disconnect();
       arenaEnv.dispose();
@@ -891,6 +926,7 @@ export default function WandArena({
       canvas.removeEventListener("pointerleave", endPointer);
       renderer.domElement.remove();
       renderer.dispose();
+      renderer.forceContextLoss();
       playerShield.material.dispose();
       opponentShield.material.dispose();
       shieldMaterial.dispose();

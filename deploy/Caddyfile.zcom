@@ -1,0 +1,31 @@
+# Z.com / generic VPS Caddy site.
+# Caddy reads DOMAIN from the compose environment and obtains a trusted
+# certificate automatically. The QR camera wheel and iPhone motion sensors
+# require this HTTPS origin.
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	# Multiplayer room socket and WebRTC signalling go directly to FastAPI.
+	handle /ws/* {
+		reverse_proxy sentio-backend:8000
+	}
+
+	# Pages, static assets, Next.js API routes and the local phone relay.
+	handle {
+		reverse_proxy sentio-frontend:3000
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+}
+
+# If you also want www.z.com, point its DNS at the server and add:
+#
+# www.{$DOMAIN} {
+# 	redir https://{$DOMAIN}{uri} permanent
+# }

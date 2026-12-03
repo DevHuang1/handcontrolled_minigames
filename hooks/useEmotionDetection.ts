@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { startTransition, useEffect, useRef, useState } from "react";
 import {
   classifyEmotion,
   pickEmotion,
@@ -24,10 +24,10 @@ import {
   type FaceCandidate,
 } from "@/lib/primaryFace";
 import {
-  MEDIAPIPE_WASM_PATH,
   installMediaPipeConsoleFilter,
 } from "@/lib/mediapipe";
-import type { EmotionLabel } from "@/lib/engineProfiles";
+import { loadVisionFileset } from "@/lib/mediapipeFileset";
+import { EMOTION_LABELS, type EmotionLabel } from "@/lib/engineProfiles";
 
 // MediaPipe logs internal INFO lines to stderr, which emscripten forwards to
 // console.error. Keep those out of the Next.js dev overlay.
@@ -53,10 +53,10 @@ const EMOTION_BACKEND: "face-api" | "blendshapes" =
     : "blendshapes";
 
 // MediaPipe blendshapes are cheap enough to sample several times a second.
-// 250 ms keeps expressions responsive without re-rendering the whole page on
+// 300 ms keeps expressions responsive without re-rendering the whole page on
 // every animation frame. Temporal smoothing lives in the blendshape tracker,
 // not in a label majority buffer, so brief expressions are not lost.
-const DETECTION_INTERVAL_MS = 250;
+const DETECTION_INTERVAL_MS = 300;
 /** How many timeline samples to retain for the monitor UI. */
 const EMOTION_TIMELINE_LIMIT = 120;
 /**
@@ -68,24 +68,24 @@ const EMOTION_TIMELINE_LIMIT = 120;
 const LABEL_SWITCH_MARGIN = 0.05;
 
 /**
- * 960x540 keeps enough pixels across the face for the landmarker crop without
- * paying for a full 720p decode every frame. 24 fps is plenty for 4 Hz
- * inference and keeps the camera pipeline cheap.
+ * 640x480 is enough pixels across the face for the landmarker crop. Emotion
+ * runs at ~4 Hz, so 20 fps capture keeps the camera pipeline cheap while still
+ * giving the detector a fresh frame each sampling tick.
  */
 const VIDEO_CONSTRAINTS: MediaTrackConstraints = {
-  width: { ideal: 960 },
-  height: { ideal: 540 },
-  frameRate: { ideal: 24, max: 30 },
+  width: { ideal: 640 },
+  height: { ideal: 480 },
+  frameRate: { ideal: 20, max: 24 },
   facingMode: "user",
 };
 
 /** Slightly stricter than MediaPipe's 0.5 defaults to reject ghost faces. */
 const FACE_LANDMARKER_CONFIDENCE = 0.6;
 /**
- * Two faces are enough to keep the player selected when someone walks past.
- * Each extra face costs another landmark inference, so this stays at two.
+ * One face is enough for the player. Extra faces cost another landmark
+ * inference and are not used by gameplay.
  */
-const FACE_LANDMARKER_MAX_FACES = 2;
+const FACE_LANDMARKER_MAX_FACES = 1;
 /** A full Face Mesh has 478 points; fewer means a partial/failed detection. */
 const MIN_FACE_LANDMARKS = 400;
 /**
@@ -413,6 +413,7 @@ export function useEmotionDetection(options: {
     at: number;
     result: DetectionResult;
   } | null>(null);
+  const lastUiPublishAtRef = useRef(0);
   const emotionHistoryRef = useRef<EmotionLabel[]>([]);
   const lastSmoothedRef = useRef<EmotionLabel>("neutral");
   // Stable access to the latest telemetry provider without re-triggering
@@ -490,9 +491,7 @@ export function useEmotionDetection(options: {
     if (EMOTION_BACKEND === "blendshapes") {
       import("@mediapipe/tasks-vision")
         .then(async (vision) => {
-          const fileset = await vision.FilesetResolver.forVisionTasks(
-            MEDIAPIPE_WASM_PATH,
-          );
+          const fileset = await loadVisionFileset();
           const landmarker = await vision.FaceLandmarker.createFromOptions(
             fileset,
             {
@@ -744,27 +743,40 @@ export function useEmotionDetection(options: {
       lastSmoothedRef.current = smoothed;
 
       // The frame (with fusion notes attached) feeds both the marker overlay
-      // (via ref, read at rAF cadence) and the "why" card (via state). Use the
-      // stabilised label so the explanation always matches the header.
+      // (via ref, read at rAF cadence) and the "why" card (via state). The
+      // overlay already has the ref immediately; publish the React-visible
+      // copy at ~1 Hz so a busy board render never blocks camera sampling.
       if (result.frame) {
-        const frame: FaceFrame = {
+        latestFrameRef.current = {
           ...result.frame,
           emotion: smoothed,
           fusionNotes: fused.notes,
         };
-        latestFrameRef.current = frame;
-        setLatestFrame(frame);
       } else {
         latestFrameRef.current = null;
-        setLatestFrame(null);
       }
 
       setEmotion(smoothed);
-      setEmotionScores(fused.scores);
-      setEmotionTimeline((prev) => [
-        ...prev.slice(-(EMOTION_TIMELINE_LIMIT - 1)),
-        { emotion: smoothed, at: Date.now() },
-      ]);
+      setEmotionScores((previous) => {
+        if (!previous) return fused.scores;
+        for (const label of EMOTION_LABELS) {
+          if (Math.abs(previous[label] - fused.scores[label]) > 0.01) {
+            return fused.scores;
+          }
+        }
+        return previous;
+      });
+
+      if (now - lastUiPublishAtRef.current >= 1000) {
+        lastUiPublishAtRef.current = now;
+        startTransition(() => {
+          setLatestFrame(latestFrameRef.current);
+          setEmotionTimeline((prev) => [
+            ...prev.slice(-(EMOTION_TIMELINE_LIMIT - 1)),
+            { emotion: smoothed, at: Date.now() },
+          ]);
+        });
+      }
       emotionHistoryRef.current.push(smoothed);
       if (emotionHistoryRef.current.length > 7) {
         emotionHistoryRef.current.shift();

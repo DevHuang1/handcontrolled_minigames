@@ -4,6 +4,8 @@ import {
   RACE_MAX_SPEED,
   RACE_START_ANGLE,
   RACE_TRACK_HALF_WIDTH,
+  RACE_TRACK_RX,
+  RACE_TRACK_RZ,
   RACE_WALL_LIMIT,
   aiRaceControl,
   carFromSnapshot,
@@ -102,6 +104,16 @@ describe("racing rules", () => {
     expect(control.throttle).toBeGreaterThan(0.4);
     expect(control.steer).toBeLessThan(0);
     expect(control.at).toBe(1000);
+  });
+
+  it("builds a compound, varying-radius circuit", () => {
+    const scaleAt = (angle: number) => {
+      const center = trackCenter(angle);
+      return Math.hypot(center.x / RACE_TRACK_RX, center.z / RACE_TRACK_RZ);
+    };
+    expect(scaleAt(0)).toBeGreaterThan(1.02);
+    expect(Math.abs(scaleAt(Math.PI / 3) - scaleAt(0))).toBeGreaterThan(0.02);
+    expect(Math.hypot(trackTangent(0).x, trackTangent(0).z)).toBeCloseTo(1, 5);
   });
 
   it("lets the AI complete a three-lap race", () => {

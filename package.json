@@ -4,14 +4,16 @@
   "private": true,
   "scripts": {
     "predev": "node scripts/copy-mediapipe-wasm.mjs",
-    "dev": "next dev -p 3000 -H 0.0.0.0",
+    "dev": "node scripts/dev-watchdog.mjs",
     "prebuild": "node scripts/copy-mediapipe-wasm.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run lib",
+    "test:dev-watchdog": "node --check scripts/dev-watchdog.mjs",
     "test:e2e": "playwright test",
-    "benchmark:search": "vitest run scripts/benchmark-search.test.ts --reporter verbose"
+    "benchmark:search": "vitest run scripts/benchmark-search.test.ts --reporter verbose",
+    "build:glyph-wasm": "node scripts/build-glyph-wasm.mjs"
   },
   "dependencies": {
     "@heroui/dropdown": "^2.3.32",

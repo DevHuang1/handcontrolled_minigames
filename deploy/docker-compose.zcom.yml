@@ -1,0 +1,107 @@
+# Self-contained Docker stack for a Z.com / generic Linux VPS.
+#
+#   cp deploy/zcom.settings.example deploy/zcom.settings
+#   # edit DOMAIN, PUBLIC_ORIGIN and optional API keys
+#   docker compose -f deploy/docker-compose.zcom.yml \
+#     --env-file deploy/zcom.settings up -d --build
+#
+# Point the DNS A/AAAA record for DOMAIN at this server and allow inbound
+# 80/tcp + 443/tcp + 443/udp before the first boot. Caddy obtains TLS
+# automatically.
+
+name: sentio-zcom
+
+services:
+  sentio-backend:
+    build:
+      context: ..
+      dockerfile: Dockerfile.backend
+    restart: unless-stopped
+    env_file:
+      - ./zcom.settings
+    environment:
+      - BACKEND_CORS_ORIGINS=${PUBLIC_ORIGIN:-https://z.com}
+      - STOCKFISH_PATH=/backend/stockfish
+      - STOCKFISH_POOL_SIZE=${STOCKFISH_POOL_SIZE:-1}
+      - STOCKFISH_THREADS=${STOCKFISH_THREADS:-1}
+      - STOCKFISH_HASH_MB=${STOCKFISH_HASH_MB:-8}
+      - WHISPER_IDLE_UNLOAD_SECONDS=${WHISPER_IDLE_UNLOAD_SECONDS:-300}
+      - MALLOC_ARENA_MAX=2
+      - OMP_NUM_THREADS=${OMP_NUM_THREADS:-1}
+      - SAVE_RECORDINGS=${SAVE_RECORDINGS:-0}
+    expose:
+      - "8000"
+    mem_limit: ${BACKEND_MEMORY_LIMIT:-768m}
+    volumes:
+      - ../backend/models:/backend/models:ro
+      - ../backend/recordings:/backend/recordings
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  sentio-frontend:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_MULTIPLAYER_WS_URL: ${NEXT_PUBLIC_MULTIPLAYER_WS_URL:-}
+        NEXT_PUBLIC_EMOTION_BACKEND: ${NEXT_PUBLIC_EMOTION_BACKEND:-}
+    restart: unless-stopped
+    env_file:
+      - ./zcom.settings
+    environment:
+      - BOT_MOVE_API_URL=http://sentio-backend:8000/api/bot-move
+      - BACKEND_PROLOG_API_URL=http://sentio-backend:8000/api/prolog-advice
+      - BACKEND_TRANSCRIBE_URL=http://sentio-backend:8000/api/transcribe
+      - BACKEND_TTS_URL=http://sentio-backend:8000/tts
+      - NODE_OPTIONS=${NODE_OPTIONS:---max-old-space-size=512}
+    expose:
+      - "3000"
+    mem_limit: ${FRONTEND_MEMORY_LIMIT:-640m}
+    depends_on:
+      sentio-backend:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "wget",
+          "-qO-",
+          "http://127.0.0.1:3000/api/health",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      - DOMAIN=${DOMAIN:-z.com}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile.zcom:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      sentio-frontend:
+        condition: service_started
+      sentio-backend:
+        condition: service_started
+
+volumes:
+  caddy_data:
+  caddy_config:

@@ -12,6 +12,8 @@ import {
   createStudioFloorTexture,
 } from "@/lib/arenaEnvironment3D";
 import { createHuman, createRobot } from "@/lib/avatarModels3D";
+import { createAvatarPresence } from "@/lib/avatarPresence3D";
+import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
 import {
   PONG_BALL_RADIUS,
   PONG_PADDLE_HALF_WIDTH,
@@ -21,6 +23,7 @@ import {
   PONG_TABLE_Y,
   PONG_WIN_SCORE,
   opponentOf,
+  pongAiTargetX,
   type PongColor,
   type PongScores,
   type PongSnapshot,
@@ -157,8 +160,9 @@ export default function PingPongArena({
     camera.lookAt(0, 0.85, 0.35);
 
     let renderer: THREE.WebGLRenderer;
+    const quality = getRenderQuality(1.5);
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer = new THREE.WebGLRenderer({ antialias: quality.antialias });
     } catch {
       try {
         renderer = new THREE.WebGLRenderer({ antialias: false });
@@ -166,10 +170,10 @@ export default function PingPongArena({
         return;
       }
     }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(quality.pixelRatio);
     renderer.setSize(width, height);
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.enabled = quality.shadows;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     host.appendChild(renderer.domElement);
 
     const arenaEnv = createArenaEnvironment(scene, "pong", {
@@ -300,10 +304,11 @@ export default function PingPongArena({
     const oppShoulder = opponentAvatar.userData.shoulder as THREE.Object3D;
     const oppHand = opponentAvatar.userData.hand as THREE.Group;
     const oppArm = opponentAvatar.userData.armMesh as THREE.Mesh;
-    const oppIdle = opponentAvatar.userData.idle as {
-      head: THREE.Object3D;
-      torso: THREE.Object3D;
-    };
+    const opponentPresence = createAvatarPresence(opponentAvatar, {
+      seed: role === "practice" ? 2 : 7,
+      forward: role === "practice" ? 1 : -1,
+    });
+    const gaze = new THREE.Vector3();
     const oppArmUp = new THREE.Vector3(0, 1, 0);
     const oppArmDir = new THREE.Vector3();
     const oppHandLocal = new THREE.Vector3();
@@ -495,11 +500,14 @@ export default function PingPongArena({
     let animationFrame = 0;
     let disposed = false;
     let lastFrame = performance.now();
+    let lastRenderedAt = 0;
 
     function animate() {
       if (disposed) return;
       animationFrame = requestAnimationFrame(animate);
       const now = performance.now();
+      if (!shouldRenderFrame(lastRenderedAt, quality, now)) return;
+      lastRenderedAt = now;
       const dt = Math.min(0.05, Math.max(0.001, (now - lastFrame) / 1000));
       lastFrame = now;
 
@@ -531,18 +539,10 @@ export default function PingPongArena({
       }
 
       if (role === "practice") {
-        let aiTarget = 0;
-        if (ball.z < 0) {
-          if (ball.vz < 0) {
-            const plane = paddlePlane("b");
-            const travel = Math.max(0, (plane - ball.z) / ball.vz);
-            const predictedX = ball.x + ball.vx * travel;
-            aiTarget = clamp(predictedX * 0.92, -1.05, 1.05);
-          } else {
-            aiTarget = clamp(ball.x * 0.45, -0.8, 0.8);
-          }
-        }
-        aiX += clamp(aiTarget - aiX, -2.15 * dt, 2.15 * dt);
+        const aiTarget = pongAiTargetX(ball, paddlePlane("b"));
+        const aiSpeed =
+          3.3 + Math.min(1.5, Math.abs(ball.vx) * 0.38);
+        aiX += clamp(aiTarget - aiX, -aiSpeed * dt, aiSpeed * dt);
         remoteX = aiX;
       } else {
         remoteX = clamp(remotePaddleRef.current, -1.05, 1.05);
@@ -588,8 +588,8 @@ export default function PingPongArena({
 
       // Drive the 3D opponent avatar's stance, gaze, and paddle arm
       opponentAvatar.position.x += (remoteX * 0.65 - opponentAvatar.position.x) * (1 - Math.exp(-8 * dt));
-      oppIdle.head.rotation.y = clamp((ball.x - opponentAvatar.position.x) * 0.25 * localSign, -0.45, 0.45);
-      oppIdle.torso.rotation.z = Math.sin(now * 0.0022) * 0.02;
+      gaze.set(ball.x, ball.y, ball.z);
+      opponentPresence.update(now * 0.001, dt, { lookAt: gaze });
       oppHandLocal.set(remoteX, 1.02, -localSign * PONG_PADDLE_Z);
       opponentAvatar.worldToLocal(oppHandLocal);
       oppHand.position.lerp(oppHandLocal, 1 - Math.exp(-14 * dt));
@@ -677,6 +677,7 @@ export default function PingPongArena({
       floorTex?.dispose();
       renderer.domElement.remove();
       renderer.dispose();
+      renderer.forceContextLoss();
       scene.traverse((object) => {
         if (object instanceof THREE.Mesh) {
           object.geometry.dispose();

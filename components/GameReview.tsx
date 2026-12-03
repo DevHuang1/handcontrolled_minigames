@@ -892,7 +892,7 @@ export default function GameReview({
                   {rows.map((row) => (
                     <div
                       key={row.number}
-                      className="grid grid-cols-[2rem_1fr_1fr] items-center gap-1 rounded-md px-1 py-0.5 font-mono text-[11px]"
+                      className="cv-list-row grid grid-cols-[2rem_1fr_1fr] items-center gap-1 rounded-md px-1 py-0.5 font-mono text-[11px]"
                     >
                       <span className="text-zinc-600 light:text-stone-500">
                         {row.number}.

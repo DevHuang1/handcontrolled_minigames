@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  PONG_TABLE_HALF_WIDTH,
   PONG_WIN_SCORE,
   initialPongScores,
   matchWinner,
   opponentOf,
   parsePongSnapshot,
+  pongAiTargetX,
 } from "./pingPong";
 
 describe("pingPong helpers", () => {
@@ -33,5 +35,34 @@ describe("pingPong helpers", () => {
       parsePongSnapshot({ ...snapshot, ball: { x: "nope", y: 1, z: 2 } }),
     ).toBeNull();
     expect(parsePongSnapshot({ ...snapshot, server: "x" })).toBeNull();
+  });
+
+  it("predicts the incoming ball and ignores balls going out", () => {
+    const incoming = {
+      x: 0.2,
+      y: 1.1,
+      z: 1.4,
+      vx: 0.7,
+      vy: 0.2,
+      vz: -2.4,
+    };
+    const target = pongAiTargetX(incoming, -2.15);
+    expect(target).toBeGreaterThan(0.5);
+    expect(target).toBeLessThanOrEqual(1.05);
+
+    const outgoing = { ...incoming, vz: 2.4 };
+    expect(Math.abs(pongAiTargetX(outgoing, -2.15))).toBeLessThan(0.5);
+
+    const wide = {
+      x: 1.6,
+      y: 1.1,
+      z: 1.4,
+      vx: 2.2,
+      vy: 0,
+      vz: -2.4,
+    };
+    expect(Math.abs(pongAiTargetX(wide, -2.15))).toBeLessThan(
+      PONG_TABLE_HALF_WIDTH,
+    );
   });
 });

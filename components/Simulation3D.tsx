@@ -7,7 +7,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import GameInfo from "@/components/GameInfo";
-import { FilesetResolver, GestureRecognizer } from "@mediapipe/tasks-vision";
+import { GestureRecognizer } from "@mediapipe/tasks-vision";
 import { validateDropTarget } from "@/lib/dropValidation";
 import {
   DEFAULT_AVATAR_STYLES,
@@ -28,9 +28,10 @@ import {
   type LandmarkPoint,
 } from "@/lib/handGesture";
 import {
-  MEDIAPIPE_WASM_PATH,
   installMediaPipeConsoleFilter,
 } from "@/lib/mediapipe";
+import { loadVisionFileset } from "@/lib/mediapipeFileset";
+import { createVideoFrameScheduler } from "@/lib/videoFrameScheduler";
 import {
   createPrimaryHandSelector,
   palmCenter,
@@ -192,7 +193,7 @@ const HAND_VIDEO_HEIGHT = 480;
 const HAND_VIDEO_FPS = 20;
 // Two hands are enough to keep the active hand stable when the other one
 // enters the frame; each extra hand costs another gesture inference.
-const HAND_MAX_HANDS = 2;
+const HAND_MAX_HANDS = 1;
 // Infer on a budget instead of as fast as possible. 20 Hz is more than enough
 // for a hand cursor (the One Euro filter interpolates the gaps), and the
 // governor backs off further when inference is slow. The old 30 Hz target kept
@@ -2085,7 +2086,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
     let videoStream: MediaStream | null = null;
     let gestureRecognizer: GestureRecognizer | null = null;
     let grabbedPieceGroup: THREE.Group | null = null;
-    let detectTimer = 0;
+    const frameScheduler = createVideoFrameScheduler(() => videoRef.current);
     let cameraStartTimer = 0;
     let gesturesInitializing = false;
     // StrictMode mounts, cleans up and remounts this effect in development.
@@ -2125,9 +2126,9 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
       const constraintLadder: MediaStreamConstraints[] = [
         {
           video: {
-            width: { ideal: HAND_VIDEO_WIDTH },
-            height: { ideal: HAND_VIDEO_HEIGHT },
-            frameRate: { ideal: HAND_VIDEO_FPS },
+            width: { ideal: isLowPowerDevice ? 480 : HAND_VIDEO_WIDTH },
+            height: { ideal: isLowPowerDevice ? 360 : HAND_VIDEO_HEIGHT },
+            frameRate: { ideal: isLowPowerDevice ? 15 : HAND_VIDEO_FPS },
             facingMode: "user",
           },
           audio: false,
@@ -2199,9 +2200,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
       if (disposed || gesturesInitializing) return;
       gesturesInitializing = true;
       try {
-        const fileset = await FilesetResolver.forVisionTasks(
-          MEDIAPIPE_WASM_PATH,
-        );
+        const fileset = await loadVisionFileset();
         if (disposed) return;
 
         const options = (delegate: "GPU" | "CPU") => ({
@@ -2253,8 +2252,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
 
         function scheduleNext(delayMs: number) {
           if (disposed) return;
-          window.clearTimeout(detectTimer);
-          detectTimer = window.setTimeout(detect, Math.max(16, delayMs));
+          frameScheduler.schedule(detect, Math.max(16, delayMs));
         }
 
         async function fallbackToCpu() {
@@ -3386,10 +3384,11 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
     const interactionLightOrigin = new THREE.Vector3(0, 1.7, 0);
     setStatusMessage("Entering 3D Mode — Morphing 2D board to 3D arena...");
 
-    // Render at most ~60 fps. ProMotion Macs otherwise render this scene at
-    // 120 fps, doubling CPU-side draw-call and React/Three work for no visible
-    // benefit. The accumulator keeps the cap accurate on 60/75/90/120/144 Hz.
-    const RENDER_BUDGET_MS = 1000 / 60;
+    // Render at most ~60 fps on normal devices and 30 fps on low-power
+    // machines. ProMotion Macs otherwise render this scene at 120 fps,
+    // doubling CPU-side draw-call and React/Three work for no visible benefit.
+    // The accumulator keeps the cap accurate on 60/75/90/120/144 Hz.
+    const RENDER_BUDGET_MS = isLowPowerDevice ? 1000 / 30 : 1000 / 60;
     let renderAccumulatorMs = RENDER_BUDGET_MS;
     let lastFrameRequestAt = performance.now();
     function animate(now = performance.now()) {
@@ -3404,6 +3403,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
         renderAccumulatorMs - RENDER_BUDGET_MS,
         RENDER_BUDGET_MS,
       );
+      if (document.visibilityState === "hidden") return;
 
       const deltaSeconds = Math.min(0.05, Math.max(0.001, (now - previousFrameTime) / 1000));
       previousFrameTime = now;
@@ -4246,8 +4246,7 @@ robotDir.subVectors(robotHand.position, robotShoulder.position);
       cancelAnimationFrame(animRef.current);
       window.clearTimeout(cameraStartTimer);
       cameraStartTimer = 0;
-      window.clearTimeout(detectTimer);
-      detectTimer = 0;
+      frameScheduler.dispose();
       gestureRecognizer?.close();
       gestureRecognizer = null;
       resizeObserver.disconnect();

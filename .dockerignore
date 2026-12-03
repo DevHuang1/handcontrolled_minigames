@@ -6,6 +6,7 @@ __pycache__/
 .DS_Store
 .env
 .env.*
+deploy/*.settings
 .git
 .gitignore
 
@@ -17,6 +18,8 @@ tmp/
 test-results/
 playwright-report/
 public/mediapipe/
+public/wasm/
+rust/**/target/
 backend/models/
 backend/recordings/
 backend/lib/

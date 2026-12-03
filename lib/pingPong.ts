@@ -27,6 +27,45 @@ export const PONG_PADDLE_HALF_WIDTH = 0.5;
 export const PONG_BALL_RADIUS = 0.06;
 export const PONG_TABLE_Y = 0.75;
 
+export type PongBallState = {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+};
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+/**
+ * Where the AI paddle should meet an incoming ball. The table bounce changes
+ * vertical velocity but not the horizontal line, so projecting x at the paddle
+ * plane is accurate even before the ball reaches the net.
+ */
+export function pongAiTargetX(
+  ball: PongBallState,
+  planeZ: number,
+  paddleHalfWidth = 1.05,
+): number {
+  if (ball.vz >= -0.01) {
+    return clamp(ball.x * 0.3, -paddleHalfWidth * 0.8, paddleHalfWidth * 0.8);
+  }
+  const travel = (planeZ - ball.z) / ball.vz;
+  if (travel < 0 || travel > 3.2) {
+    return clamp(ball.x * 0.35, -paddleHalfWidth * 0.8, paddleHalfWidth * 0.8);
+  }
+  const predictedX = ball.x + ball.vx * travel;
+  if (Math.abs(predictedX) > PONG_TABLE_HALF_WIDTH + 0.35) {
+    // Let an out ball go and reset toward the middle instead of chasing it.
+    return clamp(ball.x * 0.2, -paddleHalfWidth * 0.6, paddleHalfWidth * 0.6);
+  }
+  return clamp(predictedX, -paddleHalfWidth, paddleHalfWidth);
+}
+
+
 export function initialPongScores(): PongScores {
   return { w: 0, b: 0 };
 }

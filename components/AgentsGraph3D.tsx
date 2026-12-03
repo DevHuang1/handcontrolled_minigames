@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
+import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
 import type { MinimaxSearchNode, MinimaxTrace } from "@/lib/minimax";
 import type { MctsSearchNode } from "@/lib/mcts";
 import { AgentStrategy, AgentTrace } from "@/lib/agents";
@@ -395,12 +396,13 @@ export default function AgentsGraph3D({
     const camera = new THREE.PerspectiveCamera(44, 1, 0.1, 200);
     camera.position.set(0, 2.4, 42);
     camera.lookAt(0, 0, 0);
+    const quality = getRenderQuality(1.5);
     const renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: quality.antialias,
       alpha: true,
       powerPreference: "high-performance",
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    renderer.setPixelRatio(quality.pixelRatio);
     renderer.setClearAlpha(0);
     container.appendChild(renderer.domElement);
     const ambient = new THREE.AmbientLight(0x9fb9ff, 1.1);
@@ -538,8 +540,11 @@ export default function AgentsGraph3D({
 
     let frame = 0;
     let previous = performance.now();
+    let lastRenderedAt = 0;
     const animate = (now: number) => {
       frame = requestAnimationFrame(animate);
+      if (!shouldRenderFrame(lastRenderedAt, quality, now)) return;
+      lastRenderedAt = now;
       const delta = Math.min(0.05, Math.max(0.001, (now - previous) / 1000));
       previous = now;
       const kOrbit = Math.min(1, delta * 8);
@@ -664,8 +669,17 @@ export default function AgentsGraph3D({
       cameraPanRef.current = null;
       lastFramedAgentsRef.current = null;
       renderer.domElement.remove();
+      renderer.dispose();
+      renderer.forceContextLoss();
       graphGroup.traverse((object) => {
-        if (!(object instanceof THREE.Mesh || object instanceof THREE.Points))
+        if (
+          !(
+            object instanceof THREE.Mesh ||
+            object instanceof THREE.Line ||
+            object instanceof THREE.LineSegments ||
+            object instanceof THREE.Points
+          )
+        )
           return;
         object.geometry.dispose();
         const material = object.material;

@@ -29,6 +29,48 @@ export const BAD_RACKET_Z = 2.2;
 export const BAD_RACKET_HALF = 0.6;
 export const BAD_SHUTTLE_FLOOR = 0.12;
 
+export type BadShuttleState = {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+};
+
+/**
+ * Simulates the shuttle's gravity and drag forward to the AI racket plane.
+ * Returns null when it will hit the floor or net first, so the AI can reset
+ * instead of chasing an unreachable shuttle.
+ */
+export function badmintonAiTarget(
+  shuttle: BadShuttleState,
+  planeZ: number,
+): { x: number; y: number } | null {
+  if (shuttle.vz >= -0.01) return null;
+  let { x, y, z, vx, vy, vz } = shuttle;
+  const dt = 1 / 120;
+  for (let step = 0; step < 360; step += 1) {
+    const previousZ = z;
+    vy -= 7.2 * dt;
+    const speed = Math.hypot(vx, vy, vz);
+    const drag = 1 / (1 + 0.085 * speed * dt);
+    vx *= drag;
+    vy *= drag;
+    vz *= drag;
+    x += vx * dt;
+    y += vy * dt;
+    z += vz * dt;
+    if (previousZ > 0 && z <= 0 && y < BAD_NET_HEIGHT) return null;
+    if (y <= BAD_SHUTTLE_FLOOR) return null;
+    if (vz < 0 && z <= planeZ) {
+      return { x, y };
+    }
+  }
+  return null;
+}
+
+
 export function initialBadScores(): BadScores {
   return { w: 0, b: 0 };
 }

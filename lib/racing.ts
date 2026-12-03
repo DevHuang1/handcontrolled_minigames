@@ -58,7 +58,7 @@ export type RaceSnapshot = {
 export const RACE_LAPS = 3;
 export const RACE_WIN_LAPS = RACE_LAPS;
 export const RACE_MAX_SPEED = 25;
-export const RACE_AI_MAX_SPEED = 20.5;
+export const RACE_AI_MAX_SPEED = 23.2;
 export const RACE_ACCEL = 16;
 export const RACE_BRAKE = 30;
 export const RACE_DRAG = 0.52;
@@ -87,23 +87,62 @@ function normalizeAngle(value: number): number {
   return angle;
 }
 
+/**
+ * A compound, three-lobed circuit instead of a plain oval. The radius varies
+ * smoothly with the track angle, adding long sweepers, tighter entries and a
+ * couple of chicane-like direction changes while keeping a single non-crossing
+ * loop for progress tracking.
+ */
+function trackRadiusScale(angle: number): number {
+  return (
+    1 +
+    0.13 * Math.cos(angle * 3 + 0.6) +
+    0.055 * Math.sin(angle * 2 - 0.4)
+  );
+}
+
+function trackRadiusScaleDerivative(angle: number): number {
+  return (
+    -0.39 * Math.sin(angle * 3 + 0.6) +
+    0.11 * Math.cos(angle * 2 - 0.4)
+  );
+}
+
 export function raceOpponent(color: RaceColor): RaceColor {
   return color === "w" ? "b" : "w";
 }
 
 export function trackCenter(angle: number): { x: number; z: number } {
+  const radius = trackRadiusScale(angle);
   return {
-    x: Math.cos(angle) * RACE_TRACK_RX,
-    z: Math.sin(angle) * RACE_TRACK_RZ,
+    x: Math.cos(angle) * RACE_TRACK_RX * radius,
+    z: Math.sin(angle) * RACE_TRACK_RZ * radius,
   };
 }
 
 export function trackTangent(angle: number): { x: number; z: number } {
-  const x = -Math.sin(angle) * RACE_TRACK_RX;
-  const z = Math.cos(angle) * RACE_TRACK_RZ;
+  const radius = trackRadiusScale(angle);
+  const derivative = trackRadiusScaleDerivative(angle);
+  const cosine = Math.cos(angle);
+  const sine = Math.sin(angle);
+  const x = RACE_TRACK_RX * (cosine * derivative - sine * radius);
+  const z = RACE_TRACK_RZ * (sine * derivative + cosine * radius);
   const length = Math.hypot(x, z) || 1;
   return { x: x / length, z: z / length };
 }
+
+/** Approximate heading (radians) of the centerline tangent at an angle. */
+function trackHeading(angle: number): number {
+  const tangent = trackTangent(angle);
+  return Math.atan2(tangent.x, tangent.z);
+}
+
+/** Signed heading change per track-angle unit, used for corner speed control. */
+function trackCurvature(angle: number): number {
+  const step = 0.06;
+  return normalizeAngle(trackHeading(angle + step) - trackHeading(angle - step)) / (step * 2);
+}
+
 
 export function trackAngleAt(x: number, z: number): number {
   return Math.atan2(z / RACE_TRACK_RZ, x / RACE_TRACK_RX);
@@ -272,15 +311,39 @@ export function aiRaceControl(
   now: number,
   maxSpeed = RACE_AI_MAX_SPEED,
 ): RaceControl {
-  const lookAhead = 0.14 + Math.min(car.speed, maxSpeed) * 0.012;
-  const target = trackCenter(car.angle + lookAhead);
-  const desired = Math.atan2(target.x - car.x, target.z - car.z);
+  const speed = Math.min(car.speed, maxSpeed);
+  const lookAhead = 0.32 + speed * 0.018;
+  const targetAngle = car.angle + lookAhead;
+  const center = trackCenter(targetAngle);
+  const tangent = trackTangent(targetAngle);
+  const curvature = trackCurvature(targetAngle);
+  const normal = { x: tangent.z, z: -tangent.x };
+  // Aim slightly inside long corners, but stay on the road.
+  const lineOffset = clamp(
+    -Math.sign(curvature) * Math.abs(curvature) * 3.8,
+    -RACE_TRACK_HALF_WIDTH * 0.32,
+    RACE_TRACK_HALF_WIDTH * 0.32,
+  );
+  const targetX = center.x + normal.x * lineOffset;
+  const targetZ = center.z + normal.z * lineOffset;
+  const desired = Math.atan2(targetX - car.x, targetZ - car.z);
   const difference = normalizeAngle(desired - car.heading);
+
+  // Slow for tight corners instead of ploughing straight through them.
+  const lateralGrip = 10.5;
+  const cornerSpeed = Math.sqrt(
+    lateralGrip / Math.max(0.18, Math.abs(curvature)),
+  );
+  const targetSpeed = Math.min(maxSpeed, cornerSpeed + 3.2);
+  const throttle = car.speed < targetSpeed ? 1 : 0.2;
+  const brake =
+    car.speed > targetSpeed + 2.6 ||
+    (Math.abs(difference) > 0.42 && car.speed > targetSpeed * 0.72);
+
   return {
-    steer: clamp(difference * 1.9, -1, 1),
-    throttle: car.speed < maxSpeed ? 1 : 0.55,
-    brake:
-      Math.abs(difference) > 0.55 && car.speed > maxSpeed * 0.62,
+    steer: clamp(difference * 2.6, -1, 1),
+    throttle,
+    brake,
     at: now,
   };
 }

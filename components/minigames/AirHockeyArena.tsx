@@ -12,6 +12,8 @@ import {
   createStudioFloorTexture,
 } from "@/lib/arenaEnvironment3D";
 import { createHuman, createRobot } from "@/lib/avatarModels3D";
+import { createAvatarPresence } from "@/lib/avatarPresence3D";
+import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
 import {
   AIR_GOAL_HALF_WIDTH,
   AIR_MALLET_MAX_Z,
@@ -148,8 +150,9 @@ export default function AirHockeyArena({
     camera.lookAt(0, 0.4, 0);
 
     let renderer: THREE.WebGLRenderer;
+    const quality = getRenderQuality(1.5);
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer = new THREE.WebGLRenderer({ antialias: quality.antialias });
     } catch {
       try {
         renderer = new THREE.WebGLRenderer({ antialias: false });
@@ -157,10 +160,10 @@ export default function AirHockeyArena({
         return;
       }
     }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(quality.pixelRatio);
     renderer.setSize(width, height);
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.enabled = quality.shadows;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     host.appendChild(renderer.domElement);
 
     const arenaEnv = createArenaEnvironment(scene, "airHockey", {
@@ -311,10 +314,11 @@ export default function AirHockeyArena({
     const oppShoulder = opponentAvatar.userData.shoulder as THREE.Object3D;
     const oppHand = opponentAvatar.userData.hand as THREE.Group;
     const oppArm = opponentAvatar.userData.armMesh as THREE.Mesh;
-    const oppIdle = opponentAvatar.userData.idle as {
-      head: THREE.Object3D;
-      torso: THREE.Object3D;
-    };
+    const opponentPresence = createAvatarPresence(opponentAvatar, {
+      seed: role === "practice" ? 4 : 8,
+      forward: role === "practice" ? 1 : -1,
+    });
+    const gaze = new THREE.Vector3();
     const oppArmUp = new THREE.Vector3(0, 1, 0);
     const oppArmDir = new THREE.Vector3();
     const oppHandLocal = new THREE.Vector3();
@@ -472,11 +476,14 @@ export default function AirHockeyArena({
     let animationFrame = 0;
     let disposed = false;
     let lastFrame = performance.now();
+    let lastRenderedAt = 0;
 
     function animate() {
       if (disposed) return;
       animationFrame = requestAnimationFrame(animate);
       const now = performance.now();
+      if (!shouldRenderFrame(lastRenderedAt, quality, now)) return;
+      lastRenderedAt = now;
       const dt = Math.min(0.04, Math.max(0.001, (now - lastFrame) / 1000));
       lastFrame = now;
 
@@ -600,8 +607,8 @@ export default function AirHockeyArena({
 
       // Drive the 3D opponent avatar's stance, gaze, and mallet arm
       opponentAvatar.position.x += (remotePos.x * 0.55 - opponentAvatar.position.x) * (1 - Math.exp(-8 * dt));
-      oppIdle.head.rotation.y = clamp((puckState.x - opponentAvatar.position.x) * 0.3 * localSign, -0.45, 0.45);
-      oppIdle.torso.rotation.z = Math.sin(now * 0.002) * 0.018;
+      gaze.set(puckState.x, tableY + 0.1, puckState.z);
+      opponentPresence.update(now * 0.001, dt, { lookAt: gaze });
       oppHandLocal.set(remotePos.x, tableY + 0.24, remotePos.z);
       opponentAvatar.worldToLocal(oppHandLocal);
       oppHand.position.lerp(oppHandLocal, 1 - Math.exp(-14 * dt));
@@ -670,6 +677,7 @@ export default function AirHockeyArena({
       floorTex?.dispose();
       renderer.domElement.remove();
       renderer.dispose();
+      renderer.forceContextLoss();
       scene.traverse((object) => {
         if (object instanceof THREE.Mesh) {
           object.geometry.dispose();

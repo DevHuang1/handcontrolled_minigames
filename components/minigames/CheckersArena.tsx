@@ -12,6 +12,7 @@ import {
   createStudioFloorTexture,
   createWoodGrainTexture,
 } from "@/lib/arenaEnvironment3D";
+import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
 import {
   countPieces,
   findMoveForDrop,
@@ -143,9 +144,10 @@ export default function CheckersArena({
     placeCamera();
 
     let renderer: THREE.WebGLRenderer;
+    const quality = getRenderQuality(1.5);
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: true,
+        antialias: quality.antialias,
         powerPreference: "high-performance",
       });
     } catch {
@@ -155,10 +157,10 @@ export default function CheckersArena({
         return;
       }
     }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(quality.pixelRatio);
     renderer.setSize(width, height);
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.enabled = quality.shadows;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     container.appendChild(renderer.domElement);
 
     const arenaEnv = createArenaEnvironment(scene, "checkers", {
@@ -557,11 +559,14 @@ export default function CheckersArena({
     let animationFrame = 0;
     let disposed = false;
     let lastFrameAt = performance.now();
+    let lastRenderedAt = 0;
 
     function animate() {
       if (disposed) return;
       animationFrame = requestAnimationFrame(animate);
       const now = performance.now();
+      if (!shouldRenderFrame(lastRenderedAt, quality, now)) return;
+      lastRenderedAt = now;
       const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameAt) / 1000));
       lastFrameAt = now;
       arenaEnv.update(dt, now * 0.001);
@@ -679,6 +684,7 @@ export default function CheckersArena({
       frameWoodTex?.dispose();
       renderer.domElement.remove();
       renderer.dispose();
+      renderer.forceContextLoss();
       for (const material of [
         lightSquare,
         darkSquareMat,

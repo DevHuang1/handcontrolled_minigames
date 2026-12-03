@@ -1,0 +1,166 @@
+import { NextResponse } from "next/server";
+
+export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+
+type RelayInput = {
+  steer: number;
+  throttle: number;
+  brake: boolean;
+};
+
+type RelayRoom = {
+  hostSeenAt: number;
+  phoneSeenAt: number;
+  input: RelayInput;
+  inputAt: number;
+  updatedAt: number;
+};
+
+const ROOM_CODE = /^[A-Z0-9]{4,10}$/;
+const ROOM_TTL_MS = 120_000;
+const PHONE_TIMEOUT_MS = 2_500;
+const MAX_ROOMS = 80;
+const NO_STORE = { "Cache-Control": "no-store" };
+
+const store = globalThis as typeof globalThis & {
+  __raceRelayRooms?: Map<string, RelayRoom>;
+};
+const rooms = (store.__raceRelayRooms ??= new Map<string, RelayRoom>());
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function normalizeRoom(raw: unknown): string | null {
+  const room = String(raw ?? "").trim().toUpperCase();
+  return ROOM_CODE.test(room) ? room : null;
+}
+
+function sanitizeInput(raw: unknown): RelayInput {
+  const value =
+    raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const steer = Number(value.steer);
+  const throttle = Number(value.throttle);
+  return {
+    steer: Number.isFinite(steer) ? clamp(steer, -1, 1) : 0,
+    throttle: Number.isFinite(throttle) ? clamp(throttle, 0, 1) : 0,
+    brake: value.brake === true,
+  };
+}
+
+function cleanup(now: number): void {
+  for (const [code, room] of rooms) {
+    if (now - room.updatedAt > ROOM_TTL_MS) rooms.delete(code);
+  }
+  while (rooms.size > MAX_ROOMS) {
+    const oldest = rooms.keys().next().value;
+    if (typeof oldest !== "string") break;
+    rooms.delete(oldest);
+  }
+}
+
+function ensureRoom(code: string, now: number): RelayRoom {
+  let room = rooms.get(code);
+  if (!room) {
+    room = {
+      hostSeenAt: 0,
+      phoneSeenAt: 0,
+      input: { steer: 0, throttle: 0, brake: false },
+      inputAt: 0,
+      updatedAt: now,
+    };
+    rooms.set(code, room);
+  }
+  room.updatedAt = now;
+  return room;
+}
+
+/**
+ * Tiny same-origin relay for the solo/practice phone wheel.
+ *
+ * Split-screen and online racing still use the authoritative multiplayer
+ * WebSocket server. Solo practice should not require that backend just to turn
+ * a phone into a steering wheel, so the host polls this in-memory room and the
+ * phone posts controls at ~20 Hz.
+ */
+export async function GET(request: Request) {
+  const url = new URL(request.url);
+  const roomCode = normalizeRoom(url.searchParams.get("room"));
+  const role = url.searchParams.get("role") === "phone" ? "phone" : "host";
+  if (!roomCode) {
+    return NextResponse.json(
+      { error: "Invalid room code." },
+      { status: 400, headers: NO_STORE },
+    );
+  }
+
+  const now = Date.now();
+  cleanup(now);
+  const room = ensureRoom(roomCode, now);
+  if (role === "phone") {
+    room.phoneSeenAt = now;
+    return NextResponse.json(
+      {
+        ok: true,
+        hostConnected: now - room.hostSeenAt <= PHONE_TIMEOUT_MS,
+      },
+      { headers: NO_STORE },
+    );
+  }
+
+  room.hostSeenAt = now;
+  const phoneConnected = now - room.phoneSeenAt <= PHONE_TIMEOUT_MS;
+  if (!phoneConnected) room.input = { steer: 0, throttle: 0, brake: false };
+  return NextResponse.json(
+    {
+      ok: true,
+      phoneConnected,
+      input: phoneConnected ? room.input : null,
+    },
+    { headers: NO_STORE },
+  );
+}
+
+export async function POST(request: Request) {
+  let payload: unknown;
+  try {
+    payload = await request.json();
+  } catch {
+    return NextResponse.json(
+      { error: "Invalid JSON." },
+      { status: 400, headers: NO_STORE },
+    );
+  }
+  const value =
+    payload && typeof payload === "object"
+      ? (payload as Record<string, unknown>)
+      : {};
+  const roomCode = normalizeRoom(value.room);
+  if (!roomCode) {
+    return NextResponse.json(
+      { error: "Invalid room code." },
+      { status: 400, headers: NO_STORE },
+    );
+  }
+
+  const now = Date.now();
+  cleanup(now);
+  const room = ensureRoom(roomCode, now);
+  const role = value.role === "host" ? "host" : "phone";
+  if (role === "host") {
+    room.hostSeenAt = now;
+  } else {
+    room.phoneSeenAt = now;
+    room.input = sanitizeInput(value.input);
+    room.inputAt = now;
+  }
+  return NextResponse.json(
+    {
+      ok: true,
+      hostConnected: now - room.hostSeenAt <= PHONE_TIMEOUT_MS,
+      phoneConnected: now - room.phoneSeenAt <= PHONE_TIMEOUT_MS,
+    },
+    { headers: NO_STORE },
+  );
+}

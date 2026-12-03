@@ -9,6 +9,7 @@ import OpponentCam from "@/components/OpponentCam";
 import { useHandTracker } from "@/hooks/useHandTracker";
 import { createArenaEnvironment } from "@/lib/arenaEnvironment3D";
 import { createHuman, createRobot } from "@/lib/avatarModels3D";
+import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
 import {
   BAD_COURT_HALF_LENGTH,
   BAD_COURT_HALF_WIDTH,
@@ -18,6 +19,7 @@ import {
   BAD_SHUTTLE_FLOOR,
   BAD_WIN_SCORE,
   badOpponent,
+  badmintonAiTarget,
   type BadColor,
   type BadRacket,
   type BadScores,
@@ -168,8 +170,9 @@ export default function BadmintonArena({
     placeCamera();
 
     let renderer: THREE.WebGLRenderer;
+    const quality = getRenderQuality(1.5);
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer = new THREE.WebGLRenderer({ antialias: quality.antialias });
     } catch {
       try {
         renderer = new THREE.WebGLRenderer({ antialias: false });
@@ -177,10 +180,10 @@ export default function BadmintonArena({
         return;
       }
     }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(quality.pixelRatio);
     renderer.setSize(width, height);
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.enabled = quality.shadows;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     host.appendChild(renderer.domElement);
 
     const arenaEnv = createArenaEnvironment(scene, "badminton", {
@@ -495,11 +498,14 @@ export default function BadmintonArena({
     let animationFrame = 0;
     let disposed = false;
     let lastFrame = performance.now();
+    let lastRenderedAt = 0;
 
     function animate() {
       if (disposed) return;
       animationFrame = requestAnimationFrame(animate);
       const now = performance.now();
+      if (!shouldRenderFrame(lastRenderedAt, quality, now)) return;
+      lastRenderedAt = now;
       const dt = Math.min(0.04, Math.max(0.001, (now - lastFrame) / 1000));
       lastFrame = now;
 
@@ -527,28 +533,17 @@ export default function BadmintonArena({
       previousLocal = { ...localRacketPos };
 
       if (role === "practice") {
-        const onBlack = currentShuttle.z < 0;
+        const aiPlaneZ = playerColor === "w" ? -BAD_RACKET_Z : BAD_RACKET_Z;
+        const intercept = badmintonAiTarget(currentShuttle, aiPlaneZ);
         let targetX = 0;
-        let targetY = 1.5;
-        if (onBlack) {
-          if (currentShuttle.vz < 0) {
-            const travel = Math.max(
-              0,
-              (-BAD_RACKET_Z - currentShuttle.z) /
-                Math.min(-0.01, currentShuttle.vz),
-            );
-            const predictedX = currentShuttle.x + currentShuttle.vx * travel;
-            const predictedY =
-              currentShuttle.y +
-              currentShuttle.vy * travel -
-              0.5 * 7.2 * travel * travel;
-            targetX = clamp(predictedX * 0.95, -0.9, 0.9);
-            targetY = clamp(predictedY, 0.8, 2.5);
-          } else {
-            targetX = clamp(currentShuttle.x * 0.4, -0.7, 0.7);
-          }
+        let targetY = 1.45;
+        if (intercept) {
+          targetX = clamp(intercept.x, -0.9, 0.9);
+          targetY = clamp(intercept.y, 0.8, 2.5);
         }
-        const aiSpeed = 2.6;
+        const aiSpeed =
+          3.35 +
+          Math.min(1.15, Math.hypot(currentShuttle.vx, currentShuttle.vy) * 0.14);
         ai.x += clamp(targetX - ai.x, -aiSpeed * dt, aiSpeed * dt);
         ai.y += clamp(targetY - ai.y, -aiSpeed * dt, aiSpeed * dt);
         remoteRacketPos = { ...ai };
@@ -704,6 +699,7 @@ export default function BadmintonArena({
       arenaEnv.dispose();
       renderer.domElement.remove();
       renderer.dispose();
+      renderer.forceContextLoss();
       shuttleShadow.geometry.dispose();
       (shuttleShadow.material as THREE.Material).dispose();
       scene.traverse((object) => {

@@ -127,10 +127,16 @@ export default function FaceOverlayCanvas({
 
     let rafId = 0;
     let lastDrawnAt = -1;
-    const draw = () => {
+    let lastCheckAt = 0;
+    const draw = (now = performance.now()) => {
       rafId = requestAnimationFrame(draw);
+      // Emotion samples arrive at ~4 Hz; redrawing the landmark overlay at
+      // 10 Hz is plenty and avoids burning a full display-refresh canvas
+      // frame for an unchanged snapshot.
+      if (now - lastCheckAt < 100) return;
+      lastCheckAt = now;
       const rect = canvas.getBoundingClientRect();
-      const dpr = window.devicePixelRatio || 1;
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       const w = Math.round(rect.width * dpr);
       const h = Math.round(rect.height * dpr);
       if (canvas.width !== w || canvas.height !== h) {

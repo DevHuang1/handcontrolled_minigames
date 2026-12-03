@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
+import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
 
 function lerp(a: number, b: number, t: number) {
   return a + (b - a) * t;
@@ -142,13 +143,14 @@ export default function LandingWebGL() {
     ).matches;
 
     // --- Renderer ---
+    const quality = getRenderQuality(1.5);
     const renderer = new THREE.WebGLRenderer({
       canvas,
       alpha: true,
-      antialias: !isMobile,
+      antialias: quality.antialias,
       powerPreference: "high-performance",
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(quality.pixelRatio);
 
     const w = window.innerWidth;
     const h = window.innerHeight;
@@ -321,11 +323,26 @@ export default function LandingWebGL() {
 
     // --- Render loop ---
     let rafId = 0;
+    let lastRenderedAt = 0;
+    let pageVisible = true;
     let baseCameraY = 4;
     let baseCameraZ = 10;
 
+    const visibilityObserver = new IntersectionObserver(
+      ([entry]) => {
+        pageVisible = entry?.isIntersecting ?? true;
+      },
+      { rootMargin: "120px" },
+    );
+    if (canvas.parentElement) visibilityObserver.observe(canvas.parentElement);
+
     function tick() {
       rafId = requestAnimationFrame(tick);
+      const now = performance.now();
+      if (!pageVisible || !shouldRenderFrame(lastRenderedAt, quality, now)) {
+        return;
+      }
+      lastRenderedAt = now;
 
       if (!reducedMotion) {
         const t = clamp(scrollY / (maxScroll * 0.4), 0, 1);
@@ -396,13 +413,20 @@ export default function LandingWebGL() {
       window.removeEventListener("mousemove", onMouseMove);
       window.removeEventListener("resize", onResize);
       resizeObs.disconnect();
+      visibilityObserver.disconnect();
       renderer.dispose();
+      renderer.forceContextLoss();
       tileGeo.dispose();
       edgeGeo.dispose();
       particleGeo.dispose();
       particleMat.dispose();
       scene.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
+        if (
+          obj instanceof THREE.Mesh ||
+          obj instanceof THREE.Line ||
+          obj instanceof THREE.LineSegments ||
+          obj instanceof THREE.Points
+        ) {
           obj.geometry.dispose();
           if (Array.isArray(obj.material)) {
             obj.material.forEach((m) => m.dispose());
