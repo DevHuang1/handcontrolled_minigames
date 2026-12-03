@@ -633,8 +633,8 @@ export function stepRaceCar(
   maxSpeed = RACE_MAX_SPEED,
   trackId: RaceTrackId = DEFAULT_RACE_TRACK,
   handling: { accelMul?: number; steerMul?: number } = {},
-): void {
-  if (car.finished) return;
+): number {
+  if (car.finished) return 0;
   const track = getCompiledTrack(trackId);
   const throttle = clamp(control.throttle, 0, 1);
   const steer = clamp(control.steer, -1, 1);
@@ -654,6 +654,7 @@ export function stepRaceCar(
   car.x += Math.sin(car.heading) * car.speed * dt;
   car.z += Math.cos(car.heading) * car.speed * dt;
 
+  let wallHit = 0;
   const proj = projectOntoTrack(car.x, car.z, trackId, car.angle);
   if (proj.offset > track.wallLimit) {
     const dx = car.x - proj.cx;
@@ -670,6 +671,7 @@ export function stepRaceCar(
     const forwardZ = Math.cos(car.heading);
     const outward = forwardX * nx + forwardZ * nz;
     if (outward > 0.02) {
+      wallHit = clamp((car.speed / Math.max(1, maxSpeed)) * (0.35 + outward), 0.15, 1);
       // Reflect the outward component with a little restitution so shallow hits
       // scrape along the barrier and head-on hits bounce clear of it. The
       // along-wall component is preserved, so the car keeps its momentum and
@@ -698,17 +700,18 @@ export function stepRaceCar(
     car.finished = true;
     car.finishAt = car.finishAt ?? performance.now();
   }
+  return wallHit;
 }
 
 export function resolveCarCollision(
   a: RaceCarState,
   b: RaceCarState,
-): void {
+): number {
   const dx = b.x - a.x;
   const dz = b.z - a.z;
   const distance = Math.hypot(dx, dz);
   const minimum = RACE_CAR_LENGTH * 1.05;
-  if (distance >= minimum) return;
+  if (distance >= minimum) return 0;
   const nx = distance > 1e-6 ? dx / distance : 1;
   const nz = distance > 1e-6 ? dz / distance : 0;
   const push = (minimum - distance) * 0.5;
@@ -717,8 +720,10 @@ export function resolveCarCollision(
   b.x += nx * push;
   b.z += nz * push;
   const average = (a.speed + b.speed) * 0.5;
+  const impact = clamp(average / RACE_MAX_SPEED, 0.2, 1);
   a.speed = Math.min(a.speed, average * 0.82);
   b.speed = Math.min(b.speed, average * 0.82);
+  return impact;
 }
 
 export function aiRaceControl(

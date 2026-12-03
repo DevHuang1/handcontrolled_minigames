@@ -2,6 +2,11 @@
 
 import { useEffect } from "react";
 import { Button } from "@/components/ui/button";
+import {
+  playGameDrawSound,
+  playGameLoseSound,
+  playGameWinSound,
+} from "@/lib/audio";
 
 export interface GameOverOverlayProps {
   resultText: string;
@@ -58,6 +63,12 @@ export default function GameOverOverlay({
             title: "text-zinc-200 light:text-stone-800",
             copy: "Game over. Want to play another?",
           };
+
+  useEffect(() => {
+    if (isWin) playGameWinSound();
+    else if (isDraw) playGameDrawSound();
+    else if (isLoss || isResign) playGameLoseSound();
+  }, [isWin, isDraw, isLoss, isResign]);
 
   useEffect(() => {
     if (!onDismiss) return;

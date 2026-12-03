@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import MultiplayerLobby from "@/components/MultiplayerLobby";
 import AirHockeyArena from "@/components/minigames/AirHockeyArena";
-import { useMultiplayer } from "@/hooks/useMultiplayer";
+import { storedMultiplayerName, useMultiplayer } from "@/hooks/useMultiplayer";
 import {
   AIR_MALLET_MAX_X,
   AIR_MALLET_MAX_Z,
@@ -25,13 +25,25 @@ import type { GameResult } from "@/lib/puzzleProgress";
 
 type AirHockeyPageProps = {
   onExit: () => void;
+  initialInviteCode?: string | null;
+  onInviteCodeConsumed?: () => void;
 };
 
 type Mode = "menu" | "practice" | "online";
 
-export default function AirHockeyPage({ onExit }: AirHockeyPageProps) {
-  const [mode, setMode] = useState<Mode>("menu");
-  const [lobbyOpen, setLobbyOpen] = useState(false);
+export default function AirHockeyPage({
+  onExit,
+  initialInviteCode = null,
+  onInviteCodeConsumed,
+}: AirHockeyPageProps) {
+  const [mode, setMode] = useState<Mode>(() =>
+    initialInviteCode ? "online" : "menu",
+  );
+  const [lobbyOpen, setLobbyOpen] = useState(Boolean(initialInviteCode));
+  const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(
+    initialInviteCode,
+  );
+  const [defaultName] = useState(() => storedMultiplayerName());
   const [scores, setScores] = useState<AirScores>(initialAirScores);
   const [server, setServer] = useState<AirColor>("w");
   const [winner, setWinner] = useState<AirColor | null>(null);
@@ -66,8 +78,20 @@ export default function AirHockeyPage({ onExit }: AirHockeyPageProps) {
     sendRelay,
   } = multiplayer;
 
+  useEffect(() => {
+    if (!initialInviteCode) return;
+    const frame = window.requestAnimationFrame(() => {
+      setPendingInviteCode(initialInviteCode);
+      setMode("online");
+      setLobbyOpen(true);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [initialInviteCode]);
+
   function handleOnlineReady(): void {
     setLobbyOpen(false);
+    setPendingInviteCode(null);
+    onInviteCodeConsumed?.();
     setMode("online");
     setSnapshot(null);
     setScores(initialAirScores());
@@ -167,6 +191,8 @@ export default function AirHockeyPage({ onExit }: AirHockeyPageProps) {
 
   function closeLobby(): void {
     leaveRoom();
+    setPendingInviteCode(null);
+    onInviteCodeConsumed?.();
     setLobbyOpen(false);
     setMode("menu");
     resetMatch();
@@ -250,13 +276,14 @@ export default function AirHockeyPage({ onExit }: AirHockeyPageProps) {
         />
         <MultiplayerLobby
           open={lobbyOpen}
-          initialCode={null}
+          initialCode={pendingInviteCode}
+          gameId="airHockey"
           phase={phase}
           roomCode={roomCode}
           color={color}
           peerName={peerName}
           error={multiplayerError}
-          defaultName=""
+          defaultName={defaultName}
           onCreate={createRoom}
           onJoin={joinRoom}
           onLeave={closeLobby}
@@ -314,13 +341,14 @@ export default function AirHockeyPage({ onExit }: AirHockeyPageProps) {
 
       <MultiplayerLobby
         open={lobbyOpen}
-        initialCode={null}
+        initialCode={pendingInviteCode}
+        gameId="airHockey"
         phase={phase}
         roomCode={roomCode}
         color={color}
         peerName={peerName}
         error={multiplayerError}
-        defaultName=""
+        defaultName={defaultName}
         onCreate={createRoom}
         onJoin={joinRoom}
         onLeave={closeLobby}

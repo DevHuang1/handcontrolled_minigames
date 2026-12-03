@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import MultiplayerLobby from "@/components/MultiplayerLobby";
 import PingPongArena from "@/components/minigames/PingPongArena";
-import { useMultiplayer } from "@/hooks/useMultiplayer";
+import { storedMultiplayerName, useMultiplayer } from "@/hooks/useMultiplayer";
 import {
   PONG_PADDLE_MAX_X,
   PONG_WIN_SCORE,
@@ -21,13 +21,25 @@ import type { GameResult } from "@/lib/puzzleProgress";
 
 type PingPongPageProps = {
   onExit: () => void;
+  initialInviteCode?: string | null;
+  onInviteCodeConsumed?: () => void;
 };
 
 type Mode = "menu" | "practice" | "online";
 
-export default function PingPongPage({ onExit }: PingPongPageProps) {
-  const [mode, setMode] = useState<Mode>("menu");
-  const [lobbyOpen, setLobbyOpen] = useState(false);
+export default function PingPongPage({
+  onExit,
+  initialInviteCode = null,
+  onInviteCodeConsumed,
+}: PingPongPageProps) {
+  const [mode, setMode] = useState<Mode>(() =>
+    initialInviteCode ? "online" : "menu",
+  );
+  const [lobbyOpen, setLobbyOpen] = useState(Boolean(initialInviteCode));
+  const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(
+    initialInviteCode,
+  );
+  const [defaultName] = useState(() => storedMultiplayerName());
   const [scores, setScores] = useState<PongScores>(initialPongScores);
   const [server, setServer] = useState<PongColor>("w");
   const [winner, setWinner] = useState<PongColor | null>(null);
@@ -62,8 +74,20 @@ export default function PingPongPage({ onExit }: PingPongPageProps) {
     sendRelay,
   } = multiplayer;
 
+  useEffect(() => {
+    if (!initialInviteCode) return;
+    const frame = window.requestAnimationFrame(() => {
+      setPendingInviteCode(initialInviteCode);
+      setMode("online");
+      setLobbyOpen(true);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [initialInviteCode]);
+
   function handleOnlineReady(): void {
     setLobbyOpen(false);
+    setPendingInviteCode(null);
+    onInviteCodeConsumed?.();
     setMode("online");
     setSnapshot(null);
     setScores(initialPongScores());
@@ -154,6 +178,8 @@ export default function PingPongPage({ onExit }: PingPongPageProps) {
 
   function closeLobby(): void {
     leaveRoom();
+    setPendingInviteCode(null);
+    onInviteCodeConsumed?.();
     setLobbyOpen(false);
     setMode("menu");
     resetMatch();
@@ -237,13 +263,14 @@ export default function PingPongPage({ onExit }: PingPongPageProps) {
         />
         <MultiplayerLobby
           open={lobbyOpen}
-          initialCode={null}
+          initialCode={pendingInviteCode}
+          gameId="pong"
           phase={phase}
           roomCode={roomCode}
           color={color}
           peerName={peerName}
           error={multiplayerError}
-          defaultName=""
+          defaultName={defaultName}
           onCreate={createRoom}
           onJoin={joinRoom}
           onLeave={closeLobby}
@@ -300,13 +327,14 @@ export default function PingPongPage({ onExit }: PingPongPageProps) {
 
       <MultiplayerLobby
         open={lobbyOpen}
-        initialCode={null}
+        initialCode={pendingInviteCode}
+        gameId="pong"
         phase={phase}
         roomCode={roomCode}
         color={color}
         peerName={peerName}
         error={multiplayerError}
-        defaultName=""
+        defaultName={defaultName}
         onCreate={createRoom}
         onJoin={joinRoom}
         onLeave={closeLobby}

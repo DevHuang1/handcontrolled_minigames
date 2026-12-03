@@ -6,6 +6,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import {
   buildInviteLink,
+  extractRoomCode,
   isValidRoomCode,
   normalizeRoomCode,
   ROOM_CODE_LENGTH,
@@ -16,6 +17,7 @@ import {
 type MultiplayerLobbyProps = {
   open: boolean;
   initialCode: string | null;
+  gameId?: string;
   phase: MultiplayerPhase;
   roomCode: string | null;
   color: PlayerColor | null;
@@ -46,6 +48,7 @@ const PHASE_LABEL: Record<MultiplayerPhase, string> = {
 export default function MultiplayerLobby({
   open,
   initialCode,
+  gameId,
   phase,
   roomCode,
   color,
@@ -60,6 +63,7 @@ export default function MultiplayerLobby({
   const [name, setName] = useState(defaultName);
   const [code, setCode] = useState("");
   const [copied, setCopied] = useState(false);
+  const [inviteQr, setInviteQr] = useState<string | null>(null);
 
   // Sync the saved name / invite code when the dialog opens. Deferred one
   // frame so the effect does not cascade state updates during the same
@@ -74,10 +78,46 @@ export default function MultiplayerLobby({
     return () => window.cancelAnimationFrame(frame);
   }, [open, defaultName, initialCode]);
 
+  // Generate a scannable invite QR code for the active room so a friend can
+  // scan directly from the host's screen and jump straight into this game.
+  useEffect(() => {
+    if (!open || !roomCode) {
+      const frame = window.requestAnimationFrame(() => setInviteQr(null));
+      return () => window.cancelAnimationFrame(frame);
+    }
+    let cancelled = false;
+    const url = buildInviteLink(
+      window.location.origin,
+      window.location.pathname,
+      roomCode,
+      gameId,
+    );
+    void import("qrcode")
+      .then((mod) =>
+        mod.default.toDataURL(url, {
+          margin: 1,
+          width: 220,
+          errorCorrectionLevel: "M",
+          color: { dark: "#05070f", light: "#f8fafc" },
+        }),
+      )
+      .then((dataUrl) => {
+        if (!cancelled) setInviteQr(dataUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setInviteQr(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, roomCode, gameId]);
+
   if (!open) return null;
 
   const busy = phase === "connecting" || phase === "reconnecting";
   const canJoin = isValidRoomCode(code) && !busy;
+  const hasInvalidChars =
+    code.length === ROOM_CODE_LENGTH && !isValidRoomCode(code);
   const sideLabel =
     color === "w" ? "You are White" : color === "b" ? "You are Black" : null;
 
@@ -87,6 +127,7 @@ export default function MultiplayerLobby({
       window.location.origin,
       window.location.pathname,
       roomCode,
+      gameId,
     );
     try {
       await navigator.clipboard.writeText(url);
@@ -165,6 +206,19 @@ export default function MultiplayerLobby({
                       : "Waiting for your opponent…"}
                   </Badge>
                 </div>
+                {inviteQr && phase !== "ready" && (
+                  <div className="mt-3 flex flex-col items-center gap-1.5">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={inviteQr}
+                      alt={`QR code to join room ${roomCode}`}
+                      className="h-40 w-40 rounded-xl border border-white/20 bg-white p-1.5 shadow-lg"
+                    />
+                    <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-zinc-400 light:text-stone-600">
+                      Scan on another device to join
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div className="flex gap-2">
@@ -228,14 +282,12 @@ export default function MultiplayerLobby({
               <div className="flex gap-2">
                 <input
                   value={code}
-                  onChange={(event) =>
-                    setCode(normalizeRoomCode(event.target.value).slice(0, ROOM_CODE_LENGTH))
-                  }
+                  onChange={(event) => setCode(extractRoomCode(event.target.value))}
                   onKeyDown={(event) => {
                     if (event.key === "Enter") submitJoin();
                   }}
-                  maxLength={ROOM_CODE_LENGTH}
-                  placeholder="Room code"
+                  maxLength={160}
+                  placeholder="Room code or invite link"
                   autoCapitalize="characters"
                   autoComplete="off"
                   spellCheck={false}
@@ -251,6 +303,11 @@ export default function MultiplayerLobby({
                   Join
                 </Button>
               </div>
+              {hasInvalidChars && (
+                <p className="text-[11px] text-amber-300 light:text-amber-700">
+                  Room codes never use I, O, 0, or 1 — double-check the characters.
+                </p>
+              )}
 
               {error && (
                 <p className="rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200 light:border-rose-400 light:bg-rose-50 light:text-rose-700">

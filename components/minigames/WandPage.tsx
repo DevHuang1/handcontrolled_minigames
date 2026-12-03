@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import MultiplayerLobby from "@/components/MultiplayerLobby";
 import WandArena from "@/components/minigames/WandArena";
-import { useMultiplayer } from "@/hooks/useMultiplayer";
+import { storedMultiplayerName, useMultiplayer } from "@/hooks/useMultiplayer";
 import {
   SPELL_COOLDOWNS_MS,
   applySpell,
@@ -24,6 +24,8 @@ import type { GameResult } from "@/lib/puzzleProgress";
 
 type WandPageProps = {
   onExit: () => void;
+  initialInviteCode?: string | null;
+  onInviteCodeConsumed?: () => void;
 };
 
 type CooldownMap = Record<WandColor, Record<Spell, number>>;
@@ -35,10 +37,20 @@ function emptyCooldowns(): CooldownMap {
   };
 }
 
-export default function WandPage({ onExit }: WandPageProps) {
-  const [mode, setMode] = useState<"menu" | "practice" | "dummy" | "online">("menu");
+export default function WandPage({
+  onExit,
+  initialInviteCode = null,
+  onInviteCodeConsumed,
+}: WandPageProps) {
+  const [mode, setMode] = useState<"menu" | "practice" | "dummy" | "online">(() =>
+    initialInviteCode ? "online" : "menu",
+  );
   const [practiceMatchId, setPracticeMatchId] = useState(0);
-  const [lobbyOpen, setLobbyOpen] = useState(false);
+  const [lobbyOpen, setLobbyOpen] = useState(Boolean(initialInviteCode));
+  const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(
+    initialInviteCode,
+  );
+  const [defaultName] = useState(() => storedMultiplayerName());
   const [duel, setDuel] = useState<WandState>(initialWandState);
   const [event, setEvent] = useState<WandEvent | null>(null);
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
@@ -112,8 +124,20 @@ export default function WandPage({ onExit }: WandPageProps) {
     return false;
   }
 
+  useEffect(() => {
+    if (!initialInviteCode) return;
+    const frame = window.requestAnimationFrame(() => {
+      setPendingInviteCode(initialInviteCode);
+      setMode("online");
+      setLobbyOpen(true);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [initialInviteCode]);
+
   function handleOnlineReady(): void {
     setLobbyOpen(false);
+    setPendingInviteCode(null);
+    onInviteCodeConsumed?.();
     setMode("online");
     setStatus("Duel connected. Draw a glyph to cast.");
   }
@@ -217,6 +241,8 @@ export default function WandPage({ onExit }: WandPageProps) {
 
   function closeLobby(): void {
     leaveRoom();
+    setPendingInviteCode(null);
+    onInviteCodeConsumed?.();
     setLobbyOpen(false);
     setMode("menu");
     setEvent(null);
@@ -336,13 +362,14 @@ export default function WandPage({ onExit }: WandPageProps) {
         />
         <MultiplayerLobby
           open={lobbyOpen}
-          initialCode={null}
+          initialCode={pendingInviteCode}
+          gameId="wand"
           phase={phase}
           roomCode={roomCode}
           color={color}
           peerName={peerName}
           error={multiplayerError}
-          defaultName=""
+          defaultName={defaultName}
           onCreate={createRoom}
           onJoin={joinRoom}
           onLeave={closeLobby}
@@ -404,13 +431,14 @@ export default function WandPage({ onExit }: WandPageProps) {
 
       <MultiplayerLobby
         open={lobbyOpen}
-        initialCode={null}
+        initialCode={pendingInviteCode}
+        gameId="wand"
         phase={phase}
         roomCode={roomCode}
         color={color}
         peerName={peerName}
         error={multiplayerError}
-        defaultName=""
+        defaultName={defaultName}
         onCreate={createRoom}
         onJoin={joinRoom}
         onLeave={closeLobby}

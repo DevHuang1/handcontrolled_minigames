@@ -187,20 +187,42 @@ export function multiplayerHealthUrlFromWsUrl(wsUrl: string): string | null {
   }
 }
 
-/** Shareable link that pre-fills the join code in the multiplayer lobby. */
+/** Shareable link that pre-fills the join code (and game) in the multiplayer lobby. */
 export function buildInviteLink(
   origin: string,
   pathname: string,
   roomCode: string,
+  gameId?: string,
 ): string {
   const base = `${origin}${pathname}`;
+  const params = new URLSearchParams();
+  if (gameId) params.set("game", gameId);
+  params.set("mp", normalizeRoomCode(roomCode));
   const separator = base.includes("?") ? "&" : "?";
-  return `${base}${separator}mp=${normalizeRoomCode(roomCode)}`;
+  return `${base}${separator}${params.toString()}`;
 }
 
 export function roomCodeFromSearch(search: string): string | null {
   const value = new URLSearchParams(search).get("mp");
   return value && isValidRoomCode(value) ? normalizeRoomCode(value) : null;
+}
+
+export function gameFromSearch(search: string): string | null {
+  const value = new URLSearchParams(search).get("game")?.trim();
+  return value ? value : null;
+}
+
+/**
+ * Extract a room code from either direct typing/pasting (e.g. "abc-234") or a
+ * full invite URL containing an mp= query parameter.
+ */
+export function extractRoomCode(input: string): string {
+  const trimmed = input.trim();
+  const match = trimmed.match(/(?:^|[?&])mp=([A-Za-z0-9-\s]+)/i);
+  if (match?.[1]) {
+    return normalizeRoomCode(match[1]).slice(0, ROOM_CODE_LENGTH);
+  }
+  return normalizeRoomCode(trimmed).slice(0, ROOM_CODE_LENGTH);
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {

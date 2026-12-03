@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import SoundToggleButton from "@/components/SoundToggleButton";
 import { useMultiplayer } from "@/hooks/useMultiplayer";
+import { playConnectSound, playUiClick, playUiConfirm } from "@/lib/audio";
 import {
   tiltAxisForOrientation,
   tiltSignForOrientation,
@@ -193,6 +195,7 @@ export default function RaceWheelPage() {
 
   function calibrateGyro(): void {
     if (gyroRawRef.current === null) return;
+    playUiConfirm();
     gyroNeutralRef.current = gyroRawRef.current;
     gyroSmoothRef.current = 0;
     inputRef.current = { ...inputRef.current, steer: 0 };
@@ -385,6 +388,7 @@ export default function RaceWheelPage() {
     event: React.PointerEvent<HTMLButtonElement>,
     kind: "throttle" | "brake",
   ): void {
+    playUiClick();
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
     } catch {
@@ -410,6 +414,13 @@ export default function RaceWheelPage() {
   }
 
   const connected = localMode ? localHostConnected : phase === "ready";
+  const prevConnectedRef = useRef(false);
+  useEffect(() => {
+    if (connected && !prevConnectedRef.current) {
+      playConnectSound();
+    }
+    prevConnectedRef.current = connected;
+  }, [connected]);
   const status =
     localMode
       ? localError
@@ -440,22 +451,25 @@ export default function RaceWheelPage() {
             Player {player}
           </div>
         </div>
-        <div className="text-right font-mono text-[10px] uppercase tracking-[0.2em]">
-          <div
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 ${
-              connected
-                ? "border-emerald-400/40 bg-emerald-400/10 text-emerald-300"
-                : "border-amber-400/40 bg-amber-400/10 text-amber-200"
-            }`}
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                connected ? "bg-emerald-400" : "animate-pulse bg-amber-400"
+        <div className="flex flex-col items-end gap-1.5 text-right font-mono text-[10px] uppercase tracking-[0.2em]">
+          <div className="flex items-center gap-2">
+            <SoundToggleButton variant="outline" size="icon" className="h-7 w-7 border-white/20 bg-white/5" />
+            <div
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 ${
+                connected
+                  ? "border-emerald-400/40 bg-emerald-400/10 text-emerald-300"
+                  : "border-amber-400/40 bg-amber-400/10 text-amber-200"
               }`}
-            />
-            {connected ? "Connected" : "Waiting"}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  connected ? "bg-emerald-400" : "animate-pulse bg-amber-400"
+                }`}
+              />
+              {connected ? "Connected" : "Waiting"}
+            </div>
           </div>
-          <div className="mt-2 text-white/45">Room {code || "—"}</div>
+          <div className="text-white/45">Room {code || "—"}</div>
         </div>
       </header>
 

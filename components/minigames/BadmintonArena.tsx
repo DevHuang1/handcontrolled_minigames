@@ -4,9 +4,17 @@ import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import SoundToggleButton from "@/components/SoundToggleButton";
 import HandCamPreview from "@/components/HandCamPreview";
 import OpponentCam from "@/components/OpponentCam";
 import { useHandTracker } from "@/hooks/useHandTracker";
+import {
+  playBadmintonHit,
+  playBadmintonNet,
+  playBadmintonPoint,
+  playGameLoseSound,
+  playGameWinSound,
+} from "@/lib/audio";
 import { createArenaEnvironment } from "@/lib/arenaEnvironment3D";
 import { createHuman, createRobot } from "@/lib/avatarModels3D";
 import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
@@ -139,9 +147,26 @@ export default function BadmintonArena({
   const onLocalRacketRef = useRef(onLocalRacket);
   const onSnapshotRef = useRef(onSnapshot);
 
-  useEffect(() => { scoresRef.current = scores; }, [scores]);
+  const prevScoresRef = useRef(scores);
+  const prevWinnerRef = useRef(winner);
+  useEffect(() => {
+    const prev = prevScoresRef.current;
+    if (scores.w > prev.w || scores.b > prev.b) {
+      const scorer: BadColor = scores.w > prev.w ? "w" : "b";
+      playBadmintonPoint(scorer === playerColor);
+    }
+    prevScoresRef.current = scores;
+    scoresRef.current = scores;
+  }, [scores, playerColor]);
   useEffect(() => { serverRef.current = server; }, [server]);
-  useEffect(() => { winnerRef.current = winner; }, [winner]);
+  useEffect(() => {
+    if (winner && winner !== prevWinnerRef.current) {
+      if (winner === playerColor) playGameWinSound();
+      else playGameLoseSound();
+    }
+    prevWinnerRef.current = winner;
+    winnerRef.current = winner;
+  }, [winner, playerColor]);
   useEffect(() => { rallyKeyRef.current = rallyKey; }, [rallyKey]);
   useEffect(() => { remoteRacketRef.current = remoteRacket; }, [remoteRacket]);
   useEffect(() => { snapshotRef.current = snapshot; }, [snapshot]);
@@ -394,6 +419,7 @@ export default function BadmintonArena({
         return;
       }
       currentShuttle.z = plane - side * 0.12;
+      let isSmash = false;
       if (role === "practice" && hitterColor !== playerColor) {
         const aiShot = computeBadmintonAiReturn(
           currentShuttle,
@@ -404,11 +430,13 @@ export default function BadmintonArena({
           aiShotCount,
         );
         aiShotCount += 1;
+        isSmash = currentShuttle.y >= 1.78;
         currentShuttle.vx = aiShot.vx;
         currentShuttle.vy = aiShot.vy;
         currentShuttle.vz = aiShot.vz;
       } else {
         const smashBoost = clamp((vel.z ?? 0) * 0.45, 0, 1.8);
+        isSmash = smashBoost > 0.7 || currentShuttle.y >= 1.85;
         currentShuttle.vz = -side * (Math.abs(currentShuttle.vz) * 1.05 + 0.35 + smashBoost);
         const liftFloor = clamp(
           2.15 + Math.max(0, 1.5 - currentShuttle.y) * 1.35 - smashBoost * 0.85,
@@ -427,6 +455,7 @@ export default function BadmintonArena({
         currentShuttle.vx = clamp(lateral, -BAD_MAX_VX, BAD_MAX_VX);
       }
       lastHitter = hitterColor;
+      playBadmintonHit(isSmash);
     }
 
     function step(dt: number) {
@@ -442,6 +471,7 @@ export default function BadmintonArena({
         currentShuttle.vz = dir * 4.7;
         currentShuttle.vy = 4.3;
         currentShuttle.vx = (Math.random() - 0.5) * 0.5;
+        playBadmintonHit(false);
       }
 
       const previousZ = currentShuttle.z;
@@ -467,6 +497,7 @@ export default function BadmintonArena({
         Math.abs(previousZ - currentShuttle.z) < 1.2 &&
         currentShuttle.y < BAD_NET_HEIGHT
       ) {
+        playBadmintonNet();
         pointTo(badOpponent(lastHitter));
         return;
       }
@@ -789,6 +820,7 @@ export default function BadmintonArena({
         <Button variant="outline" onClick={onExit}>← All Games</Button>
         <Badge variant="info">Badminton · 3D hand arena</Badge>
         <Button variant="outline" size="sm" onClick={onRematch}>Rematch</Button>
+        <SoundToggleButton />
       </div>
 
       <div className="pointer-events-none absolute left-1/2 top-4 z-20 -translate-x-1/2 rounded-xl border border-cyan-500/25 bg-black/55 px-5 py-2 backdrop-blur-md light:border-teal-300 light:bg-[#fffdf8]/90">

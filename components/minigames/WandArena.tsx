@@ -4,9 +4,18 @@ import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import HandCamPreview from "@/components/HandCamPreview";
 import OpponentCam from "@/components/OpponentCam";
+import SoundToggleButton from "@/components/SoundToggleButton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useHandTracker } from "@/hooks/useHandTracker";
+import {
+  playGameLoseSound,
+  playGameWinSound,
+  playWandCast,
+  playWandDrawSparkle,
+  playWandFizzle,
+  playWandImpact,
+} from "@/lib/audio";
 import { createArenaEnvironment } from "@/lib/arenaEnvironment3D";
 import { createHuman } from "@/lib/avatarModels3D";
 import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
@@ -123,9 +132,15 @@ export default function WandArena({
     "Point your index finger (or drag mouse) to draw any of the 6 glyphs.",
   );
 
+  const prevWinnerRef = useRef(state.winner);
   useEffect(() => {
+    if (state.winner && state.winner !== prevWinnerRef.current) {
+      if (state.winner === playerColor) playGameWinSound();
+      else playGameLoseSound();
+    }
+    prevWinnerRef.current = state.winner;
     stateRef.current = state;
-  }, [state]);
+  }, [state, playerColor]);
   useEffect(() => {
     canCastRef.current = canCast;
   }, [canCast]);
@@ -397,8 +412,12 @@ export default function WandArena({
       return local ? opponentTip : playerTip;
     }
 
+    let activeBoltSpell: Spell = "bolt";
+    let activeBoltBlocked = false;
+
     function triggerEvent(next: WandEvent) {
       tips();
+      playWandCast(next.spell);
       const casterLocal = next.by === playerColorRef.current;
       castPose = {
         rig: casterLocal ? "player" : "opponent",
@@ -420,6 +439,8 @@ export default function WandArena({
         return;
       }
       if (next.spell === "bolt" || next.spell === "frost" || next.spell === "meteor") {
+        activeBoltSpell = next.spell;
+        activeBoltBlocked = next.blocked;
         boltStart.copy(
           next.spell === "meteor"
             ? new THREE.Vector3(target.x, 7.2, target.z * 0.35)
@@ -469,6 +490,7 @@ export default function WandArena({
       lightningLine.geometry.dispose();
       lightningLine.geometry = new THREE.BufferGeometry().setFromPoints(points);
       lightningLine.visible = true;
+      playWandImpact("lightning", next.blocked);
       spawnFlash(target, next.blocked ? 0x67e8f9 : 0xc4b5fd, 3.0);
     }
     triggerEventRef.current = triggerEvent;
@@ -537,11 +559,13 @@ export default function WandArena({
       const normalized = normalizeStrokeIsotropic(stroke);
       clearStroke();
       if (length < scale * 0.12) {
+        playWandFizzle();
         setFeedback("Draw a slightly larger shape so your wand can read it.");
         return;
       }
       const match = recognizeGlyphDetailed(normalized);
       if (!match) {
+        playWandFizzle();
         setFeedback(
           "Glyph not recognised — try Circle, Triangle, Square, Zigzag, Figure-8, or Spiral.",
         );
@@ -559,10 +583,12 @@ export default function WandArena({
       const now = Date.now();
       const until = cooldownsRef.current[spell];
       if (!canCastRef.current || stateRef.current.winner) {
+        playWandFizzle();
         setFeedback("The duel is not active.");
         return;
       }
       if (now < until) {
+        playWandFizzle();
         setFeedback(
           `${SPELL_META[spell].label} cooling down (${Math.ceil((until - now) / 1000)}s).`,
         );
@@ -598,8 +624,10 @@ export default function WandArena({
         y: event.clientY - rect.top,
       };
       const prev = stroke[stroke.length - 1];
-      if (!prev || Math.hypot(prev.x - next.x, prev.y - next.y) > 2.5) {
+      const dist = prev ? Math.hypot(prev.x - next.x, prev.y - next.y) : 0;
+      if (!prev || dist > 2.5) {
         stroke.push(next);
+        if (prev) playWandDrawSparkle(Math.min(1, dist / 24));
       }
     };
     const endPointer = () => {
@@ -713,8 +741,10 @@ export default function WandArena({
           strokeMode = "hand";
         }
         const previous = stroke[stroke.length - 1];
-        if (!previous || Math.hypot(previous.x - tipX, previous.y - tipY) > 2.5) {
+        const dist = previous ? Math.hypot(previous.x - tipX, previous.y - tipY) : 0;
+        if (!previous || dist > 2.5) {
           stroke.push({ x: tipX, y: tipY });
+          if (previous) playWandDrawSparkle(Math.min(1, dist / 24));
         }
         if (activelyPointing) {
           lastHandDrawAt = now;
@@ -866,6 +896,7 @@ export default function WandArena({
         if (t >= 1) {
           boltActive = false;
           boltMesh.visible = false;
+          playWandImpact(activeBoltSpell, activeBoltBlocked);
           spawnFlash(
             boltEnd,
             boltImpactColor,
@@ -979,6 +1010,7 @@ export default function WandArena({
         <Button variant="outline" size="sm" onClick={onRematch}>
           Rematch
         </Button>
+        <SoundToggleButton />
       </div>
 
       <div className="pointer-events-none absolute left-1/2 top-4 z-20 w-[min(70vw,36rem)] -translate-x-1/2">

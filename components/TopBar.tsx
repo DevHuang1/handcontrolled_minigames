@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
+import { playUiClick } from "@/lib/audio";
 import { Badge } from "@/components/ui/badge";
 import {
   Select,
@@ -188,10 +189,12 @@ export default function TopBar({
           <Button
             variant="ghost"
             size="icon"
+            silent
             className="h-9 w-9"
             onClick={() => {
               const nextMuted = !soundMuted;
               setSoundMuted(nextMuted);
+              if (!nextMuted) playUiClick();
             }}
             title={
               soundMuted

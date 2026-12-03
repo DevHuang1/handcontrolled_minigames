@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { playUiClick } from "@/lib/audio";
 import MultiplayerLobby from "@/components/MultiplayerLobby";
 import RacingArena from "@/components/minigames/RacingArena";
-import { useMultiplayer } from "@/hooks/useMultiplayer";
+import { storedMultiplayerName, useMultiplayer } from "@/hooks/useMultiplayer";
 import { useLocalRaceRelay } from "@/hooks/useLocalRaceRelay";
 import {
   DEFAULT_PLAYER_CAR,
@@ -35,6 +36,8 @@ import {
 
 type RacingPageProps = {
   onExit: () => void;
+  initialInviteCode?: string | null;
+  onInviteCodeConsumed?: () => void;
 };
 
 type Screen = "menu" | "practice" | "split" | "online";
@@ -149,7 +152,10 @@ function TrackAndEnvPicker({
               <button
                 key={track.id}
                 type="button"
-                onClick={() => onTrackChange(track.id)}
+                onClick={() => {
+                  playUiClick();
+                  onTrackChange(track.id);
+                }}
                 className={`flex items-center gap-3 rounded-xl border p-3 text-left transition ${
                   active
                     ? "border-cyan-300/70 bg-cyan-400/12 shadow-[0_0_24px_rgba(34,211,238,0.14)]"
@@ -210,7 +216,10 @@ function TrackAndEnvPicker({
               <button
                 key={env.id}
                 type="button"
-                onClick={() => onEnvChange(env.id)}
+                onClick={() => {
+                  playUiClick();
+                  onEnvChange(env.id);
+                }}
                 className={`flex items-center gap-2.5 rounded-xl border p-3 text-left transition ${
                   active
                     ? "border-amber-300/70 bg-amber-400/12 shadow-[0_0_24px_rgba(251,191,36,0.12)]"
@@ -279,7 +288,10 @@ function TrackAndEnvPicker({
                     <button
                       key={car.id}
                       type="button"
-                      onClick={() => slot.onChange(car.id)}
+                      onClick={() => {
+                        playUiClick();
+                        slot.onChange(car.id);
+                      }}
                       className={`rounded-xl border p-2.5 text-left transition ${
                         active
                           ? activeStyle
@@ -333,7 +345,11 @@ function TrackAndEnvPicker({
   );
 }
 
-export default function RacingPage({ onExit }: RacingPageProps) {
+export default function RacingPage({
+  onExit,
+  initialInviteCode = null,
+  onInviteCodeConsumed,
+}: RacingPageProps) {
   const [screen, setScreen] = useState<Screen>("menu");
   const [selectedTrack, setSelectedTrack] =
     useState<RaceTrackId>(DEFAULT_RACE_TRACK);
@@ -346,7 +362,11 @@ export default function RacingPage({ onExit }: RacingPageProps) {
   const [splitStarted, setSplitStarted] = useState(false);
   const [practiceStarted, setPracticeStarted] = useState(false);
   const [raceKey, setRaceKey] = useState(0);
-  const [lobbyOpen, setLobbyOpen] = useState(false);
+  const [lobbyOpen, setLobbyOpen] = useState(Boolean(initialInviteCode));
+  const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(
+    initialInviteCode,
+  );
+  const [defaultName] = useState(() => storedMultiplayerName());
   const [snapshot, setSnapshot] = useState<RaceSnapshot | null>(null);
   const [hostOrigin, setHostOrigin] = useState<string | null>(null);
   const [originDraft, setOriginDraft] = useState("");
@@ -354,6 +374,7 @@ export default function RacingPage({ onExit }: RacingPageProps) {
     { w: null, b: null },
   );
   const [practiceQr, setPracticeQr] = useState<string | null>(null);
+  const [onlineWheelQr, setOnlineWheelQr] = useState<string | null>(null);
   const [qrError, setQrError] = useState<string | null>(null);
   const controlsRef = useRef<Record<RaceColor, RaceControl>>(neutralControls());
   const sourceRef = useRef<Record<RaceColor, ControlSource>>({
@@ -363,6 +384,8 @@ export default function RacingPage({ onExit }: RacingPageProps) {
   const keysRef = useRef(new Set<string>());
   const splitCreatedRef = useRef(false);
   const practiceCreatedRef = useRef(false);
+  const onlineWheelCreatedRef = useRef(false);
+  const onlineColorRef = useRef<RaceColor>("w");
   const splitStartedRef = useRef(false);
   const screenRef = useRef<Screen>("menu");
   const onlineSendRef = useRef<(payload: Record<string, unknown>) => void>(
@@ -416,6 +439,24 @@ export default function RacingPage({ onExit }: RacingPageProps) {
     enabled: screen === "practice" && practiceUsingLocal,
     onInput: (payload) => setRelayControl("w", payload),
   });
+  const handleOnlineWheelRelay = useCallback(
+    (payload: Record<string, unknown>) => {
+      if (payload.t === "race-input") {
+        setRelayControl(onlineColorRef.current, payload);
+      }
+    },
+    [setRelayControl],
+  );
+  const onlineWheelWs = useMultiplayer({
+    localStream: null,
+    dataRelay: true,
+    onRelay: handleOnlineWheelRelay,
+  });
+  const onlineWheelUsingLocal = onlineWheelWs.phase === "error";
+  const onlineWheelRelay = useLocalRaceRelay({
+    enabled: screen === "online" && onlineWheelUsingLocal,
+    onInput: (payload) => setRelayControl(onlineColorRef.current, payload),
+  });
 
   const handleOnlineRelay = useCallback(
     (payload: Record<string, unknown>, from: "w" | "b") => {
@@ -453,6 +494,8 @@ export default function RacingPage({ onExit }: RacingPageProps) {
     dataRelay: true,
     onReady: () => {
       setLobbyOpen(false);
+      setPendingInviteCode(null);
+      onInviteCodeConsumed?.();
       setSnapshot(null);
       setGuestCarB(null);
       setScreen("online");
@@ -475,6 +518,20 @@ export default function RacingPage({ onExit }: RacingPageProps) {
   const createSplitRoomA = splitA.createRoom;
   const createSplitRoomB = splitB.createRoom;
   const createPracticeRoom = practiceWs.createRoom;
+  const createOnlineWheelRoom = onlineWheelWs.createRoom;
+
+  useEffect(() => {
+    if (!initialInviteCode) return;
+    const frame = window.requestAnimationFrame(() => {
+      setPendingInviteCode(initialInviteCode);
+      setLobbyOpen(true);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [initialInviteCode]);
+
+  useEffect(() => {
+    onlineColorRef.current = color ?? "w";
+  }, [color]);
 
   useEffect(() => {
     onlineSendRef.current = sendRelay;
@@ -587,6 +644,46 @@ export default function RacingPage({ onExit }: RacingPageProps) {
     };
   }, [hostOrigin, practiceCode, practiceUsingLocal, screen]);
 
+  // Each player in an online 1v1 race gets their own personal phone-wheel QR
+  // on their own screen so they can steer with their phone or keyboard.
+  useEffect(() => {
+    if (screen !== "online" || !color || !hostOrigin || onlineWheelCreatedRef.current) {
+      return;
+    }
+    onlineWheelCreatedRef.current = true;
+    createOnlineWheelRoom(color === "w" ? "Wheel 1" : "Wheel 2");
+  }, [color, createOnlineWheelRoom, hostOrigin, screen]);
+
+  const onlineWheelCode = onlineWheelUsingLocal
+    ? onlineWheelRelay.code
+    : onlineWheelWs.roomCode;
+  const onlineWheelConnected = onlineWheelUsingLocal
+    ? onlineWheelRelay.connected
+    : onlineWheelWs.peerConnected;
+
+  useEffect(() => {
+    if (screen !== "online" || !color) return;
+    if (!onlineWheelCode || !hostOrigin) return;
+    let cancelled = false;
+    const playerNum = color === "w" ? 1 : 2;
+    const wheelUrl = onlineWheelUsingLocal
+      ? `${hostOrigin}/race/wheel?room=${onlineWheelCode}&player=${playerNum}&local=1`
+      : `${hostOrigin}/race/wheel?room=${onlineWheelCode}&player=${playerNum}`;
+    createQrDataUrl(wheelUrl)
+      .then((qr) => {
+        if (!cancelled) {
+          setOnlineWheelQr(qr);
+          setQrError(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setQrError("Could not generate the QR code.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [color, hostOrigin, onlineWheelCode, onlineWheelUsingLocal, screen]);
+
   useEffect(() => {
     if (
       screen === "menu" ||
@@ -636,7 +733,9 @@ export default function RacingPage({ onExit }: RacingPageProps) {
         const hasRight = right.some((key) => keys.has(key));
         const hasAny = hasUp || hasDown || hasLeft || hasRight;
         const relayDriven =
-          screenRef.current === "split" || screenRef.current === "practice";
+          screenRef.current === "split" ||
+          screenRef.current === "practice" ||
+          screenRef.current === "online";
         if (relayDriven) {
           if (!hasAny && sourceRef.current[target] === "relay") return;
           if (hasAny) sourceRef.current[target] = "keyboard";
@@ -761,7 +860,13 @@ export default function RacingPage({ onExit }: RacingPageProps) {
 
   function closeLobby(): void {
     leaveRoom();
+    onlineWheelWs.leaveRoom();
+    onlineWheelCreatedRef.current = false;
+    onlineWheelRelay.reset();
+    setOnlineWheelQr(null);
     setGuestCarB(null);
+    setPendingInviteCode(null);
+    onInviteCodeConsumed?.();
     setLobbyOpen(false);
     setScreen("menu");
   }
@@ -781,6 +886,10 @@ export default function RacingPage({ onExit }: RacingPageProps) {
     practiceWs.leaveRoom();
     practiceCreatedRef.current = false;
     practiceRelay.reset();
+    onlineWheelWs.leaveRoom();
+    onlineWheelCreatedRef.current = false;
+    onlineWheelRelay.reset();
+    setOnlineWheelQr(null);
     leaveRoom();
     setGuestCarB(null);
     onExit();
@@ -834,6 +943,11 @@ export default function RacingPage({ onExit }: RacingPageProps) {
           roomCode,
           connected: peerConnected,
           onLeave: handleExit,
+        }}
+        phone={{
+          connected: onlineWheelConnected,
+          roomCode: onlineWheelCode,
+          qr: onlineWheelQr,
         }}
       />
     );
@@ -1331,13 +1445,14 @@ export default function RacingPage({ onExit }: RacingPageProps) {
 
       <MultiplayerLobby
         open={lobbyOpen}
-        initialCode={null}
+        initialCode={pendingInviteCode}
+        gameId="racing"
         phase={phase}
         roomCode={roomCode}
         color={color}
         peerName={peerName}
         error={multiplayerError}
-        defaultName=""
+        defaultName={defaultName}
         onCreate={createRoom}
         onJoin={joinRoom}
         onLeave={closeLobby}

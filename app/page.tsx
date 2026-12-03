@@ -68,6 +68,7 @@ import {
   type HumanEmoteKind,
 } from "@/lib/humanEmotes";
 import {
+  gameFromSearch,
   moveToUci,
   roomCodeFromSearch,
   type PlayerColor,
@@ -664,8 +665,22 @@ export default function ChessPage() {
       avatarStylesRestoredRef.current = true;
       const code = roomCodeFromSearch(window.location.search);
       if (code) {
-        setMultiplayerInviteCode(code);
-        setMultiplayerLobbyOpen(true);
+        const targetGame = gameFromSearch(window.location.search);
+        if (
+          targetGame === "checkers" ||
+          targetGame === "wand" ||
+          targetGame === "pong" ||
+          targetGame === "airHockey" ||
+          targetGame === "badminton" ||
+          targetGame === "racing"
+        ) {
+          setWorkspaceTab("games");
+          setActiveGame(targetGame);
+          setMultiplayerInviteCode(code);
+        } else {
+          setMultiplayerInviteCode(code);
+          setMultiplayerLobbyOpen(true);
+        }
       }
     });
     return () => window.cancelAnimationFrame(frame);
@@ -1626,27 +1641,51 @@ export default function ChessPage() {
           />
         ) : activeGame === "checkers" ? (
           <div className="min-h-0 flex-1 overflow-y-auto">
-            <CheckersPage onExit={() => setActiveGame(null)} />
+            <CheckersPage
+              onExit={() => setActiveGame(null)}
+              initialInviteCode={multiplayerInviteCode}
+              onInviteCodeConsumed={() => setMultiplayerInviteCode(null)}
+            />
           </div>
         ) : activeGame === "wand" ? (
           <div className="min-h-0 flex-1 overflow-y-auto">
-            <WandPage onExit={() => setActiveGame(null)} />
+            <WandPage
+              onExit={() => setActiveGame(null)}
+              initialInviteCode={multiplayerInviteCode}
+              onInviteCodeConsumed={() => setMultiplayerInviteCode(null)}
+            />
           </div>
         ) : activeGame === "pong" ? (
           <div className="min-h-0 flex-1 overflow-y-auto">
-            <PingPongPage onExit={() => setActiveGame(null)} />
+            <PingPongPage
+              onExit={() => setActiveGame(null)}
+              initialInviteCode={multiplayerInviteCode}
+              onInviteCodeConsumed={() => setMultiplayerInviteCode(null)}
+            />
           </div>
         ) : activeGame === "airHockey" ? (
           <div className="min-h-0 flex-1 overflow-y-auto">
-            <AirHockeyPage onExit={() => setActiveGame(null)} />
+            <AirHockeyPage
+              onExit={() => setActiveGame(null)}
+              initialInviteCode={multiplayerInviteCode}
+              onInviteCodeConsumed={() => setMultiplayerInviteCode(null)}
+            />
           </div>
         ) : activeGame === "badminton" ? (
           <div className="min-h-0 flex-1 overflow-y-auto">
-            <BadmintonPage onExit={() => setActiveGame(null)} />
+            <BadmintonPage
+              onExit={() => setActiveGame(null)}
+              initialInviteCode={multiplayerInviteCode}
+              onInviteCodeConsumed={() => setMultiplayerInviteCode(null)}
+            />
           </div>
         ) : activeGame === "racing" ? (
           <div className="min-h-0 flex-1 overflow-y-auto">
-            <RacingPage onExit={() => setActiveGame(null)} />
+            <RacingPage
+              onExit={() => setActiveGame(null)}
+              initialInviteCode={multiplayerInviteCode}
+              onInviteCodeConsumed={() => setMultiplayerInviteCode(null)}
+            />
           </div>
         ) : (
           <BoardWorkspace

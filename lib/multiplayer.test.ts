@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   buildInviteLink,
+  extractRoomCode,
+  gameFromSearch,
   generateRoomCode,
   isUci,
   isValidRoomCode,
@@ -54,9 +56,19 @@ describe("multiplayer room codes", () => {
     expect(buildInviteLink("https://x.test", "/", "abc234")).toBe(
       "https://x.test/?mp=ABC234",
     );
+    expect(buildInviteLink("https://x.test", "/", "abc234", "racing")).toBe(
+      "https://x.test/?game=racing&mp=ABC234",
+    );
     expect(buildInviteLink("https://x.test", "/play?a=1", "ABC234")).toBe(
       "https://x.test/play?a=1&mp=ABC234",
     );
+  });
+
+  it("reads game id and extracts room codes from pasted links", () => {
+    expect(gameFromSearch("?game=racing&mp=ABC234")).toBe("racing");
+    expect(gameFromSearch("?mp=ABC234")).toBeNull();
+    expect(extractRoomCode("?game=racing&mp=abc234")).toBe("ABC234");
+    expect(extractRoomCode("ab-cd 23")).toBe("ABCD23");
   });
 });
 

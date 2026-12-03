@@ -70,7 +70,7 @@ function tokenKey(room: string): string {
 
 function readToken(room: string): string | null {
   try {
-    return window.localStorage.getItem(tokenKey(room));
+    return window.sessionStorage.getItem(tokenKey(room));
   } catch {
     return null;
   }
@@ -78,7 +78,7 @@ function readToken(room: string): string | null {
 
 function storeToken(room: string, token: string): void {
   try {
-    window.localStorage.setItem(tokenKey(room), token);
+    window.sessionStorage.setItem(tokenKey(room), token);
   } catch {
     // Private mode — reconnect will simply start a fresh seat.
   }
@@ -670,7 +670,7 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
     const session = sessionRef.current;
     if (session) {
       try {
-        window.localStorage.removeItem(tokenKey(session.room));
+        window.sessionStorage.removeItem(tokenKey(session.room));
       } catch {
         // Ignore storage failures.
       }

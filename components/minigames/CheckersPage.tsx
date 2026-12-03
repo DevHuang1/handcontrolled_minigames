@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import MultiplayerLobby from "@/components/MultiplayerLobby";
 import CheckersArena from "@/components/minigames/CheckersArena";
-import { useMultiplayer } from "@/hooks/useMultiplayer";
+import { storedMultiplayerName, useMultiplayer } from "@/hooks/useMultiplayer";
 import {
   applyMove,
   chooseCheckersAiMove,
@@ -23,6 +23,8 @@ import type { GameResult } from "@/lib/puzzleProgress";
 
 type CheckersPageProps = {
   onExit: () => void;
+  initialInviteCode?: string | null;
+  onInviteCodeConsumed?: () => void;
 };
 
 function squareFrom(raw: unknown): CheckersSquare | null {
@@ -74,9 +76,19 @@ function findGuestMove(
   );
 }
 
-export default function CheckersPage({ onExit }: CheckersPageProps) {
-  const [mode, setMode] = useState<"menu" | "practice" | "local" | "online">("menu");
-  const [lobbyOpen, setLobbyOpen] = useState(false);
+export default function CheckersPage({
+  onExit,
+  initialInviteCode = null,
+  onInviteCodeConsumed,
+}: CheckersPageProps) {
+  const [mode, setMode] = useState<"menu" | "practice" | "local" | "online">(() =>
+    initialInviteCode ? "online" : "menu",
+  );
+  const [lobbyOpen, setLobbyOpen] = useState(Boolean(initialInviteCode));
+  const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(
+    initialInviteCode,
+  );
+  const [defaultName] = useState(() => storedMultiplayerName());
   const [checkers, setCheckers] = useState<CheckersState>(
     initialCheckersState,
   );
@@ -114,8 +126,20 @@ export default function CheckersPage({ onExit }: CheckersPageProps) {
     sendRelay,
   } = multiplayer;
 
+  useEffect(() => {
+    if (!initialInviteCode) return;
+    const frame = window.requestAnimationFrame(() => {
+      setPendingInviteCode(initialInviteCode);
+      setMode("online");
+      setLobbyOpen(true);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [initialInviteCode]);
+
   function handleOnlineReady(): void {
     setLobbyOpen(false);
+    setPendingInviteCode(null);
+    onInviteCodeConsumed?.();
     setMode("online");
     setPending(color === "b");
     setStatus("Room connected. White owns the board state.");
@@ -202,6 +226,8 @@ export default function CheckersPage({ onExit }: CheckersPageProps) {
 
   function closeLobby(): void {
     leaveRoom();
+    setPendingInviteCode(null);
+    onInviteCodeConsumed?.();
     setLobbyOpen(false);
     setMode("menu");
     setStatus("Challenge the AI, play pass-and-play locally, or invite a friend online.");
@@ -337,13 +363,14 @@ export default function CheckersPage({ onExit }: CheckersPageProps) {
         />
         <MultiplayerLobby
           open={lobbyOpen}
-          initialCode={null}
+          initialCode={pendingInviteCode}
+          gameId="checkers"
           phase={phase}
           roomCode={roomCode}
           color={color}
           peerName={peerName}
           error={multiplayerError}
-          defaultName=""
+          defaultName={defaultName}
           onCreate={createRoom}
           onJoin={joinRoom}
           onLeave={closeLobby}
@@ -403,13 +430,14 @@ export default function CheckersPage({ onExit }: CheckersPageProps) {
 
       <MultiplayerLobby
         open={lobbyOpen}
-        initialCode={null}
+        initialCode={pendingInviteCode}
+        gameId="checkers"
         phase={phase}
         roomCode={roomCode}
         color={color}
         peerName={peerName}
         error={multiplayerError}
-        defaultName=""
+        defaultName={defaultName}
         onCreate={createRoom}
         onJoin={joinRoom}
         onLeave={closeLobby}

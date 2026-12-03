@@ -4,9 +4,18 @@ import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import SoundToggleButton from "@/components/SoundToggleButton";
 import HandCamPreview from "@/components/HandCamPreview";
 import OpponentCam from "@/components/OpponentCam";
 import { useHandTracker } from "@/hooks/useHandTracker";
+import {
+  playAirHockeyGoal,
+  playAirHockeyHit,
+  playAirHockeyServe,
+  playAirHockeyWall,
+  playGameLoseSound,
+  playGameWinSound,
+} from "@/lib/audio";
 import {
   createArenaEnvironment,
   createStudioFloorTexture,
@@ -122,9 +131,26 @@ export default function AirHockeyArena({
   const onLocalMalletRef = useRef(onLocalMallet);
   const onSnapshotRef = useRef(onSnapshot);
 
-  useEffect(() => { scoresRef.current = scores; }, [scores]);
+  const prevScoresRef = useRef(scores);
+  const prevWinnerRef = useRef(winner);
+  useEffect(() => {
+    const prev = prevScoresRef.current;
+    if (scores.w > prev.w || scores.b > prev.b) {
+      const scorer: AirColor = scores.w > prev.w ? "w" : "b";
+      playAirHockeyGoal(scorer === playerColor);
+    }
+    prevScoresRef.current = scores;
+    scoresRef.current = scores;
+  }, [scores, playerColor]);
   useEffect(() => { serverRef.current = server; }, [server]);
-  useEffect(() => { winnerRef.current = winner; }, [winner]);
+  useEffect(() => {
+    if (winner && winner !== prevWinnerRef.current) {
+      if (winner === playerColor) playGameWinSound();
+      else playGameLoseSound();
+    }
+    prevWinnerRef.current = winner;
+    winnerRef.current = winner;
+  }, [winner, playerColor]);
   useEffect(() => { rallyKeyRef.current = rallyKey; }, [rallyKey]);
   useEffect(() => { remoteMalletRef.current = remoteMallet; }, [remoteMallet]);
   useEffect(() => { snapshotRef.current = snapshot; }, [snapshot]);
@@ -410,6 +436,7 @@ export default function AirHockeyArena({
       if (approach < 0.4) {
         puckState.vx = nx * speed + velX * 0.4;
         puckState.vz = nz * speed + velZ * 0.4;
+        playAirHockeyHit(speed / 8.4);
       }
     }
 
@@ -425,6 +452,7 @@ export default function AirHockeyArena({
         const dir = serverRef.current === "w" ? 1 : -1;
         puckState.vx = (Math.random() - 0.5) * 0.4;
         puckState.vz = dir * 1.25;
+        playAirHockeyServe();
       }
 
       puckState.x += puckState.vx * dt;
@@ -439,10 +467,14 @@ export default function AirHockeyArena({
       const sideLimit = AIR_TABLE_HALF_WIDTH - AIR_PUCK_RADIUS;
       if (puckState.x > sideLimit) {
         puckState.x = sideLimit;
+        const impact = Math.abs(puckState.vx) / 7;
         puckState.vx = -Math.abs(puckState.vx) * 0.88;
+        if (impact > 0.06) playAirHockeyWall(impact);
       } else if (puckState.x < -sideLimit) {
         puckState.x = -sideLimit;
+        const impact = Math.abs(puckState.vx) / 7;
         puckState.vx = Math.abs(puckState.vx) * 0.88;
+        if (impact > 0.06) playAirHockeyWall(impact);
       }
 
       const backLimit = AIR_TABLE_HALF_LENGTH - AIR_PUCK_RADIUS;
@@ -453,7 +485,9 @@ export default function AirHockeyArena({
           return;
         }
         puckState.z = Math.sign(puckState.z) * backLimit;
+        const impact = Math.abs(puckState.vz) / 7;
         puckState.vz = -puckState.vz * 0.88;
+        if (impact > 0.06) playAirHockeyWall(impact);
       }
 
       collideMallet(
@@ -721,6 +755,7 @@ export default function AirHockeyArena({
         <Button variant="outline" onClick={onExit}>← All Games</Button>
         <Badge variant="info">Air Hockey · 3D hand arena</Badge>
         <Button variant="outline" size="sm" onClick={onRematch}>Rematch</Button>
+        <SoundToggleButton />
       </div>
 
       <div className="pointer-events-none absolute left-1/2 top-4 z-20 -translate-x-1/2 rounded-xl border border-cyan-500/25 bg-black/55 px-5 py-2 backdrop-blur-md light:border-teal-300 light:bg-[#fffdf8]/90">

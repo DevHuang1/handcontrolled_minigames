@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import SoundToggleButton from "@/components/SoundToggleButton";
+import { playUiBack, playUiClick, playUiConfirm, playUiHover } from "@/lib/audio";
 import { dynamicWithRetry } from "@/lib/dynamicWithRetry";
 
 const CheckersPage = dynamicWithRetry(
@@ -140,14 +142,18 @@ export default function MinigamesPage() {
     if (game) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "ArrowRight") {
+        playUiHover();
         setSelected((index) => (index + 1) % GAMES.length);
         setDetailsOpen(false);
       } else if (event.key === "ArrowLeft") {
+        playUiHover();
         setSelected((index) => (index - 1 + GAMES.length) % GAMES.length);
         setDetailsOpen(false);
       } else if (event.key === "Enter") {
+        playUiConfirm();
         setGame(current.id);
       } else if (event.key === "Escape") {
+        playUiBack();
         setDetailsOpen(false);
       }
     };
@@ -215,7 +221,8 @@ export default function MinigamesPage() {
           <span>Settings</span>
         </nav>
 
-        <div className="flex items-center gap-4 text-sm text-white/70">
+        <div className="flex items-center gap-3 text-sm text-white/70">
+          <SoundToggleButton variant="outline" size="sm" showLabel className="border-white/20 bg-black/30 text-white hover:bg-white/10" />
           <span className="hidden rounded-full border border-white/15 bg-black/30 px-3 py-1 text-[11px] uppercase tracking-[0.18em] sm:inline">
             2-player local &amp; online
           </span>
@@ -259,7 +266,10 @@ export default function MinigamesPage() {
           <div className="mt-7 flex flex-wrap items-center gap-3">
             <button
               type="button"
-              onClick={() => setGame(current.id)}
+              onClick={() => {
+                playUiConfirm();
+                setGame(current.id);
+              }}
               className="group flex items-center gap-3 rounded-full px-7 py-3.5 text-sm font-bold uppercase tracking-[0.16em] text-[#05070f] shadow-[0_12px_40px_rgba(0,0,0,0.5)] transition hover:scale-[1.03]"
               style={{ backgroundColor: current.accent }}
             >
@@ -268,7 +278,10 @@ export default function MinigamesPage() {
             </button>
             <button
               type="button"
-              onClick={() => setDetailsOpen((open) => !open)}
+              onClick={() => {
+                playUiClick();
+                setDetailsOpen((open) => !open);
+              }}
               className="rounded-full border border-white/20 bg-white/5 px-6 py-3.5 text-sm font-medium text-white/80 backdrop-blur-sm transition hover:border-white/40 hover:bg-white/10"
             >
               {detailsOpen ? "Close details" : "Details"}
@@ -326,10 +339,18 @@ export default function MinigamesPage() {
                 type="button"
                 aria-label={`Select ${entry.title}`}
                 aria-pressed={active}
-                onMouseEnter={() => setSelected(index)}
+                onMouseEnter={() => {
+                  if (index !== selected) playUiHover();
+                  setSelected(index);
+                }}
                 onClick={() => {
-                  if (active) setGame(entry.id);
-                  else setSelected(index);
+                  if (active) {
+                    playUiConfirm();
+                    setGame(entry.id);
+                  } else {
+                    playUiClick();
+                    setSelected(index);
+                  }
                 }}
                 className={`group relative h-44 w-32 shrink-0 overflow-hidden rounded-xl border bg-cover bg-center text-left transition-all duration-300 sm:h-52 sm:w-40 ${
                   active

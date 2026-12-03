@@ -4,9 +4,20 @@ import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import SoundToggleButton from "@/components/SoundToggleButton";
 import HandCamPreview from "@/components/HandCamPreview";
 import OpponentCam from "@/components/OpponentCam";
 import { useHandTracker } from "@/hooks/useHandTracker";
+import {
+  playCheckersCapture,
+  playCheckersGrab,
+  playCheckersKing,
+  playCheckersMove,
+  playGameDrawSound,
+  playGameLoseSound,
+  playGameWinSound,
+  playUiError,
+} from "@/lib/audio";
 import {
   createArenaEnvironment,
   createStudioFloorTexture,
@@ -104,9 +115,35 @@ export default function CheckersArena({
     onStream: online?.onStream,
   });
 
+  const prevStateRef = useRef(state);
   useEffect(() => {
+    const prev = prevStateRef.current;
+    if (prev !== state) {
+      const prevTotal = countPieces(prev.board, "w") + countPieces(prev.board, "b");
+      const nextTotal = countPieces(state.board, "w") + countPieces(state.board, "b");
+      const prevKings = prev.board.flat().filter((p) => p?.king).length;
+      const nextKings = state.board.flat().filter((p) => p?.king).length;
+      const isReset = nextTotal > prevTotal;
+      if (!isReset) {
+        const captured = prevTotal - nextTotal;
+        if (captured > 0) {
+          playCheckersCapture(captured);
+        } else if (prev.turn !== state.turn) {
+          playCheckersMove();
+        }
+        if (nextKings > prevKings) {
+          playCheckersKing();
+        }
+      }
+      if (state.winner && state.winner !== prev.winner) {
+        if (state.winner === "draw") playGameDrawSound();
+        else if (playerColor === "both" || state.winner === playerColor) playGameWinSound();
+        else playGameLoseSound();
+      }
+    }
+    prevStateRef.current = state;
     stateRef.current = state;
-  }, [state]);
+  }, [state, playerColor]);
   useEffect(() => {
     canMoveRef.current = canMove;
   }, [canMove]);
@@ -465,6 +502,7 @@ export default function CheckersArena({
     function grab(square: CheckersSquare | null) {
       if (!square) return;
       if (!pieceCanMove(square)) {
+        playUiError();
         setHint(
           "Only your pieces on your turn — captures are mandatory elsewhere.",
         );
@@ -472,9 +510,11 @@ export default function CheckersArena({
       }
       const moves = legalFrom(square);
       if (moves.length === 0) {
+        playUiError();
         setHint("That piece has no legal moves — a capture may be mandatory.");
         return;
       }
+      playCheckersGrab();
       selectedSquare = square;
       legal = moves;
       const pos = squarePos(square);
@@ -503,6 +543,7 @@ export default function CheckersArena({
       }
       const move = findMoveForDrop(legal, square);
       if (!move) {
+        playUiError();
         clearSelection("Not a legal destination.");
         return;
       }
@@ -754,6 +795,7 @@ export default function CheckersArena({
         >
           Restart
         </Button>
+        <SoundToggleButton />
       </div>
 
       <div className="absolute right-4 top-4 z-20 w-44">

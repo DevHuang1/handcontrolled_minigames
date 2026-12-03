@@ -40,6 +40,14 @@ import {
   trainXpPop,
   trainLevelUpIn,
 } from "@/lib/animations";
+import {
+  playCaptureSound,
+  playGameDrawSound,
+  playGameWinSound,
+  playMoveSound,
+  playPuzzleCorrectSound,
+  playPuzzleWrongSound,
+} from "@/lib/audio";
 import type { JSAnimation } from "animejs";
 
 const Chessboard = dynamic(
@@ -326,6 +334,8 @@ function PuzzleRushRun({
     const recorded = recordRunScore(progressRef.current, mode, solvedCount);
     progressRef.current = recorded.progress;
     onProgressUpdate(recorded.progress);
+    if (recorded.newBest) playGameWinSound();
+    else playGameDrawSound();
     setFinished({ newBest: recorded.newBest });
   }, [mode, solvedCount, onProgressUpdate]);
 
@@ -361,14 +371,20 @@ function PuzzleRushRun({
     setXpThisRun((xp) => xp + outcome.xpGained);
     setXpPop(outcome.xpGained);
     setPulse(true);
+    if (outcome.leveledUp) {
+      playGameWinSound();
+      setLeveledUpNow(true);
+    } else {
+      playPuzzleCorrectSound();
+    }
     window.setTimeout(() => setPulse(false), 650);
     window.setTimeout(() => setXpPop(null), 1100);
-    if (outcome.leveledUp) setLeveledUpNow(true);
     window.setTimeout(() => setLeveledUpNow(false), 2600);
     window.setTimeout(loadNext, 850);
   }, [current, usedHintThisPuzzle, onProgressUpdate, loadNext]);
 
   const handleWrong = useCallback(() => {
+    playPuzzleWrongSound();
     setShake(true);
     window.setTimeout(() => setShake(false), 450);
     // Only the FIRST wrong move counts the attempt as failed for stats.
@@ -430,6 +446,8 @@ function PuzzleRushRun({
 
       const playedUci = `${applied.from}${applied.to}${applied.promotion ?? ""}`;
       if (playedUci === expectedUci || expectedUci.startsWith(playedUci)) {
+        if (applied.captured) playCaptureSound();
+        else playMoveSound();
         setBoardFen(chess.fen());
         stepRef.current += 1;
         if (stepRef.current >= current.playerMovesUci.length) {
@@ -440,7 +458,8 @@ function PuzzleRushRun({
           window.setTimeout(() => {
             try {
               const reply = chess.move(uciToMove(replyUci));
-              void reply;
+              if (reply?.captured) playCaptureSound();
+              else playMoveSound();
               stepRef.current += 1;
               setBoardFen(chess.fen());
             } catch {

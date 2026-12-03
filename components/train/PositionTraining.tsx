@@ -19,6 +19,12 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import {
+  playCaptureSound,
+  playMoveSound,
+  playPuzzleCorrectSound,
+  playPuzzleWrongSound,
+} from "@/lib/audio";
 
 const Chessboard = dynamic(
   () => import("react-chessboard").then((mod) => mod.Chessboard),
@@ -489,6 +495,8 @@ function PracticeView({
     (solved: boolean) => {
       if (finishedRef.current) return;
       finishedRef.current = true;
+      if (solved) playPuzzleCorrectSound();
+      else playPuzzleWrongSound();
       setFinished(true);
       setLocked(true);
       setFeedback(
@@ -517,7 +525,9 @@ function PracticeView({
     }
     window.setTimeout(() => {
       try {
-        chessRef.current.move(reply.san);
+        const appliedReply = chessRef.current.move(reply.san);
+        if (appliedReply?.captured) playCaptureSound();
+        else playMoveSound();
         stepRef.current += 1;
         setStepIndex(stepRef.current);
         setBoardFen(chessRef.current.fen());
@@ -551,11 +561,14 @@ function PracticeView({
       }
       if (applied.san !== expected.san) {
         chessRef.current.undo();
+        playPuzzleWrongSound();
         mistakesRef.current += 1;
         setMistakes(mistakesRef.current);
         setFeedback("Legal move, but not the training line. Look for a stronger idea.");
         return false;
       }
+      if (applied.captured) playCaptureSound();
+      else playMoveSound();
       stepRef.current += 1;
       setStepIndex(stepRef.current);
       setBoardFen(chessRef.current.fen());

@@ -4,7 +4,16 @@ import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import SoundToggleButton from "@/components/SoundToggleButton";
 import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
+import {
+  createRaceEngineAudio,
+  playRaceCarBump,
+  playRaceCountdown,
+  playRaceFinish,
+  playRaceLap,
+  playRaceWallScrape,
+} from "@/lib/audio";
 import { buildRacingWorld } from "@/lib/racingScene3D";
 import {
   createRaceCarMesh,
@@ -177,6 +186,9 @@ export default function RacingArena({
   const onSnapshotRef = useRef(onSnapshot);
   const hudKeyRef = useRef("");
   const [hud, setHud] = useState<HudState>(EMPTY_HUD);
+  const [qrVisibleOverride, setQrVisibleOverride] = useState<boolean | null>(
+    null,
+  );
 
   useEffect(() => {
     onSnapshotRef.current = onSnapshot;
@@ -255,6 +267,12 @@ export default function RacingArena({
     let cameraBInit = false;
     const cameraWPos = new THREE.Vector3();
     const cameraBPos = new THREE.Vector3();
+    const engineAudio = createRaceEngineAudio();
+    let lastCountdownTick = 4;
+    let goSoundPlayed = false;
+    let finishSoundPlayed = false;
+    let lastPlayerLaps = 0;
+    let lastRivalLaps = 0;
     let animationFrame = 0;
     let lastFrame = performance.now();
     let lastRenderedAt = 0;
@@ -318,9 +336,11 @@ export default function RacingArena({
             controlB = freshRaceControl(controlsRef.current.b, now);
           }
           let remaining = dt;
+          let maxWallHit = 0;
+          let maxCarBump = 0;
           while (remaining > 1e-6) {
             const slice = Math.min(remaining, 1 / 120);
-            stepRaceCar(
+            const hitW = stepRaceCar(
               cars.w,
               controlW,
               slice,
@@ -328,7 +348,7 @@ export default function RacingArena({
               effectiveTrackId,
               { accelMul: carSpecW.accelMul, steerMul: carSpecW.steerMul },
             );
-            stepRaceCar(
+            const hitB = stepRaceCar(
               cars.b,
               controlB,
               slice,
@@ -337,9 +357,14 @@ export default function RacingArena({
               effectiveTrackId,
               { accelMul: carSpecB.accelMul, steerMul: carSpecB.steerMul },
             );
-            resolveCarCollision(cars.w, cars.b);
+            const bump = resolveCarCollision(cars.w, cars.b);
+            const localWallHit = mode === "split" ? Math.max(hitW, hitB) : playerColor === "w" ? hitW : hitB;
+            if (localWallHit > maxWallHit) maxWallHit = localWallHit;
+            if (bump > maxCarBump) maxCarBump = bump;
             remaining -= slice;
           }
+          if (maxWallHit > 0.15) playRaceWallScrape(maxWallHit);
+          if (maxCarBump > 0.15) playRaceCarBump(maxCarBump);
           winner = raceWinner(cars);
           if (winner) goAt = goAt || now;
         }
@@ -482,6 +507,46 @@ export default function RacingArena({
         if (hidden) otherMesh.visible = true;
       }
 
+      // Trigger countdown beeps, GO tone, lap chimes, finish fanfare & engine synth
+      if (!winner) {
+        if (countdownMs > 0) {
+          const sec = Math.ceil(countdownMs / 1000);
+          if ((sec === 3 || sec === 2 || sec === 1) && sec < lastCountdownTick) {
+            lastCountdownTick = sec;
+            playRaceCountdown(sec);
+          }
+        } else if (!goSoundPlayed) {
+          goSoundPlayed = true;
+          playRaceCountdown("go");
+        }
+      }
+      const myLaps = playerColor === "w" ? cars.w.laps : cars.b.laps;
+      const otherLaps = playerColor === "w" ? cars.b.laps : cars.w.laps;
+      if (myLaps > lastPlayerLaps && myLaps < RACE_LAPS) {
+        playRaceLap(myLaps === RACE_LAPS - 1);
+      } else if (mode === "split" && otherLaps > lastRivalLaps && otherLaps < RACE_LAPS) {
+        playRaceLap(otherLaps === RACE_LAPS - 1);
+      }
+      lastPlayerLaps = myLaps;
+      lastRivalLaps = otherLaps;
+      if (winner && !finishSoundPlayed) {
+        finishSoundPlayed = true;
+        playRaceFinish(mode === "split" ? true : winner === playerColor);
+      }
+      const engineSpeed =
+        mode === "split"
+          ? Math.max(cars.w.speed, cars.b.speed)
+          : cars[playerColor].speed;
+      const engineBraking =
+        mode === "split"
+          ? Boolean(controlsRef.current.w.brake || controlsRef.current.b.brake)
+          : Boolean(controlsRef.current[playerColor].brake);
+      engineAudio.update(
+        engineSpeed / RACE_MAX_SPEED,
+        engineBraking,
+        countdownMs <= 0 && !winner,
+      );
+
       const leader =
         cars.w.progress >= cars.b.progress ? ("w" as const) : ("b" as const);
       const showGo = !winner && goAt > 0 && now - goAt < 850;
@@ -553,6 +618,7 @@ export default function RacingArena({
 
     return () => {
       disposed = true;
+      engineAudio.dispose();
       if (typeof window !== "undefined") {
         delete (window as unknown as { __raceDebug?: unknown }).__raceDebug;
       }
@@ -617,86 +683,106 @@ export default function RacingArena({
         <Button variant="outline" size="sm" onClick={onRematch}>
           Rematch
         </Button>
+        <SoundToggleButton />
         {online && (
           <Badge variant="outline" className="font-mono text-[10px]">
             {online.roomCode ?? "Room"} · {online.connected ? "connected" : "waiting"}
           </Badge>
         )}
         {phone && (
-          <Badge variant="outline" className="font-mono text-[10px]">
-            {phone.roomCode ?? "Phone room"} ·{" "}
-            {phone.connected ? "phone connected" : "phone waiting"}
-          </Badge>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              setQrVisibleOverride((current) =>
+                current === null ? phone.connected : !current,
+              )
+            }
+            className="font-mono text-[10px]"
+          >
+            📱 {phone.connected ? "Phone connected" : "Phone QR"}
+          </Button>
         )}
       </div>
 
-      {phone && !phone.connected && phone.qr && (
-        <div className="pointer-events-none absolute bottom-5 left-4 z-20 rounded-xl border border-amber-300/30 bg-black/70 p-2 text-center backdrop-blur-md">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={phone.qr}
-            alt="QR code for the phone steering wheel"
-            className="h-28 w-28 rounded-lg bg-white p-1"
-          />
-          <div className="mt-1 font-mono text-[9px] uppercase tracking-[0.18em] text-amber-200">
-            Scan to drive
-          </div>
-          <div className="font-mono text-[10px] text-white/60">
-            {phone.roomCode ?? "—"}
-          </div>
-        </div>
-      )}
+      {(() => {
+        const showPhoneQr =
+          Boolean(phone?.qr) &&
+          (qrVisibleOverride !== null ? qrVisibleOverride : !phone?.connected);
+        return (
+          <>
+            {showPhoneQr && phone?.qr && (
+              <div className="absolute bottom-5 left-4 z-20 rounded-xl border border-amber-300/35 bg-black/80 p-2.5 text-center shadow-2xl backdrop-blur-md">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={phone.qr}
+                  alt="QR code for your phone steering wheel"
+                  className="h-32 w-32 rounded-lg bg-white p-1"
+                />
+                <div className="mt-1.5 font-mono text-[9px] uppercase tracking-[0.18em] text-amber-200">
+                  Scan for your wheel
+                </div>
+                <div className="font-mono text-[10px] text-white/60">
+                  {phone.roomCode ?? "—"}
+                </div>
+              </div>
+            )}
 
-      <div className="pointer-events-none absolute left-1/2 top-4 z-20 w-[min(88vw,42rem)] -translate-x-1/2">
-        <div className="mx-auto w-fit rounded-xl border border-cyan-400/20 bg-black/60 px-5 py-2 text-center backdrop-blur-md">
-          <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-zinc-400">
-            {mode === "split" ? "Split screen · two wheel controllers" : "First to 3 laps"}
-          </div>
-          <div className="mt-1 flex items-center justify-center gap-4 text-lg font-bold">
-            <span className="flex items-baseline gap-1.5 text-cyan-300">
-              <span>
-                {leftLabel} {Math.min(leftScore + 1, RACE_LAPS)}/{RACE_LAPS}
-              </span>
-              <span className="font-mono text-[10px] font-medium text-cyan-200/70">
-                {carSpecW.name}
-              </span>
-            </span>
-            <span className="text-zinc-600">·</span>
-            <span className="flex items-baseline gap-1.5 text-rose-300">
-              <span>
-                {rightLabel} {Math.min(rightScore + 1, RACE_LAPS)}/{RACE_LAPS}
-              </span>
-              <span className="font-mono text-[10px] font-medium text-rose-200/70">
-                {carSpecB.name}
-              </span>
-            </span>
-          </div>
-        </div>
-      </div>
+            <div className="pointer-events-none absolute left-1/2 top-4 z-20 w-[min(88vw,42rem)] -translate-x-1/2">
+              <div className="mx-auto w-fit rounded-xl border border-cyan-400/20 bg-black/60 px-5 py-2 text-center backdrop-blur-md">
+                <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-zinc-400">
+                  {mode === "split"
+                    ? "Split screen · two wheel controllers"
+                    : "First to 3 laps"}
+                </div>
+                <div className="mt-1 flex items-center justify-center gap-4 text-lg font-bold">
+                  <span className="flex items-baseline gap-1.5 text-cyan-300">
+                    <span>
+                      {leftLabel} {Math.min(leftScore + 1, RACE_LAPS)}/{RACE_LAPS}
+                    </span>
+                    <span className="font-mono text-[10px] font-medium text-cyan-200/70">
+                      {carSpecW.name}
+                    </span>
+                  </span>
+                  <span className="text-zinc-600">·</span>
+                  <span className="flex items-baseline gap-1.5 text-rose-300">
+                    <span>
+                      {rightLabel} {Math.min(rightScore + 1, RACE_LAPS)}/{RACE_LAPS}
+                    </span>
+                    <span className="font-mono text-[10px] font-medium text-rose-200/70">
+                      {carSpecB.name}
+                    </span>
+                  </span>
+                </div>
+              </div>
+            </div>
 
-      {mode === "split" && (
-        <>
-          <div className="pointer-events-none absolute bottom-5 left-[clamp(1rem,12vw,8rem)] z-20 rounded-lg border border-cyan-400/25 bg-black/50 px-3 py-2 font-mono text-[11px] text-cyan-200 backdrop-blur-sm">
-            P1 · {Math.round(hud.wSpeed * 3.6)} km/h
-          </div>
-          <div className="pointer-events-none absolute bottom-5 right-[clamp(1rem,12vw,8rem)] z-20 rounded-lg border border-rose-400/25 bg-black/50 px-3 py-2 font-mono text-[11px] text-rose-200 backdrop-blur-sm">
-            P2 · {Math.round(hud.bSpeed * 3.6)} km/h
-          </div>
-          <div className="pointer-events-none absolute inset-y-0 left-1/2 z-10 w-px bg-white/10" />
-        </>
-      )}
+            {mode === "split" && (
+              <>
+                <div className="pointer-events-none absolute bottom-5 left-[clamp(1rem,12vw,8rem)] z-20 rounded-lg border border-cyan-400/25 bg-black/50 px-3 py-2 font-mono text-[11px] text-cyan-200 backdrop-blur-sm">
+                  P1 · {Math.round(hud.wSpeed * 3.6)} km/h
+                </div>
+                <div className="pointer-events-none absolute bottom-5 right-[clamp(1rem,12vw,8rem)] z-20 rounded-lg border border-rose-400/25 bg-black/50 px-3 py-2 font-mono text-[11px] text-rose-200 backdrop-blur-sm">
+                  P2 · {Math.round(hud.bSpeed * 3.6)} km/h
+                </div>
+                <div className="pointer-events-none absolute inset-y-0 left-1/2 z-10 w-px bg-white/10" />
+              </>
+            )}
 
-      {mode !== "split" && (
-        <div className="pointer-events-none absolute bottom-5 right-4 z-20 rounded-lg border border-cyan-400/25 bg-black/50 px-3 py-2 font-mono text-[11px] text-cyan-200 backdrop-blur-sm">
-          {Math.round((playerColor === "w" ? hud.wSpeed : hud.bSpeed) * 3.6)} km/h
-        </div>
-      )}
+            {mode !== "split" && (
+              <div className="pointer-events-none absolute bottom-5 right-4 z-20 rounded-lg border border-cyan-400/25 bg-black/50 px-3 py-2 font-mono text-[11px] text-cyan-200 backdrop-blur-sm">
+                {Math.round((playerColor === "w" ? hud.wSpeed : hud.bSpeed) * 3.6)} km/h
+              </div>
+            )}
 
-      {mode !== "split" && (
-        <div className="pointer-events-none absolute bottom-5 left-4 z-20 max-w-[min(82vw,26rem)] rounded-lg border border-white/10 bg-black/50 px-3 py-2 text-[11px] leading-relaxed text-white/55 backdrop-blur-sm">
-          W / ↑ accelerate · S / ↓ brake · A D / ← → steer
-        </div>
-      )}
+            {mode !== "split" && !showPhoneQr && (
+              <div className="pointer-events-none absolute bottom-5 left-4 z-20 max-w-[min(82vw,26rem)] rounded-lg border border-white/10 bg-black/50 px-3 py-2 text-[11px] leading-relaxed text-white/55 backdrop-blur-sm">
+                W / ↑ accelerate · S / ↓ brake · A D / ← → steer
+              </div>
+            )}
+          </>
+        );
+      })()}
 
       {hud.countdownMs > 0 && !hud.winner && (
         <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center">

@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import MultiplayerLobby from "@/components/MultiplayerLobby";
 import BadmintonArena from "@/components/minigames/BadmintonArena";
-import { useMultiplayer } from "@/hooks/useMultiplayer";
+import { storedMultiplayerName, useMultiplayer } from "@/hooks/useMultiplayer";
 import {
   BAD_RACKET_MAX_X,
   BAD_RACKET_MAX_Y,
@@ -25,13 +25,25 @@ import type { GameResult } from "@/lib/puzzleProgress";
 
 type BadmintonPageProps = {
   onExit: () => void;
+  initialInviteCode?: string | null;
+  onInviteCodeConsumed?: () => void;
 };
 
 type Mode = "menu" | "practice" | "online";
 
-export default function BadmintonPage({ onExit }: BadmintonPageProps) {
-  const [mode, setMode] = useState<Mode>("menu");
-  const [lobbyOpen, setLobbyOpen] = useState(false);
+export default function BadmintonPage({
+  onExit,
+  initialInviteCode = null,
+  onInviteCodeConsumed,
+}: BadmintonPageProps) {
+  const [mode, setMode] = useState<Mode>(() =>
+    initialInviteCode ? "online" : "menu",
+  );
+  const [lobbyOpen, setLobbyOpen] = useState(Boolean(initialInviteCode));
+  const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(
+    initialInviteCode,
+  );
+  const [defaultName] = useState(() => storedMultiplayerName());
   const [scores, setScores] = useState<BadScores>(initialBadScores);
   const [server, setServer] = useState<BadColor>("w");
   const [winner, setWinner] = useState<BadColor | null>(null);
@@ -66,8 +78,20 @@ export default function BadmintonPage({ onExit }: BadmintonPageProps) {
     sendRelay,
   } = multiplayer;
 
+  useEffect(() => {
+    if (!initialInviteCode) return;
+    const frame = window.requestAnimationFrame(() => {
+      setPendingInviteCode(initialInviteCode);
+      setMode("online");
+      setLobbyOpen(true);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [initialInviteCode]);
+
   function handleOnlineReady(): void {
     setLobbyOpen(false);
+    setPendingInviteCode(null);
+    onInviteCodeConsumed?.();
     setMode("online");
     setSnapshot(null);
     setScores(initialBadScores());
@@ -167,6 +191,8 @@ export default function BadmintonPage({ onExit }: BadmintonPageProps) {
 
   function closeLobby(): void {
     leaveRoom();
+    setPendingInviteCode(null);
+    onInviteCodeConsumed?.();
     setLobbyOpen(false);
     setMode("menu");
     resetMatch();
@@ -250,13 +276,14 @@ export default function BadmintonPage({ onExit }: BadmintonPageProps) {
         />
         <MultiplayerLobby
           open={lobbyOpen}
-          initialCode={null}
+          initialCode={pendingInviteCode}
+          gameId="badminton"
           phase={phase}
           roomCode={roomCode}
           color={color}
           peerName={peerName}
           error={multiplayerError}
-          defaultName=""
+          defaultName={defaultName}
           onCreate={createRoom}
           onJoin={joinRoom}
           onLeave={closeLobby}
@@ -313,13 +340,14 @@ export default function BadmintonPage({ onExit }: BadmintonPageProps) {
 
       <MultiplayerLobby
         open={lobbyOpen}
-        initialCode={null}
+        initialCode={pendingInviteCode}
+        gameId="badminton"
         phase={phase}
         roomCode={roomCode}
         color={color}
         peerName={peerName}
         error={multiplayerError}
-        defaultName=""
+        defaultName={defaultName}
         onCreate={createRoom}
         onJoin={joinRoom}
         onLeave={closeLobby}

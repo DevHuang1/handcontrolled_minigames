@@ -6,6 +6,8 @@ import {
   playMoveSound,
   playCaptureSound,
   playCheckSound,
+  playCastleSound,
+  playPromotionSound,
 } from "@/lib/audio";
 import { buildMinimaxTrace, evaluateMaterial } from "@/lib/minimax";
 import { buildMctsTrace } from "@/lib/mcts";
@@ -606,7 +608,9 @@ export function useChessGame(
       nextFen,
       liveProvenance,
     );
-    if (isCapture) playCaptureSound();
+    if (applied.promotion) playPromotionSound();
+    else if (applied.flags.includes("k") || applied.flags.includes("q")) playCastleSound();
+    else if (isCapture) playCaptureSound();
     else if (chess.inCheck()) playCheckSound();
     else playMoveSound();
     updateGameOutcome(chess);
@@ -893,7 +897,11 @@ export function useChessGame(
         setGamePosition(nextFen);
         appendHistoryMove(appliedMoveMeta, nextFen, provenance);
       }
-      if (isCapture) {
+      if (appliedMoveMeta?.promotion) {
+        playPromotionSound();
+      } else if (appliedMoveMeta?.flags.includes("k") || appliedMoveMeta?.flags.includes("q")) {
+        playCastleSound();
+      } else if (isCapture) {
         playCaptureSound();
       } else if (chess.inCheck()) {
         playCheckSound();
@@ -953,7 +961,11 @@ export function useChessGame(
         playerSetbacksRef.current.push(Date.now());
       }
 
-      if (move.captured) {
+      if (move.promotion) {
+        playPromotionSound();
+      } else if (move.flags.includes("k") || move.flags.includes("q")) {
+        playCastleSound();
+      } else if (move.captured) {
         playCaptureSound();
       } else if (chess.inCheck()) {
         playCheckSound();
@@ -1162,7 +1174,11 @@ export function useChessGame(
           uci.length === 5 ? (uci[4] as "q" | "r" | "b" | "n") : undefined,
       });
       if (!move) return;
-      if (move.captured) {
+      if (move.promotion) {
+        playPromotionSound();
+      } else if (move.flags.includes("k") || move.flags.includes("q")) {
+        playCastleSound();
+      } else if (move.captured) {
         playCaptureSound();
       } else if (chess.inCheck()) {
         playCheckSound();

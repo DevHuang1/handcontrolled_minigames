@@ -2,6 +2,7 @@
 
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { playPromotionSound } from "@/lib/audio";
 
 export interface PromotionPickerProps {
   onChoose: (piece: "q" | "r" | "b" | "n") => void;
@@ -27,7 +28,11 @@ export default function PromotionPicker({ onChoose }: PromotionPickerProps) {
               key={piece}
               variant="outline"
               size="icon"
-              onClick={() => onChoose(piece)}
+              silent
+              onClick={() => {
+                playPromotionSound();
+                onChoose(piece);
+              }}
               className="h-12 w-12 text-3xl leading-none text-amber-300 hover:border-amber-400 hover:bg-zinc-700 light:text-amber-900 light:hover:border-amber-500/60 light:hover:bg-amber-50"
             >
               {glyph}

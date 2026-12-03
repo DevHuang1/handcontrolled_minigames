@@ -4,9 +4,18 @@ import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import SoundToggleButton from "@/components/SoundToggleButton";
 import HandCamPreview from "@/components/HandCamPreview";
 import OpponentCam from "@/components/OpponentCam";
 import { useHandTracker } from "@/hooks/useHandTracker";
+import {
+  playGameLoseSound,
+  playGameWinSound,
+  playPingPongBounce,
+  playPingPongNet,
+  playPingPongPaddle,
+  playPingPongPoint,
+} from "@/lib/audio";
 import {
   createArenaEnvironment,
   createStudioFloorTexture,
@@ -132,9 +141,26 @@ export default function PingPongArena({
   const onLocalPaddleRef = useRef(onLocalPaddle);
   const onSnapshotRef = useRef(onSnapshot);
 
-  useEffect(() => { scoresRef.current = scores; }, [scores]);
+  const prevScoresRef = useRef(scores);
+  const prevWinnerRef = useRef(winner);
+  useEffect(() => {
+    const prev = prevScoresRef.current;
+    if (scores.w > prev.w || scores.b > prev.b) {
+      const scorer: PongColor = scores.w > prev.w ? "w" : "b";
+      playPingPongPoint(scorer === playerColor);
+    }
+    prevScoresRef.current = scores;
+    scoresRef.current = scores;
+  }, [scores, playerColor]);
   useEffect(() => { serverRef.current = server; }, [server]);
-  useEffect(() => { winnerRef.current = winner; }, [winner]);
+  useEffect(() => {
+    if (winner && winner !== prevWinnerRef.current) {
+      if (winner === playerColor) playGameWinSound();
+      else playGameLoseSound();
+    }
+    prevWinnerRef.current = winner;
+    winnerRef.current = winner;
+  }, [winner, playerColor]);
   useEffect(() => { rallyKeyRef.current = rallyKey; }, [rallyKey]);
   useEffect(() => { remotePaddleRef.current = remotePaddle; }, [remotePaddle]);
   useEffect(() => { snapshotRef.current = snapshot; }, [snapshot]);
@@ -438,6 +464,7 @@ export default function PingPongArena({
             (Math.random() - 0.5) *
             (role === "practice" && serverRef.current !== playerColor ? 1.8 : 0.75);
           bouncedOnReceiver = false;
+          playPingPongPaddle(0.55);
         } else {
           return;
         }
@@ -468,6 +495,15 @@ export default function PingPongArena({
       lastHitter = rallyCtx.lastHitter;
       bouncedOnReceiver = rallyCtx.bouncedOnReceiver;
       aiShotCount = rallyCtx.aiShotCount ?? aiShotCount;
+      if (outcome.bouncedTable) {
+        playPingPongBounce(Math.min(1, Math.hypot(ball.vx, ball.vy, ball.vz) / 9));
+      }
+      if (outcome.hitBy) {
+        playPingPongPaddle(Math.min(1, Math.abs(ball.vz) / 9));
+      }
+      if (outcome.reason === "net") {
+        playPingPongNet();
+      }
       if (outcome.pointWinner) {
         pointTo(outcome.pointWinner);
       }
@@ -750,6 +786,7 @@ export default function PingPongArena({
         <Button variant="outline" size="sm" onClick={onRematch}>
           Rematch
         </Button>
+        <SoundToggleButton />
       </div>
 
       <div className="pointer-events-none absolute left-1/2 top-4 z-20 -translate-x-1/2 rounded-xl border border-cyan-500/25 bg-black/55 px-5 py-2 backdrop-blur-md light:border-teal-300 light:bg-[#fffdf8]/90">

@@ -328,6 +328,7 @@ export type PongStepOutcome = {
   pointWinner: PongColor | null;
   reason?: PongPointReason;
   hitBy?: PongColor;
+  bouncedTable?: boolean;
 };
 
 /**
@@ -370,6 +371,7 @@ export function stepPongRally(
   }
 
   // Table bounce check
+  let bouncedTable = false;
   if (
     ball.y <= PONG_TABLE_SURFACE_Y &&
     ball.vy < 0 &&
@@ -383,9 +385,11 @@ export function stepPongRally(
       return {
         pointWinner: opponentOf(ctx.lastHitter),
         reason: "own-side",
+        bouncedTable: true,
       };
     }
     ctx.bouncedOnReceiver = true;
+    bouncedTable = true;
     ball.y = PONG_TABLE_SURFACE_Y;
     ball.vy = -ball.vy * PONG_TABLE_BOUNCE;
     ball.vx *= 0.995;
@@ -484,7 +488,7 @@ export function stepPongRally(
       : { pointWinner: opponentOf(ctx.lastHitter), reason: "out", hitBy };
   }
 
-  return { pointWinner: null, hitBy };
+  return { pointWinner: null, hitBy, bouncedTable: bouncedTable || undefined };
 }
 
 export function initialPongScores(): PongScores {
