@@ -9,7 +9,7 @@ import {
 } from "./racing";
 import { resolveRaceEnv, type RaceEnvId, type RaceEnvTheme } from "./racingEnvironments";
 
-const TRACK_SEGMENTS = 480;
+const TRACK_SEGMENTS = 720;
 
 function seededRandom(seed: number): () => number {
   let state = seed >>> 0;
@@ -39,7 +39,10 @@ function createSkyTexture(theme: RaceEnvTheme): THREE.CanvasTexture | null {
   return texture;
 }
 
-function createOutdoorGroundTexture(theme: RaceEnvTheme): THREE.CanvasTexture | null {
+function createOutdoorGroundTexture(
+  theme: RaceEnvTheme,
+  repeat = 22,
+): THREE.CanvasTexture | null {
   if (typeof document === "undefined") return null;
   const canvas = document.createElement("canvas");
   canvas.width = 256;
@@ -66,7 +69,7 @@ function createOutdoorGroundTexture(theme: RaceEnvTheme): THREE.CanvasTexture | 
   const texture = new THREE.CanvasTexture(canvas);
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(22, 22);
+  texture.repeat.set(repeat, repeat);
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
 }
@@ -113,7 +116,7 @@ function createAlternatingCurbs(
   trackId: RaceTrackId,
   halfWidth: number,
   theme: RaceEnvTheme,
-  segments = 300,
+  segments = 480,
 ): THREE.Group {
   const group = new THREE.Group();
   const matA = new THREE.MeshStandardMaterial({
@@ -189,7 +192,7 @@ function createStartLine(trackId: RaceTrackId, halfWidth: number): THREE.Group {
   const center = trackCenter(0, trackId);
   group.position.set(center.x, 0.055, center.z);
   group.rotation.y = Math.atan2(tangent.x, tangent.z);
-  const tiles = 14;
+  const tiles = Math.max(14, Math.round(halfWidth));
   const cell = (halfWidth * 2) / tiles;
   const white = new THREE.MeshStandardMaterial({
     color: 0xf8fafc,
@@ -242,7 +245,11 @@ function createStartLine(trackId: RaceTrackId, halfWidth: number): THREE.Group {
   return group;
 }
 
-function createClouds(scene: THREE.Scene, rand: () => number): void {
+function createClouds(
+  scene: THREE.Scene,
+  rand: () => number,
+  maxExtent: number,
+): void {
   const cloudMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.95,
@@ -252,11 +259,11 @@ function createClouds(scene: THREE.Scene, rand: () => number): void {
   });
   for (let i = 0; i < 16; i += 1) {
     const angle = (i / 16) * Math.PI * 2 + rand() * 0.3;
-    const dist = 85 + rand() * 55;
+    const dist = Math.max(110, maxExtent * (0.95 + rand() * 0.5));
     const group = new THREE.Group();
     group.position.set(
       Math.cos(angle) * dist,
-      26 + rand() * 18,
+      32 + maxExtent * 0.06 + rand() * 18,
       Math.sin(angle) * dist,
     );
     const puffs = 3 + Math.floor(rand() * 3);
@@ -339,16 +346,16 @@ function addOutdoorScenery(
       scene.add(tree);
     };
 
-    for (let i = 0; i < 64; i += 1) {
-      const angle = (i / 64) * Math.PI * 2 + rand() * 0.25;
+    for (let i = 0; i < 80; i += 1) {
+      const angle = (i / 80) * Math.PI * 2 + rand() * 0.25;
       const dist = 6 + rand() * (outerBase + 38);
       const x = Math.cos(angle) * dist;
       const z = Math.sin(angle) * dist;
       if (isOffTrack(x, z)) addPine(x, z, 0.9 + rand() * 0.75);
     }
 
-    for (let i = 0; i < 16; i += 1) {
-      const angle = (i / 16) * Math.PI * 2 + rand() * 0.2;
+    for (let i = 0; i < 18; i += 1) {
+      const angle = (i / 18) * Math.PI * 2 + rand() * 0.2;
       const dist = outerBase + 26 + rand() * 24;
       const radius = 14 + rand() * 12;
       const height = 22 + rand() * 20;
@@ -388,8 +395,8 @@ function addOutdoorScenery(
       roughness: 0.8,
     });
 
-    for (let i = 0; i < 18; i += 1) {
-      const angle = (i / 18) * Math.PI * 2 + rand() * 0.2;
+    for (let i = 0; i < 20; i += 1) {
+      const angle = (i / 20) * Math.PI * 2 + rand() * 0.2;
       const dist = outerBase + 16 + rand() * 32;
       const r = 8 + rand() * 9;
       const h = 10 + rand() * 16;
@@ -415,8 +422,8 @@ function addOutdoorScenery(
       scene.add(cap);
     }
 
-    for (let i = 0; i < 42; i += 1) {
-      const angle = (i / 42) * Math.PI * 2 + rand() * 0.3;
+    for (let i = 0; i < 56; i += 1) {
+      const angle = (i / 56) * Math.PI * 2 + rand() * 0.3;
       const dist = 6 + rand() * (outerBase + 25);
       const x = Math.cos(angle) * dist;
       const z = Math.sin(angle) * dist;
@@ -478,8 +485,8 @@ function addOutdoorScenery(
       roughness: 0.75,
       side: THREE.DoubleSide,
     });
-    for (let i = 0; i < 44; i += 1) {
-      const angle = (i / 44) * Math.PI * 2 + rand() * 0.25;
+    for (let i = 0; i < 60; i += 1) {
+      const angle = (i / 60) * Math.PI * 2 + rand() * 0.25;
       const dist = 6 + rand() * (outerBase + 14);
       const x = Math.cos(angle) * dist;
       const z = Math.sin(angle) * dist;
@@ -522,8 +529,8 @@ function addOutdoorScenery(
     });
     const lampMaterial = new THREE.MeshBasicMaterial({ color: 0xbef264 });
     const ringRadius = maxExtent + 12;
-    for (let i = 0; i < 10; i += 1) {
-      const angle = (i / 10) * Math.PI * 2 + Math.PI / 10;
+    for (let i = 0; i < 14; i += 1) {
+      const angle = (i / 14) * Math.PI * 2 + Math.PI / 14;
       const x = Math.cos(angle) * ringRadius;
       const z = Math.sin(angle) * ringRadius * 0.85;
       const mast = new THREE.Mesh(
@@ -570,7 +577,7 @@ function addOutdoorScenery(
   }
 
   if (theme.clouds) {
-    createClouds(scene, rand);
+    createClouds(scene, rand, maxExtent);
   }
 }
 
@@ -586,11 +593,16 @@ export function buildRacingWorld({
   const theme = resolveRaceEnv(envId);
   const trackMeta = RACE_TRACKS[trackId];
   const disposables: THREE.Texture[] = [];
-  const groundSize = Math.max(340, trackMeta.maxExtent * 3.2);
-  const skyRadius = Math.max(235, trackMeta.maxExtent * 2.1);
+  const groundSize = Math.max(400, trackMeta.maxExtent * 4.4);
+  const skyRadius = Math.max(260, trackMeta.maxExtent * 2.1);
+  const worldScale = Math.max(1, trackMeta.maxExtent / 90);
 
   scene.background = new THREE.Color(theme.skyHorizonCss);
-  scene.fog = new THREE.Fog(theme.fogHex, theme.fogNear, theme.fogFar);
+  scene.fog = new THREE.Fog(
+    theme.fogHex,
+    theme.fogNear * worldScale,
+    theme.fogFar * worldScale,
+  );
 
   const skyTexture = createSkyTexture(theme);
   if (skyTexture) {
@@ -627,8 +639,8 @@ export function buildRacingWorld({
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.set(1024, 1024);
   sunLight.shadow.camera.near = 10;
-  sunLight.shadow.camera.far = 340;
-  const shadowSpan = Math.max(85, trackMeta.maxExtent + 18);
+  sunLight.shadow.camera.far = Math.max(340, trackMeta.maxExtent * 3.2);
+  const shadowSpan = Math.max(85, trackMeta.maxExtent * 1.15);
   sunLight.shadow.camera.left = -shadowSpan;
   sunLight.shadow.camera.right = shadowSpan;
   sunLight.shadow.camera.top = shadowSpan;
@@ -641,7 +653,10 @@ export function buildRacingWorld({
   scene.add(rim);
 
   const groundTexture = theme.outdoor
-    ? createOutdoorGroundTexture(theme)
+    ? createOutdoorGroundTexture(
+        theme,
+        Math.max(22, Math.round(groundSize / 15)),
+      )
     : createStudioFloorTexture(theme.groundBaseCss, theme.groundAccentCss);
   if (groundTexture) disposables.push(groundTexture);
 
@@ -734,7 +749,7 @@ export function buildRacingWorld({
   innerRail.castShadow = true;
   scene.add(outerRail, innerRail);
 
-  const dashCount = Math.max(84, Math.round(trackMeta.totalLength / 2.6));
+  const dashCount = Math.max(84, Math.round(trackMeta.totalLength / 5.2));
   const dashMaterial = new THREE.MeshBasicMaterial({
     color: theme.dashHex,
     transparent: true,
@@ -755,7 +770,7 @@ export function buildRacingWorld({
     scene.add(dash);
   }
 
-  const postCount = Math.max(72, Math.round(trackMeta.totalLength / 3.4));
+  const postCount = Math.max(72, Math.round(trackMeta.totalLength / 9));
   for (let i = 0; i < postCount; i += 1) {
     const angle = (i / postCount) * Math.PI * 2;
     const center = trackCenter(angle, trackId);

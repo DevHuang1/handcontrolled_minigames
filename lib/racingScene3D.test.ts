@@ -36,7 +36,7 @@ describe("racingScene3D", () => {
         expect(() => world.disposeTextures()).not.toThrow();
       }
     }
-  });
+  }, 30_000);
 
   it("builds distinct valid 3D car meshes for all car models and rival tints", () => {
     for (const car of RACE_CAR_LIST) {

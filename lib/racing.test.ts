@@ -187,12 +187,20 @@ describe("racing rules", () => {
     expect(Math.hypot(trackTangent(0).x, trackTangent(0).z)).toBeCloseTo(1, 5);
   });
 
+  it("builds much longer and wider circuits", () => {
+    for (const track of RACE_TRACK_LIST) {
+      expect(track.halfWidth * 2).toBeGreaterThanOrEqual(48);
+      expect(track.totalLength).toBeGreaterThan(560);
+      expect(track.maxExtent).toBeGreaterThan(140);
+    }
+  });
+
   it("lets the AI complete a three-lap race across every circuit without pinching", () => {
     for (const track of RACE_TRACK_LIST) {
       expect(track.minCurvatureRadius).toBeGreaterThan(track.halfWidth + 0.5);
       expect(track.svgPath.startsWith("M")).toBe(true);
       const car = createRaceCar("b", track.id);
-      for (let i = 0; i < 120 * 80 && !car.finished; i += 1) {
+      for (let i = 0; i < 120 * 300 && !car.finished; i += 1) {
         stepRaceCar(
           car,
           aiRaceControl(car, i * (1000 / 120), RACE_AI_MAX_SPEED, track.id),
@@ -204,7 +212,7 @@ describe("racing rules", () => {
       expect(car.finished).toBe(true);
       expect(car.laps).toBeGreaterThanOrEqual(3);
     }
-  });
+  }, 30_000);
 
   it("clamps input and parses snapshots", () => {
     expect(

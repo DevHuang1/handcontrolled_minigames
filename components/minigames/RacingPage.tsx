@@ -22,6 +22,7 @@ import {
 import {
   DEFAULT_RACE_TRACK,
   RACE_LAPS,
+  RACE_TRACK_HALF_WIDTH,
   RACE_TRACK_LIST,
   emptyRaceControl,
   parseRaceSnapshot,
@@ -138,7 +139,7 @@ function TrackAndEnvPicker({
             Circuit Map
           </span>
           <span className="font-mono text-[10px] text-white/40">
-            15m wide roads
+            {Math.round(RACE_TRACK_HALF_WIDTH * 2)}m wide roads
           </span>
         </div>
         <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
@@ -174,8 +175,11 @@ function TrackAndEnvPicker({
                     <span className="truncate text-xs font-bold text-white">
                       {track.name}
                     </span>
-                    <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[8px] uppercase text-white/70">
-                      {track.difficulty}
+                    <span className="whitespace-nowrap rounded bg-white/10 px-1.5 py-0.5 font-mono text-[8px] uppercase text-white/70">
+                      {track.difficulty} ·{" "}
+                      {track.totalLength >= 1000
+                        ? `${(track.totalLength / 1000).toFixed(1)} km`
+                        : `${Math.round(track.totalLength)} m`}
                     </span>
                   </div>
                   {!compact && (

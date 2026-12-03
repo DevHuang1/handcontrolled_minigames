@@ -192,19 +192,33 @@ The Logician panel now reports whether the backend is unreachable or whether
 SWI-Prolog/pyswip is missing. In both cases, make sure this backend process is
 running and `curl http://127.0.0.1:8000/health` succeeds.
 
-### 5. Start the frontend
+### 5. Build and start the frontend
 
 ```bash
-npm run dev
+npm run build
+npm run start
 ```
 
 Open **[http://localhost:3000](http://localhost:3000)** in your browser.
 
-> The dev script runs Next inside `scripts/dev-watchdog.mjs`. Direct
-> `next dev` is blocked by the local guard because Turbopack compilation can
-> spike to 100% CPU. The watchdog stops the dev process group above 65% CPU or
-> 1.5 GB RSS. For the lowest CPU/RAM footprint, use
-> `npm run build && npx next start` instead of the dev compiler.
+> **The dev server is disabled by default.** Turbopack development compilation
+> of this app's three.js / MediaPipe / face-api graph has repeatedly pegged
+> every CPU core and exhausted memory on the target Mac, freezing the desktop.
+> `npm run dev` refuses to start, and `next.config.ts` blocks direct
+> `next dev` / `npx next dev` before Turbopack starts. Use the production
+> server instead:
+>
+> ```bash
+> npm run build
+> npm run start
+> ```
+>
+> A deliberate override exists for development:
+> `SENTIO_ALLOW_DEV=1 npm run dev`. It runs at low scheduler priority under a
+> watchdog that samples the whole process tree every 250 ms and kills it above
+> 45% CPU, 1 GB RSS, low free memory, or high load. Turbopack's dev filesystem
+> cache is disabled because it grew past 500 MB and its write/compaction alone
+> burned ~30 seconds of CPU.
 
 Check backend readiness (including local Whisper model status):
 
