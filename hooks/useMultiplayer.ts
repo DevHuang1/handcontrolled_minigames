@@ -237,7 +237,11 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
     if (dataRelayRef.current && sessionRef.current?.color === "w") {
       try {
         const dc = pc.createDataChannel("relay", {
-          ordered: false,
+          // Keep relay frames ordered. With ordered:false, a late race
+          // snapshot/input could overwrite a newer one and make cars lurch
+          // forward or steer with stale controls. Lost frames are still
+          // dropped immediately instead of blocking the stream.
+          ordered: true,
           maxRetransmits: 0,
         });
         attachDataChannel(dc);

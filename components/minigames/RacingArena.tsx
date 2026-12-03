@@ -18,6 +18,10 @@ import {
 import { buildRacingWorld } from "@/lib/racingScene3D";
 import { upgradeCarMeshWithGlb } from "@/lib/racingCarGlb";
 import {
+  interpolateRaceSnapshotFrames,
+  type RaceSnapshotFrame,
+} from "@/lib/raceInterpolation";
+import {
   createRaceCarMesh,
   type RaceCarWheelRig,
 } from "@/lib/racingCarMesh3D";
@@ -110,6 +114,13 @@ const EMPTY_HUD: HudState = {
   leader: "w",
 };
 
+/**
+ * Render the guest slightly behind the newest packet. The host sends at
+ * 20–30 Hz, so interpolating between the two bracketing snapshots removes the
+ * catch-up lurch that made remote cars look like they were glitching forward.
+ */
+const GUEST_INTERPOLATION_DELAY_MS = 90;
+
 function lerpAngle(from: number, to: number, amount: number): number {
   let delta = to - from;
   while (delta > Math.PI) delta -= Math.PI * 2;
@@ -189,6 +200,11 @@ export default function RacingArena({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const snapshotRef = useRef<RaceSnapshot | null>(snapshot);
   const snapshotReceivedAt = useRef(0);
+  const snapshotBufferRef = useRef<RaceSnapshotFrame[]>([]);
+  const lastSnapshotMetaRef = useRef<{
+    raceKey: number;
+    at: number;
+  } | null>(null);
   const onSnapshotRef = useRef(onSnapshot);
   const hudKeyRef = useRef("");
   const [hud, setHud] = useState<HudState>(EMPTY_HUD);
@@ -201,8 +217,23 @@ export default function RacingArena({
   }, [onSnapshot]);
 
   useEffect(() => {
+    if (!snapshot) return;
+    const last = lastSnapshotMetaRef.current;
+    // WebRTC relay frames can be reordered; never let an older host snapshot
+    // overwrite a newer one.
+    if (last && snapshot.raceKey === last.raceKey && snapshot.at <= last.at) {
+      return;
+    }
+
+    const receivedAt = performance.now();
     snapshotRef.current = snapshot;
-    if (snapshot) snapshotReceivedAt.current = performance.now();
+    snapshotReceivedAt.current = receivedAt;
+    lastSnapshotMetaRef.current = { raceKey: snapshot.raceKey, at: snapshot.at };
+
+    const buffer = snapshotBufferRef.current;
+    if (!last || snapshot.raceKey !== last.raceKey) buffer.length = 0;
+    buffer.push({ snapshot, receivedAt });
+    if (buffer.length > 60) buffer.splice(0, buffer.length - 60);
   }, [snapshot]);
 
   useEffect(() => {
@@ -384,7 +415,7 @@ export default function RacingArena({
           if (winner) goAt = goAt || now;
         }
 
-        if (onSnapshotRef.current && now - lastSnapshotAt > 50) {
+        if (onSnapshotRef.current && now - lastSnapshotAt > 33) {
           lastSnapshotAt = now;
           onSnapshotRef.current({
             cars: {
@@ -411,18 +442,20 @@ export default function RacingArena({
             snap.countdownMs - Math.max(0, now - received),
           );
           if (countdownMs <= 0 && goAt === 0) goAt = now;
-          const follow = 1 - Math.exp(-16 * dt);
-          for (const color of ["w", "b"] as const) {
-            const target = snap.cars[color];
-            const car = cars[color];
-            car.x += (target.x - car.x) * follow;
-            car.z += (target.z - car.z) * follow;
-            car.heading = lerpAngle(car.heading, target.heading, follow);
-            car.speed += (target.speed - car.speed) * follow;
-            car.laps = target.laps;
-            car.progress = target.progress;
-            car.finished = target.finished;
-            car.finishAt = target.finishAt;
+
+          const sampled = interpolateRaceSnapshotFrames(
+            snapshotBufferRef.current,
+            now - GUEST_INTERPOLATION_DELAY_MS,
+          );
+          if (sampled) {
+            for (const color of ["w", "b"] as const) {
+              Object.assign(cars[color], sampled[color]);
+            }
+          } else {
+            // First frame before the buffer fills: show the latest packet.
+            for (const color of ["w", "b"] as const) {
+              Object.assign(cars[color], snap.cars[color]);
+            }
           }
           winner = snap.winner;
         }
