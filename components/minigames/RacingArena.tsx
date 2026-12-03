@@ -277,7 +277,7 @@ export default function RacingArena({
     host.appendChild(renderer.domElement);
 
     const splitting = mode === "split";
-    const cameraFar = Math.max(360, trackMeta.maxExtent * 3.4);
+    const cameraFar = Math.max(560, trackMeta.maxExtent * 4.4);
     const cameraW = new THREE.PerspectiveCamera(
       56,
       splitting ? width / 2 / height : width / height,

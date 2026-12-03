@@ -25,7 +25,9 @@ export type RaceTrackId =
   | "neon-ring"
   | "serpent-gp"
   | "chicane-complex"
-  | "switchback-canyon";
+  | "switchback-canyon"
+  | "apex-grand-prix"
+  | "titan-endurance";
 
 export type RaceControl = {
   steer: number;
@@ -85,8 +87,8 @@ export const RACE_BRAKE = 46;
 export const RACE_DRAG = 0.48;
 export const RACE_STEER_RATE = 1.9;
 
-export const RACE_TRACK_RX = 180;
-export const RACE_TRACK_RZ = 122;
+export const RACE_TRACK_RX = 285;
+export const RACE_TRACK_RZ = 195;
 export const RACE_TRACK_HALF_WIDTH = 28;
 export const RACE_CAR_HALF_WIDTH = 0.78;
 export const RACE_WALL_LIMIT = RACE_TRACK_HALF_WIDTH - RACE_CAR_HALF_WIDTH;
@@ -98,7 +100,7 @@ export const RACE_CAR_GAP = 2.6;
 export const DEFAULT_RACE_TRACK: RaceTrackId = "neon-ring";
 
 const TWO_PI = Math.PI * 2;
-const TRACK_SAMPLES = 960;
+const TRACK_SAMPLES = 1600;
 
 type TrackSample = {
   x: number;
@@ -157,8 +159,9 @@ function wrapZeroToTwoPi(value: number): number {
 function neonRingPoint(angle: number): [number, number] {
   const radius =
     1 +
-    0.085 * Math.cos(angle * 3 + 0.6) +
-    0.045 * Math.sin(angle * 2 - 0.4);
+    0.115 * Math.cos(angle * 3 + 0.6) +
+    0.055 * Math.sin(angle * 2 - 0.4) +
+    0.038 * Math.cos(angle * 5 - 0.7);
   return [
     Math.cos(angle) * RACE_TRACK_RX * radius,
     Math.sin(angle) * RACE_TRACK_RZ * radius,
@@ -301,65 +304,132 @@ function compileTrack(spec: {
 }
 
 const SERPENT_POINTS = [
-  [295, -140],
-  [295, 0],
-  [295, 140],
-  [220, 258],
-  [105, 258],
-  [12, 152],
-  [-105, 258],
-  [-248, 236],
-  [-329, 105],
-  [-214, 0],
-  [-329, -130],
-  [-198, -270],
-  [-34, -164],
-  [105, -258],
-  [248, -220],
+  [440, -210],
+  [440, 0],
+  [440, 210],
+  [370, 360],
+  [210, 400],
+  [90, 270],
+  [-30, 380],
+  [-180, 410],
+  [-310, 290],
+  [-440, 320],
+  [-510, 170],
+  [-370, 50],
+  [-470, -100],
+  [-450, -270],
+  [-300, -390],
+  [-150, -260],
+  [-20, -380],
+  [140, -390],
+  [260, -270],
+  [380, -340],
 ] as const;
 
 const CHICANE_POINTS = [
-  [304, -130],
-  [304, 0],
-  [304, 140],
-  [186, 248],
-  [47, 164],
-  [-47, 258],
-  [-198, 258],
-  [-316, 140],
-  [-198, 22],
-  [-329, -96],
-  [-258, -248],
-  [-84, -258],
-  [34, -130],
-  [164, -236],
-  [270, -214],
+  [470, -190],
+  [470, 0],
+  [470, 200],
+  [370, 370],
+  [210, 360],
+  [120, 220],
+  [0, 360],
+  [-130, 390],
+  [-250, 250],
+  [-390, 340],
+  [-520, 220],
+  [-490, 90],
+  [-360, 15],
+  [-490, -120],
+  [-510, -280],
+  [-360, -400],
+  [-200, -370],
+  [-100, -220],
+  [30, -360],
+  [190, -380],
+  [310, -240],
+  [420, -330],
 ] as const;
 
 const SWITCHBACK_POINTS = [
-  [329, -152],
-  [329, 0],
-  [316, 152],
-  [214, 282],
-  [47, 258],
-  [-34, 130],
-  [-140, 118],
-  [-220, 248],
-  [-372, 177],
-  [-372, 12],
-  [-258, -68],
-  [-366, -198],
-  [-186, -295],
-  [-22, -186],
-  [130, -282],
-  [282, -236],
+  [520, -220],
+  [520, 0],
+  [510, 220],
+  [410, 410],
+  [240, 430],
+  [110, 280],
+  [-20, 260],
+  [-120, 420],
+  [-290, 440],
+  [-420, 310],
+  [-560, 330],
+  [-610, 160],
+  [-450, 60],
+  [-570, -80],
+  [-580, -260],
+  [-440, -410],
+  [-260, -410],
+  [-140, -250],
+  [0, -240],
+  [110, -410],
+  [280, -430],
+  [420, -340],
+] as const;
+
+const APEX_GP_POINTS = [
+  [500, -240],
+  [500, 0],
+  [500, 250],
+  [360, 410],
+  [180, 340],
+  [80, 450],
+  [-100, 440],
+  [-210, 310],
+  [-360, 380],
+  [-520, 280],
+  [-540, 100],
+  [-420, -10],
+  [-550, -150],
+  [-510, -340],
+  [-340, -430],
+  [-160, -360],
+  [-30, -440],
+  [140, -420],
+  [230, -270],
+  [370, -380],
+] as const;
+
+const TITAN_ENDURANCE_POINTS = [
+  [560, -240],
+  [560, 0],
+  [560, 250],
+  [460, 440],
+  [280, 470],
+  [140, 330],
+  [10, 460],
+  [-160, 470],
+  [-290, 330],
+  [-430, 430],
+  [-590, 330],
+  [-630, 150],
+  [-480, 40],
+  [-610, -90],
+  [-620, -280],
+  [-470, -440],
+  [-290, -450],
+  [-170, -300],
+  [-30, -440],
+  [130, -460],
+  [260, -310],
+  [390, -420],
+  [510, -360],
 ] as const;
 
 const COMPILED_TRACKS: Record<RaceTrackId, CompiledTrack> = {
   "neon-ring": compileTrack({
     id: "neon-ring",
     name: "Neon Ring",
-    tagline: "Wide sweepers & high-speed overtaking",
+    tagline: "Expanded high-speed multi-apex sweepers & flat-out overtaking",
     difficulty: "Fast",
     halfWidth: RACE_TRACK_HALF_WIDTH,
     pointAt: neonRingPoint,
@@ -367,7 +437,7 @@ const COMPILED_TRACKS: Record<RaceTrackId, CompiledTrack> = {
   "serpent-gp": compileTrack({
     id: "serpent-gp",
     name: "Serpent GP",
-    tagline: "Hairpin Turn 1, sweeping esses & fast back bends",
+    tagline: "Long pit straight, heavy Turn 1 hairpin & flowing rapid S-esses",
     difficulty: "Technical",
     halfWidth: RACE_TRACK_HALF_WIDTH,
     pointAt: (angle) => evalClosedBSpline(SERPENT_POINTS, angle / TWO_PI),
@@ -375,7 +445,7 @@ const COMPILED_TRACKS: Record<RaceTrackId, CompiledTrack> = {
   "chicane-complex": compileTrack({
     id: "chicane-complex",
     name: "Chicane Complex",
-    tagline: "Inward stadium chicane & twin hairpin switchbacks",
+    tagline: "Twin bus-stop chicanes, inward stadium bends & technical hairpins",
     difficulty: "Technical",
     halfWidth: RACE_TRACK_HALF_WIDTH,
     pointAt: (angle) => evalClosedBSpline(CHICANE_POINTS, angle / TWO_PI),
@@ -383,10 +453,26 @@ const COMPILED_TRACKS: Record<RaceTrackId, CompiledTrack> = {
   "switchback-canyon": compileTrack({
     id: "switchback-canyon",
     name: "Switchback Canyon",
-    tagline: "Long Grand Prix circuit with technical S-bends & hairpins",
+    tagline: "Long canyon Grand Prix with deep switchbacks & triple-apex bends",
     difficulty: "Hardcore",
     halfWidth: RACE_TRACK_HALF_WIDTH,
     pointAt: (angle) => evalClosedBSpline(SWITCHBACK_POINTS, angle / TWO_PI),
+  }),
+  "apex-grand-prix": compileTrack({
+    id: "apex-grand-prix",
+    name: "Apex Grand Prix",
+    tagline: "Classic F1-style pit straight, sweeping esses & stadium finale",
+    difficulty: "Technical",
+    halfWidth: RACE_TRACK_HALF_WIDTH,
+    pointAt: (angle) => evalClosedBSpline(APEX_GP_POINTS, angle / TWO_PI),
+  }),
+  "titan-endurance": compileTrack({
+    id: "titan-endurance",
+    name: "Titan Endurance",
+    tagline: "Marathon GP circuit with linked chicanes, hairpins & parabolic curves",
+    difficulty: "Hardcore",
+    halfWidth: RACE_TRACK_HALF_WIDTH,
+    pointAt: (angle) => evalClosedBSpline(TITAN_ENDURANCE_POINTS, angle / TWO_PI),
   }),
 };
 
@@ -395,6 +481,8 @@ export const RACE_TRACKS: Record<RaceTrackId, RaceTrackMeta> = {
   "serpent-gp": COMPILED_TRACKS["serpent-gp"],
   "chicane-complex": COMPILED_TRACKS["chicane-complex"],
   "switchback-canyon": COMPILED_TRACKS["switchback-canyon"],
+  "apex-grand-prix": COMPILED_TRACKS["apex-grand-prix"],
+  "titan-endurance": COMPILED_TRACKS["titan-endurance"],
 };
 
 export const RACE_TRACK_LIST: RaceTrackMeta[] = Object.values(RACE_TRACKS);
@@ -508,7 +596,7 @@ function projectOntoTrack(
     const hintIdx =
       Math.floor((wrapZeroToTwoPi(hintAngle) / TWO_PI) * TRACK_SAMPLES) %
       TRACK_SAMPLES;
-    const local = scanSegments(x, z, samples, hintIdx - 24, 49);
+    const local = scanSegments(x, z, samples, hintIdx - 40, 81);
     if (local.dist2 <= (track.halfWidth * 1.85) ** 2) {
       return {
         cx: local.cx,
@@ -549,6 +637,13 @@ export function trackTangent(
 ): { x: number; z: number } {
   const sample = sampleTrackAt(angle, trackId);
   return { x: sample.tx, z: sample.tz };
+}
+
+export function trackCurvatureAt(
+  angle: number,
+  trackId: RaceTrackId = DEFAULT_RACE_TRACK,
+): number {
+  return sampleTrackAt(angle, trackId).curvature;
 }
 
 export function trackAngleAt(

@@ -154,7 +154,7 @@ function TrackAndEnvPicker({
             {Math.round(RACE_TRACK_HALF_WIDTH * 2)}m wide roads
           </span>
         </div>
-        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
           {RACE_TRACK_LIST.map((track) => {
             const active = track.id === trackId;
             return (

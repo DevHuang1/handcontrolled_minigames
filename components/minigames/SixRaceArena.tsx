@@ -183,7 +183,7 @@ export default function SixRaceArena({
     host.appendChild(renderer.domElement);
 
     const trackMeta = RACE_TRACKS[trackId];
-    const cameraFar = Math.max(360, trackMeta.maxExtent * 3.4);
+    const cameraFar = Math.max(560, trackMeta.maxExtent * 4.4);
     const cameraAspect = width / 3 / (height / 2);
     const cameras = Array.from(
       { length: SIX_RACE_PLAYER_COUNT },
