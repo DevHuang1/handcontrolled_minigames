@@ -57,6 +57,9 @@ playwright-report/
 # scratch renders and drafts
 /tmp/
 
+# local screen recordings for debugging
+/Screen Recording*.mov
+
 # presentation deck builders
 /.presentation-build/
 /.presentation-light/

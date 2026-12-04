@@ -130,7 +130,7 @@ type MiniCarState = {
  * 20–30 Hz, so interpolating between the two bracketing snapshots removes the
  * catch-up lurch that made remote cars look like they were glitching forward.
  */
-const GUEST_INTERPOLATION_DELAY_MS = 90;
+const GUEST_INTERPOLATION_DELAY_MS = 100;
 
 function lerpAngle(from: number, to: number, amount: number): number {
   let delta = to - from;
@@ -216,6 +216,8 @@ export default function RacingArena({
     raceKey: number;
     at: number;
   } | null>(null);
+  const lastSnapshotReceivedAtRef = useRef(0);
+  const snapshotIntervalRef = useRef(1000 / 30);
   const onSnapshotRef = useRef(onSnapshot);
   const hudKeyRef = useRef("");
   const [hud, setHud] = useState<HudState>(EMPTY_HUD);
@@ -238,12 +240,23 @@ export default function RacingArena({
     }
 
     const receivedAt = performance.now();
+    if (lastSnapshotReceivedAtRef.current > 0) {
+      const interval = receivedAt - lastSnapshotReceivedAtRef.current;
+      if (interval > 8 && interval < 500) {
+        snapshotIntervalRef.current =
+          snapshotIntervalRef.current * 0.8 + interval * 0.2;
+      }
+    }
+    lastSnapshotReceivedAtRef.current = receivedAt;
     snapshotRef.current = snapshot;
     snapshotReceivedAt.current = receivedAt;
     lastSnapshotMetaRef.current = { raceKey: snapshot.raceKey, at: snapshot.at };
 
     const buffer = snapshotBufferRef.current;
-    if (!last || snapshot.raceKey !== last.raceKey) buffer.length = 0;
+    if (!last || snapshot.raceKey !== last.raceKey) {
+      buffer.length = 0;
+      snapshotIntervalRef.current = 1000 / 30;
+    }
     buffer.push({ snapshot, receivedAt });
     if (buffer.length > 60) buffer.splice(0, buffer.length - 60);
   }, [snapshot]);
@@ -258,7 +271,7 @@ export default function RacingArena({
     const scene = new THREE.Scene();
 
     let renderer: THREE.WebGLRenderer;
-    const quality = getRenderQuality(1.5);
+    const quality = getRenderQuality(1.0);
     try {
       renderer = new THREE.WebGLRenderer({
         antialias: quality.antialias,
@@ -372,7 +385,9 @@ export default function RacingArena({
       const now = performance.now();
       if (!shouldRenderFrame(lastRenderedAt, quality, now)) return;
       lastRenderedAt = now;
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastFrame) / 1000));
+      const rawDt = Math.max(0.001, (now - lastFrame) / 1000);
+      const dt = Math.min(0.05, rawDt);
+      const cameraDt = Math.min(0.1, rawDt);
       lastFrame = now;
 
       if (isSim) {
@@ -457,9 +472,14 @@ export default function RacingArena({
           );
           if (countdownMs <= 0 && goAt === 0) goAt = now;
 
+          const interpolationDelayMs = Math.max(
+            GUEST_INTERPOLATION_DELAY_MS,
+            Math.min(240, snapshotIntervalRef.current * 2.4 + 20),
+          );
           const sampled = interpolateRaceSnapshotFrames(
             snapshotBufferRef.current,
-            now - GUEST_INTERPOLATION_DELAY_MS,
+            now - interpolationDelayMs,
+            { extrapolateMs: 140 },
           );
           if (sampled) {
             for (const color of ["w", "b"] as const) {
@@ -528,14 +548,14 @@ export default function RacingArena({
           cars.w,
           cameraWPos,
           cameraWInit,
-          dt,
+          cameraDt,
         );
         cameraBInit = updateCamera(
           cameraB,
           cars.b,
           cameraBPos,
           cameraBInit,
-          dt,
+          cameraDt,
         );
       } else {
         const car = cars[targetColor];
@@ -545,7 +565,7 @@ export default function RacingArena({
           car,
           cameraWPos,
           cameraWInit,
-          dt,
+          cameraDt,
         );
       }
 

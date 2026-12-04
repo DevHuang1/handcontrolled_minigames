@@ -30,13 +30,18 @@ function interpolateCar(
   from: RaceCarSnapshot,
   to: RaceCarSnapshot,
   t: number,
+  extrapolateSeconds = 0,
 ): RaceCarSnapshot {
   const nearest = t < 0.5 ? from : to;
+  const x = lerp(from.x, to.x, t);
+  const z = lerp(from.z, to.z, t);
+  const heading = lerpAngle(from.heading, to.heading, t);
+  const speed = lerp(from.speed, to.speed, t);
   return {
-    x: lerp(from.x, to.x, t),
-    z: lerp(from.z, to.z, t),
-    heading: lerpAngle(from.heading, to.heading, t),
-    speed: lerp(from.speed, to.speed, t),
+    x: x + Math.sin(heading) * speed * extrapolateSeconds,
+    z: z + Math.cos(heading) * speed * extrapolateSeconds,
+    heading,
+    speed,
     angle: lerp(from.angle, to.angle, t),
     laps: nearest.laps,
     progress: lerp(from.progress, to.progress, t),
@@ -47,13 +52,14 @@ function interpolateCar(
 
 /**
  * Samples the two snapshots that bracket `renderAt` and interpolates between
- * them. Rendering slightly behind the newest packet turns the host's 20–30 Hz
- * snapshot stream into smooth 60 fps motion instead of a sequence of catch-up
- * lurches.
+ * them. When the newest snapshot is already behind `renderAt` (a network or
+ * render stall), the last known speed/heading is extrapolated for a short
+ * time instead of freezing and then jumping when the next packet arrives.
  */
 export function interpolateRaceSnapshotFrames(
   frames: readonly RaceSnapshotFrame[],
   renderAt: number,
+  options: { extrapolateMs?: number } = {},
 ): RaceCarPair | null {
   if (frames.length === 0) return null;
 
@@ -68,9 +74,29 @@ export function interpolateRaceSnapshotFrames(
   const span = to ? Math.max(1, to.receivedAt - from.receivedAt) : 0;
   const t = to ? clamp01((renderAt - from.receivedAt) / span) : 1;
   const target = to?.snapshot.cars ?? from.snapshot.cars;
+  const aheadSeconds =
+    to || from.snapshot.cars.w.finished || from.snapshot.cars.b.finished
+      ? 0
+      : Math.max(
+          0,
+          Math.min(
+            (options.extrapolateMs ?? 0) / 1000,
+            (renderAt - from.receivedAt) / 1000,
+          ),
+        );
 
   return {
-    w: interpolateCar(from.snapshot.cars.w, target.w, t),
-    b: interpolateCar(from.snapshot.cars.b, target.b, t),
+    w: interpolateCar(
+      from.snapshot.cars.w,
+      target.w,
+      t,
+      aheadSeconds,
+    ),
+    b: interpolateCar(
+      from.snapshot.cars.b,
+      target.b,
+      t,
+      aheadSeconds,
+    ),
   };
 }

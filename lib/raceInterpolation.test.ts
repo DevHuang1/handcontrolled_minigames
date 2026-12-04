@@ -80,6 +80,24 @@ describe("race snapshot interpolation", () => {
     expect(early?.w.heading).toBeLessThanOrEqual(Math.PI);
   });
 
+  it("extrapolates briefly when the newest packet is behind the render time", () => {
+    const frames = [frame(1000, snapshot(1000, car(0, 0, 10)))];
+    const sampled = interpolateRaceSnapshotFrames(frames, 1050, {
+      extrapolateMs: 100,
+    });
+    expect(sampled?.w.x).toBeCloseTo(0);
+    expect(sampled?.w.z).toBeCloseTo(0.5);
+  });
+
+  it("does not extrapolate a finished car", () => {
+    const finished = { ...car(0, 0, 10), finished: true };
+    const frames = [frame(1000, snapshot(1000, finished))];
+    const sampled = interpolateRaceSnapshotFrames(frames, 1100, {
+      extrapolateMs: 120,
+    });
+    expect(sampled?.w.x).toBe(0);
+  });
+
   it("returns null with no buffered snapshots", () => {
     expect(interpolateRaceSnapshotFrames([], 1000)).toBeNull();
   });
