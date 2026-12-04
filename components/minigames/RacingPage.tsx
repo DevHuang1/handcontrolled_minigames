@@ -8,6 +8,7 @@ import MultiplayerLobby from "@/components/MultiplayerLobby";
 import CarShowroom3D from "@/components/minigames/CarShowroom3D";
 import RaceConsoleFrame from "@/components/minigames/RaceConsoleFrame";
 import RaceJoinRoom from "@/components/minigames/RaceJoinRoom";
+import RaceMapPicker from "@/components/minigames/RaceMapPicker";
 import RacingArena from "@/components/minigames/RacingArena";
 import SixRacePage from "@/components/minigames/SixRacePage";
 import { storedMultiplayerName, useMultiplayer } from "@/hooks/useMultiplayer";
@@ -405,6 +406,9 @@ function TrackAndEnvPicker({
   ];
   const currentTrack = RACE_TRACKS[trackId];
   const importedWorld = Boolean(currentTrack.envId && currentTrack.mapUrl);
+  const orderedTracks = [...RACE_TRACK_LIST].sort(
+    (a, b) => Number(Boolean(b.mapUrl)) - Number(Boolean(a.mapUrl)),
+  );
 
   return (
     <div className={compact ? "mt-5 space-y-3" : "mt-7 space-y-4"}>
@@ -418,7 +422,7 @@ function TrackAndEnvPicker({
           </span>
         </div>
         <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-          {RACE_TRACK_LIST.map((track) => {
+          {orderedTracks.map((track) => {
             const active = track.id === trackId;
             return (
               <button
@@ -1914,6 +1918,10 @@ export default function RacingPage({
             </aside>
 
             <div className="flex min-h-0 flex-col gap-3">
+              <RaceMapPicker
+                trackId={selectedTrack}
+                onTrackChange={setSelectedTrack}
+              />
               <div className="rounded-3xl border border-white/12 bg-black/35 p-4 backdrop-blur-xl">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-[9px] uppercase tracking-[0.24em] text-white/40">
@@ -2119,6 +2127,12 @@ export default function RacingPage({
             </div>
           )}
 
+          <RaceMapPicker
+            trackId={selectedTrack}
+            onTrackChange={setSelectedTrack}
+            className="mt-4"
+          />
+
           <div className="mt-4 grid gap-3 lg:grid-cols-[1fr_auto]">
             <div className="rounded-3xl border border-white/12 bg-black/35 p-4 backdrop-blur-xl">
               <div className="flex items-center justify-between gap-2">
@@ -2218,6 +2232,7 @@ export default function RacingPage({
         trackId={selectedTrack}
         envId={selectedEnv}
         targetLaps={raceLaps}
+        onTrackChange={setSelectedTrack}
         onExit={() => setScreen("menu")}
       />
     );

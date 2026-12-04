@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import RaceConsoleFrame from "@/components/minigames/RaceConsoleFrame";
+import RaceMapPicker from "@/components/minigames/RaceMapPicker";
 import SixRaceArena from "@/components/minigames/SixRaceArena";
 import { useSixLocalRelay } from "@/hooks/useSixLocalRelay";
 import {
@@ -28,6 +29,7 @@ type SixRacePageProps = {
   trackId: RaceTrackId;
   envId: RaceEnvId;
   targetLaps: number;
+  onTrackChange: (next: RaceTrackId) => void;
   onExit: () => void;
 };
 
@@ -47,6 +49,7 @@ export default function SixRacePage({
   trackId,
   envId,
   targetLaps,
+  onTrackChange,
   onExit,
 }: SixRacePageProps) {
   const [hostOrigin, setHostOrigin] = useState("");
@@ -304,6 +307,11 @@ export default function SixRacePage({
         </aside>
 
         <div className="flex min-h-0 flex-col">
+          <RaceMapPicker
+            trackId={trackId}
+            onTrackChange={onTrackChange}
+            className="mb-3"
+          />
           <div className="grid flex-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {seatCars.map((spec, seat) => {
               const status = seats.find((entry) => entry.seat === seat);
