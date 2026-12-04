@@ -9,6 +9,7 @@ import CarShowroom3D from "@/components/minigames/CarShowroom3D";
 import RaceConsoleFrame from "@/components/minigames/RaceConsoleFrame";
 import RaceJoinRoom from "@/components/minigames/RaceJoinRoom";
 import RaceMapPicker from "@/components/minigames/RaceMapPicker";
+import MapShowroom3D from "@/components/minigames/MapShowroom3D";
 import RacingArena from "@/components/minigames/RacingArena";
 import SixRacePage from "@/components/minigames/SixRacePage";
 import { storedMultiplayerName, useMultiplayer } from "@/hooks/useMultiplayer";
@@ -406,6 +407,7 @@ function TrackAndEnvPicker({
   ];
   const currentTrack = RACE_TRACKS[trackId];
   const importedWorld = Boolean(currentTrack.envId && currentTrack.mapUrl);
+  const [mapGalleryOpen, setMapGalleryOpen] = useState(false);
   const orderedTracks = [...RACE_TRACK_LIST].sort(
     (a, b) => Number(Boolean(b.mapUrl)) - Number(Boolean(a.mapUrl)),
   );
@@ -502,6 +504,16 @@ function TrackAndEnvPicker({
                 This NFS map uses its own baked lighting, city, and trackside
                 scenery.
               </p>
+              <button
+                type="button"
+                onClick={() => {
+                  playUiClick();
+                  setMapGalleryOpen(true);
+                }}
+                className="mt-2 rounded-full border border-cyan-300/30 bg-cyan-400/10 px-2.5 py-1 font-mono text-[8px] uppercase tracking-[0.14em] text-cyan-100 transition hover:border-cyan-200/60 hover:bg-cyan-400/20"
+              >
+                Open 3D map gallery →
+              </button>
             </div>
           </div>
         ) : (
@@ -696,6 +708,15 @@ function TrackAndEnvPicker({
           </div>
         )}
       </div>
+
+      {mapGalleryOpen && (
+        <MapShowroom3D
+          trackId={trackId}
+          onTrackChange={onTrackChange}
+          onContinue={() => setMapGalleryOpen(false)}
+          onCancel={() => setMapGalleryOpen(false)}
+        />
+      )}
     </div>
   );
 }

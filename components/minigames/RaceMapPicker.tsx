@@ -1,6 +1,8 @@
 "use client";
 
+import { useState } from "react";
 import { playUiClick } from "@/lib/audio";
+import MapShowroom3D from "@/components/minigames/MapShowroom3D";
 import { RACE_TRACK_LIST, type RaceTrackId } from "@/lib/racing";
 
 type RaceMapPickerProps = {
@@ -19,6 +21,8 @@ export default function RaceMapPicker({
   label = "NFS Sprint Map",
   className = "",
 }: RaceMapPickerProps) {
+  const [galleryOpen, setGalleryOpen] = useState(false);
+
   return (
     <div
       className={`rounded-2xl border border-cyan-300/25 bg-cyan-400/[0.045] p-3 ${className}`}
@@ -27,9 +31,16 @@ export default function RaceMapPicker({
         <span className="font-mono text-[9px] uppercase tracking-[0.22em] text-cyan-200/80">
           {label}
         </span>
-        <span className="font-mono text-[8px] uppercase tracking-[0.14em] text-white/30">
-          Tap to switch
-        </span>
+        <button
+          type="button"
+          onClick={() => {
+            playUiClick();
+            setGalleryOpen(true);
+          }}
+          className="rounded-full border border-cyan-300/30 bg-cyan-400/10 px-2.5 py-1 font-mono text-[8px] uppercase tracking-[0.14em] text-cyan-100 transition hover:border-cyan-200/60 hover:bg-cyan-400/20"
+        >
+          3D gallery →
+        </button>
       </div>
       <div className="grid grid-cols-3 gap-2">
         {NFS_TRACKS.map((track) => {
@@ -81,6 +92,15 @@ export default function RaceMapPicker({
           );
         })}
       </div>
+
+      {galleryOpen && (
+        <MapShowroom3D
+          trackId={trackId}
+          onTrackChange={onTrackChange}
+          onContinue={() => setGalleryOpen(false)}
+          onCancel={() => setGalleryOpen(false)}
+        />
+      )}
     </div>
   );
 }
