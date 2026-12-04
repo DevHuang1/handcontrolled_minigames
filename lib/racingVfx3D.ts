@@ -487,11 +487,11 @@ export function createRacingVfx({
   glowGeo.setAttribute("color", new THREE.BufferAttribute(glowColors, 3));
   ownedGeometries.push(glowGeo);
   const glowMat = new THREE.PointsMaterial({
-    size: lowPower ? 0.72 : 0.88,
+    size: lowPower ? 0.34 : 0.4,
     sizeAttenuation: true,
     vertexColors: true,
     transparent: true,
-    opacity: 0.96,
+    opacity: 0.88,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     ...(glowTexture ? { map: glowTexture } : {}),
@@ -871,30 +871,30 @@ export function createRacingVfx({
   }
 
   // --- 8. Per-Car Rigs (3-Layer Textured Nitro Cones, Muzzle Flares, Ribbons, Slipstream, Brake Flares) ---
-  const outerConeGeo = new THREE.ConeGeometry(0.28, 2.35, 14, 1, true);
-  outerConeGeo.translate(0, -1.175, 0);
+  const outerConeGeo = new THREE.ConeGeometry(0.17, 1.32, 14, 1, true);
+  outerConeGeo.translate(0, -0.66, 0);
   outerConeGeo.rotateX(Math.PI / 2);
 
-  const midConeGeo = new THREE.ConeGeometry(0.18, 1.72, 12, 1, true);
-  midConeGeo.translate(0, -0.86, 0);
+  const midConeGeo = new THREE.ConeGeometry(0.11, 0.96, 12, 1, true);
+  midConeGeo.translate(0, -0.48, 0);
   midConeGeo.rotateX(Math.PI / 2);
 
-  const innerConeGeo = new THREE.ConeGeometry(0.1, 1.15, 10, 1, true);
-  innerConeGeo.translate(0, -0.575, 0);
+  const innerConeGeo = new THREE.ConeGeometry(0.06, 0.66, 10, 1, true);
+  innerConeGeo.translate(0, -0.33, 0);
   innerConeGeo.rotateX(Math.PI / 2);
 
   ownedGeometries.push(outerConeGeo, midConeGeo, innerConeGeo);
 
   const carRigs = new Map<string, CarRig>();
 
-  const underGlowGeo = new THREE.PlaneGeometry(3.2, 4.6);
+  const underGlowGeo = new THREE.PlaneGeometry(2.2, 3.0);
   underGlowGeo.rotateX(-Math.PI / 2);
   const headlightGeo = new THREE.PlaneGeometry(4.0, 10.2);
   headlightGeo.rotateX(-Math.PI / 2);
   ownedGeometries.push(underGlowGeo, headlightGeo);
   const isDarkTheme = !envTheme.outdoor || envTheme.id === "nfs-london";
-  const NITRO_RIBBON_SEGMENTS = lowPower ? 10 : 22;
-  const AUX_RIBBON_SEGMENTS = lowPower ? 7 : 14;
+  const NITRO_RIBBON_SEGMENTS = lowPower ? 8 : 14;
+  const AUX_RIBBON_SEGMENTS = lowPower ? 6 : 11;
 
   function createRibbonTrail(
     segments: number,
@@ -1199,12 +1199,12 @@ export function createRacingVfx({
       rightBrakeFlare,
       brakeMat,
       headlightPool,
-      ribbonLeft: createRibbonTrail(NITRO_RIBBON_SEGMENTS, 0.24, 0.86),
-      ribbonRight: createRibbonTrail(NITRO_RIBBON_SEGMENTS, 0.24, 0.86),
-      vortexLeft: createRibbonTrail(AUX_RIBBON_SEGMENTS, 0.065, 0.42),
-      vortexRight: createRibbonTrail(AUX_RIBBON_SEGMENTS, 0.065, 0.42),
-      brakeRibbonLeft: createRibbonTrail(AUX_RIBBON_SEGMENTS, 0.085, 0.72),
-      brakeRibbonRight: createRibbonTrail(AUX_RIBBON_SEGMENTS, 0.085, 0.72),
+      ribbonLeft: createRibbonTrail(NITRO_RIBBON_SEGMENTS, 0.11, 0.64),
+      ribbonRight: createRibbonTrail(NITRO_RIBBON_SEGMENTS, 0.11, 0.64),
+      vortexLeft: createRibbonTrail(AUX_RIBBON_SEGMENTS, 0.04, 0.28),
+      vortexRight: createRibbonTrail(AUX_RIBBON_SEGMENTS, 0.04, 0.28),
+      brakeRibbonLeft: createRibbonTrail(AUX_RIBBON_SEGMENTS, 0.065, 0.62),
+      brakeRibbonRight: createRibbonTrail(AUX_RIBBON_SEGMENTS, 0.065, 0.62),
       wasBoosting: false,
       wasBraking: false,
       nitroIntensity: 0,
@@ -1352,74 +1352,41 @@ export function createRacingVfx({
         (targetNitro - rig.nitroIntensity) * Math.min(1, safeDt * 18);
 
       if (car.boosting && !rig.wasBoosting) {
-        // Dual staggered sonic ignition shockwaves + plasma spark burst
+        // Tight, crisp ignition shockwave ring right at the tailpipes
         emitShockwave(
-          car.x - sinH * 1.75,
-          car.y + 0.36,
-          car.z - cosH * 1.75,
-          0xe0f2fe,
+          car.x - sinH * 1.72,
+          car.y + 0.3,
+          car.z - cosH * 1.72,
+          0x7dd3fc,
           false,
           car.heading,
-          2.6,
+          1.55,
+          0.22,
           0.26,
-          0.32,
         );
-        emitShockwave(
-          car.x - sinH * 2.05,
-          car.y + 0.36,
-          car.z - cosH * 2.05,
-          0x6366f1,
-          false,
-          car.heading,
-          3.9,
-          0.4,
-          0.42,
-        );
-        const burstCount = lowPower ? 8 : 18;
+        const burstCount = lowPower ? 5 : 10;
         for (let k = 0; k < burstCount; k++) {
           const side = k % 2 === 0 ? -0.32 : 0.32;
-          const bx = car.x - sinH * 1.72 + rightX * side;
-          const bz = car.z - cosH * 1.72 + rightZ * side;
-          const jet = 14 + Math.random() * 14;
+          const bx = car.x - sinH * 1.68 + rightX * side;
+          const bz = car.z - cosH * 1.68 + rightZ * side;
+          const jet = 3.5 + Math.random() * 4.5;
           emitGlow({
-            maxLife: 0.18 + Math.random() * 0.18,
+            maxLife: 0.12 + Math.random() * 0.1,
             x: bx,
-            y: car.y + 0.3 + (Math.random() - 0.5) * 0.16,
+            y: car.y + 0.28 + (Math.random() - 0.5) * 0.1,
             z: bz,
-            vx: -sinH * jet + rightX * (Math.random() - 0.5) * 5.2,
-            vy: 0.6 + Math.random() * 2.4,
-            vz: -cosH * jet + rightZ * (Math.random() - 0.5) * 5.2,
+            vx: sinH * (car.speed * 0.72 - jet) + rightX * (Math.random() - 0.5) * 2.4,
+            vy: 0.2 + Math.random() * 0.9,
+            vz: cosH * (car.speed * 0.72 - jet) + rightZ * (Math.random() - 0.5) * 2.4,
             gravity: 2,
-            drag: 3.8,
+            drag: 4.5,
             groundY: car.y + 0.06,
-            bounce: 0.2,
+            bounce: 0.15,
             r: k % 3 === 0 ? 1.0 : 0.35,
             g: k % 3 === 0 ? 1.0 : 0.85,
             b: 1.0,
           });
         }
-        rig.machRingTimer = 0.28;
-      }
-
-      // Periodic aerodynamic Mach vapor ring during sustained top-speed nitro
-      if (car.boosting && car.speed > RACE_MAX_SPEED * 0.92 && isVisible) {
-        rig.machRingTimer -= safeDt;
-        if (rig.machRingTimer <= 0) {
-          rig.machRingTimer = lowPower ? 0.48 : 0.32;
-          emitShockwave(
-            car.x - sinH * 1.85,
-            car.y + 0.36,
-            car.z - cosH * 1.85,
-            0x38bdf8,
-            false,
-            car.heading,
-            2.45,
-            0.28,
-            0.28,
-          );
-        }
-      } else {
-        rig.machRingTimer = 0.25;
       }
 
       // Exhaust backfire pop on nitro release or sudden high-speed braking
@@ -1473,26 +1440,26 @@ export function createRacingVfx({
 
       if (showFlame) {
         const flicker =
-          0.84 +
-          0.16 * Math.sin(nowSec * 64 + car.x * 2.1) +
-          0.1 * Math.cos(nowSec * 108);
-        const len = (0.85 + speedRatio * 0.82) * flamePower * flicker;
-        const rad = (0.86 + flamePower * 0.42) * (0.92 + flicker * 0.12);
+          0.86 +
+          0.14 * Math.sin(nowSec * 64 + car.x * 2.1) +
+          0.08 * Math.cos(nowSec * 108);
+        const len = (0.68 + speedRatio * 0.42) * flamePower * flicker;
+        const rad = (0.78 + flamePower * 0.24) * (0.94 + flicker * 0.08);
 
         rig.leftOuterCone.scale.set(rad, rad, len);
         rig.rightOuterCone.scale.set(rad, rad, len);
         rig.leftOuterCone.rotation.z = nowSec * 9;
         rig.rightOuterCone.rotation.z = -nowSec * 9;
 
-        rig.leftMidCone.scale.set(rad * 0.92, rad * 0.92, len * 0.94);
-        rig.rightMidCone.scale.set(rad * 0.92, rad * 0.92, len * 0.94);
+        rig.leftMidCone.scale.set(rad * 0.92, rad * 0.92, len * 0.92);
+        rig.rightMidCone.scale.set(rad * 0.92, rad * 0.92, len * 0.92);
         rig.leftMidCone.rotation.z = -nowSec * 13;
         rig.rightMidCone.rotation.z = nowSec * 13;
 
-        rig.leftInnerCone.scale.set(rad * 0.85, rad * 0.85, len * 0.86);
-        rig.rightInnerCone.scale.set(rad * 0.85, rad * 0.85, len * 0.86);
+        rig.leftInnerCone.scale.set(rad * 0.85, rad * 0.85, len * 0.84);
+        rig.rightInnerCone.scale.set(rad * 0.85, rad * 0.85, len * 0.84);
 
-        const flareScale = (0.85 + flamePower * 0.65) * flicker;
+        const flareScale = (0.42 + flamePower * 0.28) * flicker;
         rig.leftMuzzleFlare.scale.set(flareScale, flareScale, 1);
         rig.rightMuzzleFlare.scale.set(flareScale, flareScale, 1);
 
@@ -1501,22 +1468,22 @@ export function createRacingVfx({
         rig.innerMat.color.setHex(isBackfireColor ? 0xfef9c3 : 0xffffff);
         rig.muzzleMat.color.setHex(isBackfireColor ? 0xfb923c : 0x7dd3fc);
 
-        rig.outerMat.opacity = 0.82 * flamePower;
-        rig.midMat.opacity = 0.92 * flamePower;
-        rig.innerMat.opacity = 0.98 * flamePower;
-        rig.muzzleMat.opacity = 0.88 * flamePower;
+        rig.outerMat.opacity = 0.74 * flamePower;
+        rig.midMat.opacity = 0.86 * flamePower;
+        rig.innerMat.opacity = 0.95 * flamePower;
+        rig.muzzleMat.opacity = 0.65 * flamePower;
       }
 
       rig.underGlow.visible = rig.nitroIntensity > 0.05 && isVisible;
       if (rig.underGlow.visible) {
-        const pulse = 0.9 + 0.14 * Math.sin(nowSec * 42);
+        const pulse = 0.92 + 0.1 * Math.sin(nowSec * 42);
         rig.underGlow.scale.set(pulse, 1, pulse);
-        rig.underGlowMat.opacity = 0.56 * rig.nitroIntensity;
+        rig.underGlowMat.opacity = 0.34 * rig.nitroIntensity;
       }
       if (rig.nitroLight) {
         rig.nitroLight.color.setHex(isBackfireColor ? 0xf97316 : 0x38bdf8);
         rig.nitroLight.intensity =
-          flamePower * (5.6 + Math.sin(nowSec * 48) * 0.9);
+          flamePower * (3.2 + Math.sin(nowSec * 48) * 0.5);
       }
 
       // Twin 3D nitro plasma ribbon trails behind exhausts
@@ -1571,33 +1538,32 @@ export function createRacingVfx({
       );
 
       if (car.boosting && car.speed > 4) {
-        const rate = lowPower ? 52 : 128;
+        const rate = lowPower ? 24 : 52;
         rig.emitAccumNitro += safeDt * rate;
         while (rig.emitAccumNitro >= 1) {
           rig.emitAccumNitro -= 1;
           const side = Math.random() < 0.5 ? -0.32 : 0.32;
-          const ex = car.x - sinH * 1.74 + rightX * side;
-          const ey = car.y + 0.28 + (Math.random() - 0.5) * 0.1;
-          const ez = car.z - cosH * 1.74 + rightZ * side;
-          const jetSpeed = 12.0 + Math.random() * 11.5;
+          const ex = car.x - sinH * 1.72 + rightX * side;
+          const ey = car.y + 0.26 + (Math.random() - 0.5) * 0.07;
+          const ez = car.z - cosH * 1.72 + rightZ * side;
+          const jetSpeed = 3.2 + Math.random() * 4.2;
           const hot = Math.random();
-          // Color mix: white-hot core, electric cyan, neon violet outer sparks
           const isViolet = hot < 0.22;
-          const isWhite = hot > 0.68;
+          const isWhite = hot > 0.7;
           emitGlow({
-            maxLife: 0.16 + Math.random() * 0.18,
+            maxLife: 0.1 + Math.random() * 0.09,
             x: ex,
             y: ey,
             z: ez,
             vx:
-              sinH * (car.speed * 0.32 - jetSpeed) +
-              (Math.random() - 0.5) * 1.9,
-            vy: 0.35 + Math.random() * 1.1,
+              sinH * (car.speed * 0.74 - jetSpeed) +
+              (Math.random() - 0.5) * 0.9,
+            vy: 0.15 + Math.random() * 0.45,
             vz:
-              cosH * (car.speed * 0.32 - jetSpeed) +
-              (Math.random() - 0.5) * 1.9,
-            gravity: -0.7,
-            drag: 4.2,
+              cosH * (car.speed * 0.74 - jetSpeed) +
+              (Math.random() - 0.5) * 0.9,
+            gravity: 0,
+            drag: 5.5,
             groundY: car.y + 0.06,
             bounce: 0,
             r: isWhite ? 0.96 : isViolet ? 0.55 : 0.16,

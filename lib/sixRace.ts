@@ -1,4 +1,8 @@
 import {
+  isRaceBgmTrackId,
+  type RaceBgmTrackId,
+} from "./audio";
+import {
   RACE_CAR_LIST,
   isRaceCarId,
   resolveRaceCar,
@@ -167,6 +171,7 @@ export type SixRaceSnapshot = {
   trackId: RaceTrackId;
   envId: RaceEnvId;
   targetLaps: number;
+  bgmId?: RaceBgmTrackId;
   nitroPickups?: RaceNitroPickupSnapshot[];
 };
 
@@ -280,6 +285,7 @@ export function parseSixRaceSnapshot(raw: unknown): SixRaceSnapshot | null {
     trackId: isRaceTrackId(value.trackId) ? value.trackId : DEFAULT_RACE_TRACK,
     envId: isRaceEnvId(value.envId) ? value.envId : DEFAULT_RACE_ENV,
     targetLaps,
+    bgmId: isRaceBgmTrackId(value.bgmId) ? value.bgmId : undefined,
     nitroPickups,
   };
 }

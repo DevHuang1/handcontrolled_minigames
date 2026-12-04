@@ -67,6 +67,9 @@ export const RACE_CAR_BALANCED_MULTIPLIERS = {
   steerMul: 1,
 } as const;
 
+/** Uniform target length so every car — from micro EVs to dump trucks — fits the streets equally. */
+export const RACE_CAR_UNIFORM_LENGTH = 3.35;
+
 export const RACE_CARS: Record<RaceCarId, RaceCarSpec> = {
   "mclaren-w1": {
     id: "mclaren-w1",
@@ -76,7 +79,7 @@ export const RACE_CARS: Record<RaceCarId, RaceCarSpec> = {
     bodyStyle: "prototype",
     modelUrl: "/models/cars/2025_mclaren_w1.glb",
     modelYawOffset: 0,
-    targetLength: 3.4,
+    targetLength: RACE_CAR_UNIFORM_LENGTH,
     primaryHex: 0xf97316,
     rivalHex: 0x38bdf8,
     accentHex: 0x0f172a,
@@ -93,7 +96,7 @@ export const RACE_CARS: Record<RaceCarId, RaceCarSpec> = {
     modelUrl: "/models/cars/citroen_c5_aircross.glb",
     // This GLB's headlights/grille are on local -Z; the race forward is +Z.
     modelYawOffset: Math.PI,
-    targetLength: 3.4,
+    targetLength: RACE_CAR_UNIFORM_LENGTH,
     primaryHex: 0x38bdf8,
     rivalHex: 0xf43f5e,
     accentHex: 0x1e293b,
@@ -109,7 +112,7 @@ export const RACE_CARS: Record<RaceCarId, RaceCarSpec> = {
     bodyStyle: "rally",
     modelUrl: "/models/cars/toyota_iq_ev.glb",
     modelYawOffset: 0,
-    targetLength: 2.9,
+    targetLength: RACE_CAR_UNIFORM_LENGTH,
     primaryHex: 0x34d399,
     rivalHex: 0xa855f7,
     accentHex: 0x0f172a,
@@ -126,7 +129,7 @@ export const RACE_CARS: Record<RaceCarId, RaceCarSpec> = {
     modelUrl: "/models/cars/2005_toyota_hiace.glb",
     // The HiAce is authored along +X; rotate its nose onto race-forward +Z.
     modelYawOffset: -Math.PI / 2,
-    targetLength: 3.55,
+    targetLength: RACE_CAR_UNIFORM_LENGTH,
     primaryHex: 0xe2e8f0,
     rivalHex: 0xf59e0b,
     accentHex: 0x334155,
@@ -220,7 +223,7 @@ export const RACE_CARS: Record<RaceCarId, RaceCarSpec> = {
     bodyStyle: "gt",
     modelUrl: "/models/cars/pontiac_firebird_trans_am_2002.glb",
     modelYawOffset: 0,
-    targetLength: 3.9,
+    targetLength: RACE_CAR_UNIFORM_LENGTH,
     primaryHex: 0x0f172a,
     rivalHex: 0xf59e0b,
     accentHex: 0x334155,
@@ -237,7 +240,7 @@ export const RACE_CARS: Record<RaceCarId, RaceCarSpec> = {
     modelUrl: "/models/cars/kraz_250_dump_truck.glb",
     // Cab windows, mirrors, and hood face +Z; the dump bed sits toward -Z.
     modelYawOffset: 0,
-    targetLength: 5.35,
+    targetLength: RACE_CAR_UNIFORM_LENGTH,
     primaryHex: 0x6b7f3a,
     rivalHex: 0xf59e0b,
     accentHex: 0x1f2937,
@@ -253,7 +256,7 @@ export const RACE_CARS: Record<RaceCarId, RaceCarSpec> = {
     bodyStyle: "gt",
     modelUrl: "/models/cars/dababy_car.glb",
     modelYawOffset: -Math.PI / 2,
-    targetLength: 2.95,
+    targetLength: RACE_CAR_UNIFORM_LENGTH,
     primaryHex: 0x38bdf8,
     rivalHex: 0xf472b6,
     accentHex: 0x0f172a,

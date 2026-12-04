@@ -32,6 +32,7 @@ import { createRaceCarMesh, type RaceCarWheelRig } from "@/lib/racingCarMesh3D";
 import { upgradeCarMeshWithGlb } from "@/lib/racingCarGlb";
 import {
   createRaceEngineAudio,
+  createRaceMusicPlayer,
   playRaceCountdown,
   playRaceFinish,
   playRaceLap,
@@ -331,6 +332,9 @@ export default function SixRaceArena({
     let goAt = 0;
     let lastSnapshotAt = 0;
     const engineAudio = createRaceEngineAudio();
+    const raceMusic = createRaceMusicPlayer({
+      waitForTrack: isGuest,
+    });
     let lastCountdownTick = 4;
     let goSoundPlayed = false;
     let finishSoundPlayed = false;
@@ -493,6 +497,7 @@ export default function SixRaceArena({
 
         const snap = snapshotRef.current;
         if (snap) {
+          if (snap.bgmId) raceMusic.setTrack(snap.bgmId);
           countdownMs = snap.countdownMs;
           if (countdownMs <= 0 && goAt === 0) goAt = now;
           const alpha = 1 - Math.exp(-18 * dt);
@@ -618,6 +623,7 @@ export default function SixRaceArena({
             trackId,
             envId,
             targetLaps,
+            bgmId: raceMusic.track.id,
             nitroPickups: nitroField.pickups.map((pickup) => ({
               id: pickup.id,
               active: pickup.respawnAt <= now,
@@ -776,6 +782,7 @@ export default function SixRaceArena({
         } else if (!goSoundPlayed) {
           goSoundPlayed = true;
           playRaceCountdown("go");
+          raceMusic.start();
         }
       }
       const localLaps = entrants[activeSeat]?.car.laps ?? 0;
@@ -786,6 +793,7 @@ export default function SixRaceArena({
       if (winner && !finishSoundPlayed) {
         finishSoundPlayed = true;
         playRaceFinish(winner.seat === activeSeat);
+        raceMusic.fadeOut();
       }
       const localVfx = vfxCars[activeSeat];
       if (localVfx) {
@@ -898,6 +906,7 @@ export default function SixRaceArena({
       disposed = true;
       unsubscribeResolution();
       engineAudio.dispose();
+      raceMusic.dispose();
       cancelAnimationFrame(animationFrame);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);

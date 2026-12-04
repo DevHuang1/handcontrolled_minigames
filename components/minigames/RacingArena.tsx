@@ -18,6 +18,7 @@ import {
 import RaceMiniMap from "@/components/minigames/RaceMiniMap";
 import {
   createRaceEngineAudio,
+  createRaceMusicPlayer,
   playRaceCountdown,
   playRaceFinish,
   playRaceLap,
@@ -440,6 +441,9 @@ export default function RacingArena({
     carMeshes.w.rotation.order = "YXZ";
     carMeshes.b.rotation.order = "YXZ";
     const engineAudio = createRaceEngineAudio();
+    const raceMusic = createRaceMusicPlayer({
+      waitForTrack: role === "guest",
+    });
     let lastCountdownTick = 4;
     let goSoundPlayed = false;
     let finishSoundPlayed = false;
@@ -650,6 +654,7 @@ export default function RacingArena({
             carW: effectiveCarW,
             carB: effectiveCarB,
             targetLaps: effectiveTargetLaps,
+            bgmId: raceMusic.track.id,
             nitroPickups: nitroField.pickups.map((pickup) => ({
               id: pickup.id,
               active: pickup.respawnAt <= now,
@@ -659,6 +664,7 @@ export default function RacingArena({
       } else {
         const snap = snapshotRef.current;
         if (snap) {
+          if (snap.bgmId) raceMusic.setTrack(snap.bgmId);
           const hostNow = hostOffsetInitRef.current
             ? now - hostOffsetRef.current
             : now - snapshotReceivedAt.current + snap.at;
@@ -1099,6 +1105,7 @@ export default function RacingArena({
         } else if (!goSoundPlayed) {
           goSoundPlayed = true;
           playRaceCountdown("go");
+          raceMusic.start();
         }
       }
       const myLaps = playerColor === "w" ? cars.w.laps : cars.b.laps;
@@ -1119,6 +1126,7 @@ export default function RacingArena({
       if (winner && !finishSoundPlayed) {
         finishSoundPlayed = true;
         playRaceFinish(mode === "split" ? true : winner === playerColor);
+        raceMusic.fadeOut();
       }
       const engineSpeed =
         mode === "split"
@@ -1294,6 +1302,7 @@ export default function RacingArena({
       cancelGlbW();
       cancelGlbB();
       engineAudio.dispose();
+      raceMusic.dispose();
       if (typeof window !== "undefined") {
         delete (window as unknown as { __raceDebug?: unknown }).__raceDebug;
       }

@@ -1798,3 +1798,314 @@ export function createRaceEngineAudio(): RaceEngineAudio {
     },
   };
 }
+
+export const RACE_BGM_URL = "/audio/race-bgm.mp3";
+export const RACE_BGM_START_SEC = 30;
+
+export type RaceBgmTrackId =
+  | "liquor-and-cigarettes"
+  | "blade-into-the-void"
+  | "led-spirals";
+
+export type RaceBgmTrack = {
+  id: RaceBgmTrackId;
+  title: string;
+  url: string;
+  startSeconds: number;
+  /** "mount" starts immediately when the race loads; "go" starts on GO! */
+  startOn: "mount" | "go";
+};
+
+export const RACE_BGM_TRACKS: readonly RaceBgmTrack[] = [
+  {
+    id: "liquor-and-cigarettes",
+    title: "Liquor & Cigarettes",
+    url: "/audio/race-bgm.mp3",
+    startSeconds: 30,
+    startOn: "go",
+  },
+  {
+    id: "blade-into-the-void",
+    title: "Blade x Into The Void",
+    url: "/audio/blade-into-the-void.mp3",
+    startSeconds: 0,
+    startOn: "mount",
+  },
+  {
+    id: "led-spirals",
+    title: "LED Spirals",
+    url: "/audio/led-spirals.mp3",
+    startSeconds: 15,
+    startOn: "go",
+  },
+] as const;
+
+let lastRaceBgmTrackId: RaceBgmTrackId | null = null;
+
+export function isRaceBgmTrackId(raw: unknown): raw is RaceBgmTrackId {
+  return (
+    typeof raw === "string" &&
+    RACE_BGM_TRACKS.some((track) => track.id === raw)
+  );
+}
+
+export function resolveRaceBgmTrack(id: RaceBgmTrackId): RaceBgmTrack {
+  return RACE_BGM_TRACKS.find((track) => track.id === id) ?? RACE_BGM_TRACKS[0];
+}
+
+export function pickRaceBgmTrack(): RaceBgmTrack {
+  const candidates =
+    RACE_BGM_TRACKS.length > 1 && lastRaceBgmTrackId
+      ? RACE_BGM_TRACKS.filter((t) => t.id !== lastRaceBgmTrackId)
+      : RACE_BGM_TRACKS;
+  const chosen =
+    candidates[Math.floor(Math.random() * candidates.length)] ??
+    RACE_BGM_TRACKS[0];
+  lastRaceBgmTrackId = chosen.id;
+  return chosen;
+}
+
+export type RaceMusicPlayerOptions = {
+  track?: RaceBgmTrack;
+  /** When true (online guest), wait for `setTrack(bgmId)` from the host before playing. */
+  waitForTrack?: boolean;
+  volume?: number;
+  fadeInMs?: number;
+};
+
+export type RaceMusicPlayer = {
+  track: RaceBgmTrack;
+  /** Syncs the active track from the room host (used by online guests). */
+  setTrack: (trackId: RaceBgmTrackId) => void;
+  /** Starts the race soundtrack on GO! with a smooth fade-in. */
+  start: () => void;
+  /** Smoothly fades out the soundtrack when the race finishes. */
+  fadeOut: (durationMs?: number) => void;
+  /** Stops playback immediately and releases audio resources. */
+  dispose: () => void;
+};
+
+/**
+ * Plays a randomly selected race soundtrack from `RACE_BGM_TRACKS` with smooth
+ * fade-in on start and fade-out on race completion:
+ * - Blade x Into The Void starts at 0:00 right when the race loads.
+ * - Liquor & Cigarettes (0:30) and LED Spirals (0:15) preload during the intro
+ *   and kick in right on GO!
+ * Online guests pass `{ waitForTrack: true }` and call `setTrack(snap.bgmId)`
+ * so every player in the room hears the exact same song.
+ */
+export function createRaceMusicPlayer(
+  options: RaceMusicPlayerOptions = {},
+): RaceMusicPlayer {
+  const targetVolume = clamp(options.volume ?? 0.42, 0, 1);
+  const fadeInMs = Math.max(100, options.fadeInMs ?? 1800);
+  let currentTrack = options.track ?? pickRaceBgmTrack();
+  let trackAssigned = !options.waitForTrack;
+  let audio: HTMLAudioElement | null = null;
+  let started = false;
+  let startRequested = false;
+  let fadingOut = false;
+  let disposed = false;
+  let pendingUnlock = false;
+  let unsubMute: (() => void) | null = null;
+  let fadeTimer: ReturnType<typeof setInterval> | null = null;
+
+  function clearFade() {
+    if (fadeTimer !== null) {
+      clearInterval(fadeTimer);
+      fadeTimer = null;
+    }
+  }
+
+  function animateVolume(
+    from: number,
+    to: number,
+    durationMs: number,
+    onComplete?: () => void,
+  ) {
+    clearFade();
+    if (!audio || disposed) return;
+    const clampedFrom = clamp(from, 0, 1);
+    const clampedTo = clamp(to, 0, 1);
+    audio.volume = clampedFrom;
+    if (durationMs <= 0 || Math.abs(clampedTo - clampedFrom) < 0.001) {
+      audio.volume = clampedTo;
+      onComplete?.();
+      return;
+    }
+    const startAt = performance.now();
+    fadeTimer = setInterval(() => {
+      if (!audio || disposed) {
+        clearFade();
+        return;
+      }
+      const t = clamp((performance.now() - startAt) / durationMs, 0, 1);
+      const eased = 1 - Math.pow(1 - t, 2);
+      audio.volume = clamp(
+        clampedFrom + (clampedTo - clampedFrom) * eased,
+        0,
+        1,
+      );
+      if (t >= 1) {
+        clearFade();
+        onComplete?.();
+      }
+    }, 35);
+  }
+
+  function applyMute(muted: boolean) {
+    if (!audio) return;
+    audio.muted = muted;
+  }
+
+  function tryPlay(withFadeIn: boolean) {
+    if (!audio || disposed || fadingOut) return;
+    if (withFadeIn) {
+      audio.volume = 0.01;
+    }
+    const playPromise = audio.play();
+    const beginFade = () => {
+      if (withFadeIn && !disposed && !fadingOut && audio) {
+        animateVolume(0.01, targetVolume, fadeInMs);
+      }
+    };
+    if (playPromise && typeof playPromise.then === "function") {
+      playPromise.then(beginFade).catch(() => {
+        if (disposed || pendingUnlock || fadingOut) return;
+        pendingUnlock = true;
+        const retry = () => {
+          pendingUnlock = false;
+          window.removeEventListener("pointerdown", retry);
+          window.removeEventListener("keydown", retry);
+          window.removeEventListener("touchstart", retry);
+          if (!disposed && !fadingOut && started && audio && audio.paused) {
+            void audio
+              .play()
+              .then(() => {
+                if (!disposed && !fadingOut && audio) {
+                  animateVolume(0.01, targetVolume, fadeInMs);
+                }
+              })
+              .catch(() => {});
+          }
+        };
+        window.addEventListener("pointerdown", retry, { passive: true });
+        window.addEventListener("keydown", retry, { passive: true });
+        window.addEventListener("touchstart", retry, { passive: true });
+      });
+    } else {
+      beginFade();
+    }
+  }
+
+  function seekAndPlay(startSec: number) {
+    if (!audio || disposed || fadingOut) return;
+    if (startSec > 0) {
+      try {
+        audio.currentTime = startSec;
+      } catch {
+        // Wait for metadata if seeking before readyState >= 1
+      }
+    }
+    tryPlay(true);
+  }
+
+  function playTrack(track: RaceBgmTrack) {
+    if (!audio || disposed || fadingOut) return;
+    currentTrack = track;
+    audio.muted = isSoundMuted();
+    if (audio.readyState >= 1) {
+      seekAndPlay(track.startSeconds);
+    } else {
+      const onLoaded = () => {
+        audio?.removeEventListener("loadedmetadata", onLoaded);
+        seekAndPlay(track.startSeconds);
+      };
+      audio.addEventListener("loadedmetadata", onLoaded);
+      tryPlay(true);
+    }
+  }
+
+  const onEnded = () => {
+    if (disposed || fadingOut || !audio) return;
+    const nextTrack = pickRaceBgmTrack();
+    currentTrack = nextTrack;
+    audio.src = nextTrack.url;
+    audio.load();
+    playTrack(nextTrack);
+  };
+
+  if (typeof window !== "undefined" && typeof Audio !== "undefined") {
+    audio = new Audio(trackAssigned ? currentTrack.url : "");
+    audio.preload = "auto";
+    audio.loop = false;
+    audio.volume = 0.01;
+    audio.muted = isSoundMuted();
+    audio.addEventListener("ended", onEnded);
+    unsubMute = subscribeSoundMuted(applyMute);
+
+    if (trackAssigned && currentTrack.startOn === "mount") {
+      started = true;
+      playTrack(currentTrack);
+    }
+  }
+
+  return {
+    get track() {
+      return currentTrack;
+    },
+    setTrack(trackId: RaceBgmTrackId) {
+      if (disposed || fadingOut) return;
+      const resolved = resolveRaceBgmTrack(trackId);
+      if (trackAssigned && currentTrack.id === resolved.id) return;
+      trackAssigned = true;
+      currentTrack = resolved;
+      if (!audio) return;
+      audio.src = resolved.url;
+      audio.load();
+      if (resolved.startOn === "mount" || startRequested) {
+        started = true;
+        playTrack(resolved);
+      }
+    },
+    start() {
+      startRequested = true;
+      if (started || disposed || fadingOut || !audio || !trackAssigned) return;
+      started = true;
+      playTrack(currentTrack);
+    },
+    fadeOut(durationMs = 2200) {
+      if (disposed || fadingOut) return;
+      fadingOut = true;
+      if (!audio) return;
+      if (audio.paused) {
+        clearFade();
+        return;
+      }
+      animateVolume(audio.volume, 0, durationMs, () => {
+        try {
+          audio?.pause();
+        } catch {
+          // Ignore pause errors
+        }
+      });
+    },
+    dispose() {
+      disposed = true;
+      clearFade();
+      unsubMute?.();
+      unsubMute = null;
+      if (audio) {
+        try {
+          audio.removeEventListener("ended", onEnded);
+          audio.pause();
+          audio.currentTime = 0;
+          audio.src = "";
+        } catch {
+          // Ignore teardown errors
+        }
+        audio = null;
+      }
+    },
+  };
+}

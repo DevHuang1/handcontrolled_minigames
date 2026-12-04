@@ -1,7 +1,12 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { clone as cloneSkinnedModel } from "three/examples/jsm/utils/SkeletonUtils.js";
-import { resolveRaceCar, type RaceCarId, type RaceCarSpec } from "./racingCars";
+import {
+  RACE_CAR_UNIFORM_LENGTH,
+  resolveRaceCar,
+  type RaceCarId,
+  type RaceCarSpec,
+} from "./racingCars";
 
 const gltfCache = new Map<string, Promise<THREE.Group>>();
 let sharedLoader: GLTFLoader | null = null;
@@ -63,9 +68,13 @@ export async function loadNormalizedCarGlb(
   box.getSize(size);
   box.getCenter(center);
 
-  const desiredLength = targetLength ?? spec.targetLength ?? 3.4;
+  const desiredLength = targetLength ?? spec.targetLength ?? RACE_CAR_UNIFORM_LENGTH;
   const longestHorizontal = Math.max(size.z, size.x, 1e-4);
-  const scale = desiredLength / longestHorizontal;
+  const width = Math.min(size.z, size.x);
+  const scaleByLength = desiredLength / longestHorizontal;
+  const scaleByWidth = width > 1e-4 ? 1.75 / width : scaleByLength;
+  const scaleByHeight = size.y > 1e-4 ? 1.85 / size.y : scaleByLength;
+  const scale = Math.min(scaleByLength, scaleByWidth, scaleByHeight);
 
   inner.scale.setScalar(scale);
   inner.updateMatrixWorld(true);
@@ -126,7 +135,7 @@ export function upgradeCarMeshWithGlb(
   if (!spec.modelUrl) return () => {};
 
   let cancelled = false;
-  loadNormalizedCarGlb(spec, spec.targetLength ?? 3.4)
+  loadNormalizedCarGlb(spec, spec.targetLength ?? RACE_CAR_UNIFORM_LENGTH)
     .then((glbModel) => {
       if (cancelled || !glbModel) return;
       // Hide procedural fallback meshes without disposing shared/untracked refs
