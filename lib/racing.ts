@@ -111,9 +111,9 @@ export type RaceSnapshot = {
   nitroPickups?: RaceNitroPickupSnapshot[];
 };
 
-export const RACE_LAPS = 10;
+export const RACE_LAPS = 3;
 export const RACE_WIN_LAPS = RACE_LAPS;
-export const RACE_LAP_OPTIONS = [5, 10, 15, 20] as const;
+export const RACE_LAP_OPTIONS = [1, 3, 5] as const;
 export const RACE_MAX_SPEED = 44;
 export const RACE_AI_MAX_SPEED = 43.5;
 export const RACE_ACCEL = 26;
@@ -1074,21 +1074,34 @@ export function stepRaceCar(
     const along = dx * finishSample.tx + dz * finishSample.tz;
     const lateral = dx * finishSample.nx + dz * finishSample.nz;
     const raceSpan = Math.max(0.0001, finishAngle - car.startAngle);
-    car.laps = 0;
-    car.progress = clamp(completed / raceSpan, 0, 0.9999);
+    car.progress = car.laps + clamp(completed / raceSpan, 0, 0.9999);
 
-    // A sprint is won by physically crossing the finish line, not by a
+    // A sprint lap completes by physically crossing the finish line, not by a
     // projected angle that can run ahead when a car cuts the final corner.
     if (
       along >= 0 &&
       along <= track.halfWidth + 8 &&
       Math.abs(lateral) <= track.halfWidth + 3
     ) {
-      car.angle = finishAngle;
-      car.laps = 1;
-      car.progress = 1;
-      car.finished = true;
-      car.finishAt = car.finishAt ?? performance.now();
+      car.laps += 1;
+      if (car.laps >= targetLaps) {
+        car.angle = finishAngle;
+        car.progress = targetLaps;
+        car.finished = true;
+        car.finishAt = car.finishAt ?? performance.now();
+      } else {
+        // Seamlessly reconnect back to the start line preserving speed, nitro,
+        // lane position, and heading relative to the road.
+        const startSample = sampleTrackAt(car.startAngle, trackId);
+        const clampedLat = clamp(lateral, -track.wallLimit, track.wallLimit);
+        const headingOffset = normalizeAngle(car.heading - finishSample.heading);
+        car.x = startSample.x + startSample.nx * clampedLat + startSample.tx * 0.5;
+        car.z = startSample.z + startSample.nz * clampedLat + startSample.tz * 0.5;
+        car.heading = normalizeAngle(startSample.heading + headingOffset);
+        car.angle = car.startAngle;
+        car.prevAngle = car.startAngle;
+        car.progress = car.laps;
+      }
     } else if (car.angle > finishAngle) {
       car.angle = finishAngle;
     }

@@ -14,6 +14,11 @@ import SixRacePage, { type SixRoomMode } from "@/components/minigames/SixRacePag
 import { storedMultiplayerName, useMultiplayer } from "@/hooks/useMultiplayer";
 import { useLocalRaceRelay } from "@/hooks/useLocalRaceRelay";
 import {
+  needsGyroPermissionPrompt,
+  requestMobileGyroPermission,
+  useIsMobileDevice,
+} from "@/lib/mobileDevice";
+import {
   DEFAULT_PLAYER_CAR,
   DEFAULT_RIVAL_CAR,
   SHOWROOM_CAR_LIST,
@@ -191,6 +196,11 @@ function RaceWheelCard({
   isSelf,
   carId,
   onPickCar,
+  mobileMode = false,
+  mobileGyroGranted = false,
+  mobileGyroStatus = null,
+  onEnableMobileGyro,
+  onToggleMobileReady,
 }: {
   title: string;
   subtitle: string;
@@ -204,6 +214,11 @@ function RaceWheelCard({
   isSelf: boolean;
   carId?: RaceCarId | null;
   onPickCar?: () => void;
+  mobileMode?: boolean;
+  mobileGyroGranted?: boolean;
+  mobileGyroStatus?: string | null;
+  onEnableMobileGyro?: () => void;
+  onToggleMobileReady?: () => void;
 }) {
   const carSpec = carId ? resolveRaceCar(carId) : null;
   const accentText = accent === "cyan" ? "text-cyan-300" : "text-rose-300";
@@ -214,13 +229,20 @@ function RaceWheelCard({
     : connected
       ? "border-amber-400/40 bg-amber-400/[0.04]"
       : "border-white/12 bg-white/[0.03]";
-  const statusLabel = ready
-    ? gyro
-      ? "Gyro ready"
-      : "Wheel ready"
-    : connected
-      ? "Tap Ready on phone"
-      : "Waiting for phone";
+  const isMobileSelf = isSelf && mobileMode;
+  const statusLabel = isMobileSelf
+    ? ready
+      ? mobileGyroGranted
+        ? "Mobile gyro ready"
+        : "Mobile ready"
+      : "Tap Ready below"
+    : ready
+      ? gyro
+        ? "Gyro ready"
+        : "Wheel ready"
+      : connected
+        ? "Tap Ready on phone"
+        : "Waiting for phone";
   const statusVariant = ready ? "success" : connected ? "warning" : "outline";
 
   return (
@@ -237,75 +259,125 @@ function RaceWheelCard({
         <Badge variant={statusVariant}>{statusLabel}</Badge>
       </div>
 
-      <div className="mt-4 flex flex-col items-center gap-3 sm:flex-row sm:items-start">
-        {(isSelf || qr) && (
-          <div className="flex h-40 w-40 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white p-1.5 shadow-xl">
-            {qr ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={qr}
-                alt="QR code for your phone wheel"
-                className="h-full w-full rounded-lg"
-              />
-            ) : (
-              <span className="px-3 text-center font-mono text-[9px] uppercase tracking-[0.16em] text-[#05070f]/50">
-                {connected ? "Wheel connected" : "Building QR…"}
-              </span>
+      {isMobileSelf ? (
+        <div className="mt-4 rounded-xl border border-cyan-400/25 bg-black/35 p-3.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="rounded-full border border-emerald-300/35 bg-emerald-400/10 px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.14em] text-emerald-200">
+              Mobile detected
+            </span>
+            <span
+              className={`rounded-full border px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.14em] ${
+                mobileGyroGranted
+                  ? "border-cyan-300/35 bg-cyan-400/10 text-cyan-200"
+                  : "border-amber-300/35 bg-amber-400/10 text-amber-200"
+              }`}
+            >
+              {mobileGyroGranted ? "Built-in gyro ready" : "Gyro permission needed"}
+            </span>
+          </div>
+          <p className="mt-2 text-[11px] leading-relaxed text-white/55">
+            No QR needed — steer by tilting your phone and use the on-screen
+            GAS, BRAKE, and R2 NITRO pedals.
+          </p>
+          {mobileGyroStatus && (
+            <p className="mt-1.5 text-[11px] text-amber-200/90">
+              {mobileGyroStatus}
+            </p>
+          )}
+          <div className="mt-3 flex flex-wrap gap-2">
+            {!mobileGyroGranted && onEnableMobileGyro && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={onEnableMobileGyro}
+                className="border-cyan-300/40 bg-cyan-400/15 font-mono text-[10px] uppercase tracking-[0.14em] text-cyan-100"
+              >
+                Enable gyro
+              </Button>
+            )}
+            {onToggleMobileReady && (
+              <Button
+                variant={ready ? "outline" : "accent"}
+                size="sm"
+                onClick={onToggleMobileReady}
+                className="font-mono text-[10px] font-bold uppercase tracking-[0.14em]"
+              >
+                {ready ? "Cancel ready" : "Ready to race"}
+              </Button>
             )}
           </div>
-        )}
-        <div
-          className={`min-w-0 text-center sm:text-left ${
-            !isSelf && !qr ? "flex-1" : ""
-          }`}
-        >
-          {code && (
-            <>
-              <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/40">
-                Controller code
-              </div>
-              <div className="font-mono text-2xl font-black tracking-[0.22em] text-white">
-                {code}
-              </div>
-            </>
-          )}
-          <div className="mt-2 flex flex-wrap justify-center gap-1.5 sm:justify-start">
-            <span
-              className={`rounded-full border px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.14em] ${
-                connected
-                  ? "border-emerald-300/35 bg-emerald-400/10 text-emerald-200"
-                  : "border-white/15 bg-white/5 text-white/45"
-              }`}
-            >
-              {connected ? "Phone linked" : "Phone offline"}
-            </span>
-            <span
-              className={`rounded-full border px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.14em] ${
-                gyro && gyroReady
-                  ? "border-cyan-300/35 bg-cyan-400/10 text-cyan-200"
-                  : "border-white/15 bg-white/5 text-white/45"
-              }`}
-            >
-              {!connected
-                ? "No wheel yet"
-                : gyro && gyroReady
-                  ? "Gyro calibrated"
-                  : gyro
-                    ? "Calibrate gyro"
-                    : "Wheel mode"}
-            </span>
-          </div>
-          <p className="mt-2 max-w-[15rem] text-[11px] leading-relaxed text-white/45">
-            {isSelf
-              ? "Open the 3D picker to choose a car, then scan this with your phone, calibrate tilt, and tap Ready."
-              : ready
-                ? "Your opponent is ready for the start."
-                : connected
-                  ? "Your opponent is picking a car and setting up their wheel."
-                  : "Waiting for your opponent to scan their own QR."}
-          </p>
         </div>
-      </div>
+      ) : (
+        <div className="mt-4 flex flex-col items-center gap-3 sm:flex-row sm:items-start">
+          {(isSelf || qr) && (
+            <div className="flex h-40 w-40 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white p-1.5 shadow-xl">
+              {qr ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={qr}
+                  alt="QR code for your phone wheel"
+                  className="h-full w-full rounded-lg"
+                />
+              ) : (
+                <span className="px-3 text-center font-mono text-[9px] uppercase tracking-[0.16em] text-[#05070f]/50">
+                  {connected ? "Wheel connected" : "Building QR…"}
+                </span>
+              )}
+            </div>
+          )}
+          <div
+            className={`min-w-0 text-center sm:text-left ${
+              !isSelf && !qr ? "flex-1" : ""
+            }`}
+          >
+            {code && (
+              <>
+                <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/40">
+                  Controller code
+                </div>
+                <div className="font-mono text-2xl font-black tracking-[0.22em] text-white">
+                  {code}
+                </div>
+              </>
+            )}
+            <div className="mt-2 flex flex-wrap justify-center gap-1.5 sm:justify-start">
+              <span
+                className={`rounded-full border px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.14em] ${
+                  connected
+                    ? "border-emerald-300/35 bg-emerald-400/10 text-emerald-200"
+                    : "border-white/15 bg-white/5 text-white/45"
+                }`}
+              >
+                {connected ? "Phone linked" : "Phone offline"}
+              </span>
+              <span
+                className={`rounded-full border px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.14em] ${
+                  gyro && gyroReady
+                    ? "border-cyan-300/35 bg-cyan-400/10 text-cyan-200"
+                    : "border-white/15 bg-white/5 text-white/45"
+                }`}
+              >
+                {!connected
+                  ? "No wheel yet"
+                  : gyro && gyroReady
+                    ? "Gyro calibrated"
+                    : gyro
+                      ? "Calibrate gyro"
+                      : "Wheel mode"}
+              </span>
+            </div>
+            <p className="mt-2 max-w-[15rem] text-[11px] leading-relaxed text-white/45">
+              {isSelf
+                ? "Open the 3D picker to choose a car, then scan this with your phone, calibrate tilt, and tap Ready."
+                : ready
+                  ? "Your opponent is ready for the start."
+                  : connected
+                    ? "Your opponent is picking a car and setting up their wheel."
+                    : "Waiting for your opponent to scan their own QR."}
+            </p>
+          </div>
+        </div>
+      )}
 
       <div className="mt-4 border-t border-white/10 pt-3">
         <div className="mb-2 flex items-center justify-between">
@@ -695,43 +767,31 @@ function TrackAndEnvPicker({
             Race Distance
           </span>
           <span className="font-mono text-[10px] text-white/40">
-            {currentTrack.sprint ? "Point-to-point sprint" : "Endurance lap count"}
+            {currentTrack.sprint ? "Loops seamlessly at finish" : "Circuit lap count"}
           </span>
         </div>
-        {currentTrack.sprint ? (
-          <div className="rounded-xl border border-cyan-300/35 bg-cyan-400/[0.08] p-3">
-            <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-cyan-200">
-              One run · first to the finish
-            </div>
-            <p className="mt-1 text-[10px] leading-snug text-white/45">
-              Imported NFS maps are point-to-point stages. Every driver gets a
-              single run from the start line to the finish.
-            </p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-4 gap-2">
-            {RACE_LAP_OPTIONS.map((option) => {
-              const active = option === laps;
-              return (
-                <button
-                  key={option}
-                  type="button"
-                  onClick={() => {
-                    playUiClick();
-                    onLapsChange(option);
-                  }}
-                  className={`rounded-xl border px-3 py-2 text-center font-mono text-xs font-bold transition ${
-                    active
-                      ? "border-cyan-300/70 bg-cyan-400/15 text-cyan-200 shadow-[0_0_20px_rgba(34,211,238,0.12)]"
-                      : "border-white/12 bg-white/[0.03] text-white/70 hover:border-white/25 hover:bg-white/[0.06]"
-                  }`}
-                >
-                  {option} Laps
-                </button>
-              );
-            })}
-          </div>
-        )}
+        <div className="grid grid-cols-3 gap-2">
+          {RACE_LAP_OPTIONS.map((option) => {
+            const active = option === laps;
+            return (
+              <button
+                key={option}
+                type="button"
+                onClick={() => {
+                  playUiClick();
+                  onLapsChange(option);
+                }}
+                className={`rounded-xl border px-3 py-2 text-center font-mono text-xs font-bold transition ${
+                  active
+                    ? "border-cyan-300/70 bg-cyan-400/15 text-cyan-200 shadow-[0_0_20px_rgba(34,211,238,0.12)]"
+                    : "border-white/12 bg-white/[0.03] text-white/70 hover:border-white/25 hover:bg-white/[0.06]"
+                }`}
+              >
+                {option} {option === 1 ? "Lap" : "Laps"}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <div className="grid gap-3 lg:grid-cols-2">
@@ -813,6 +873,14 @@ export default function RacingPage({
   initialInviteCode = null,
   onInviteCodeConsumed,
 }: RacingPageProps) {
+  const isMobile = useIsMobileDevice();
+  const [mobileGyroGranted, setMobileGyroGranted] = useState<boolean>(
+    () => !needsGyroPermissionPrompt(),
+  );
+  const [mobileGyroMessage, setMobileGyroMessage] = useState<string | null>(
+    null,
+  );
+  const [mobileReady, setMobileReady] = useState(false);
   const [screen, setScreen] = useState<Screen>(
     initialInviteCode ? "join" : "garage",
   );
@@ -824,8 +892,7 @@ export default function RacingPage({
   const [selectedCarB, setSelectedCarB] =
     useState<RaceCarId>(DEFAULT_RIVAL_CAR);
   const [selectedLaps, setSelectedLaps] = useState<number>(RACE_LAPS);
-  const activeTrack = RACE_TRACKS[selectedTrack];
-  const raceLaps = activeTrack.sprint ? 1 : selectedLaps;
+  const raceLaps = selectedLaps;
   const [guestCarB, setGuestCarB] = useState<RaceCarId | null>(null);
   const [peerHostCar, setPeerHostCar] = useState<RaceCarId | null>(null);
   const [splitStarted, setSplitStarted] = useState(false);
@@ -1058,6 +1125,7 @@ export default function RacingPage({
       setPeerHostCar(null);
       setOnlineWheelStatus(EMPTY_WHEEL_STATUS);
       setPeerWheelStatus(null);
+      setMobileReady(false);
       setScreen((current) => (current === "online" ? "online" : "online-setup"));
     },
     onRelay: handleOnlineRelay,
@@ -1180,21 +1248,23 @@ export default function RacingPage({
   }, [hostOrigin, screen, splitA.roomCode, splitB.roomCode, splitStarted]);
 
   useEffect(() => {
-    if (screen !== "practice" || practiceCreatedRef.current || !hostOrigin) return;
+    if (isMobile || screen !== "practice" || practiceCreatedRef.current || !hostOrigin) return;
     practiceCreatedRef.current = true;
     createPracticeRoom("Wheel 1");
-  }, [createPracticeRoom, hostOrigin, screen]);
+  }, [createPracticeRoom, hostOrigin, isMobile, screen]);
 
   const practiceCode = practiceUsingLocal
     ? practiceRelay.code
     : practiceWs.roomCode;
-  const practiceConnected = practiceUsingLocal
-    ? practiceRelay.connected
-    : practiceWs.peerConnected;
+  const practiceConnected = isMobile
+    ? true
+    : practiceUsingLocal
+      ? practiceRelay.connected
+      : practiceWs.peerConnected;
   const practiceError = practiceUsingLocal ? practiceRelay.error : null;
 
   useEffect(() => {
-    if (screen !== "practice") return;
+    if (isMobile || screen !== "practice") return;
     if (!practiceCode || !hostOrigin) return;
     let cancelled = false;
     const wheelUrl = practiceUsingLocal
@@ -1213,12 +1283,13 @@ export default function RacingPage({
     return () => {
       cancelled = true;
     };
-  }, [hostOrigin, practiceCode, practiceUsingLocal, screen]);
+  }, [hostOrigin, isMobile, practiceCode, practiceUsingLocal, screen]);
 
-  // Each player in an online 1v1 race gets their own personal phone-wheel QR
-  // on their own screen so they can steer with their phone or keyboard.
+  // Each desktop player in an online 1v1 race gets their own personal phone-wheel
+  // QR on their screen; mobile players drive directly with their built-in gyro.
   useEffect(() => {
     if (
+      isMobile ||
       (screen !== "online" && screen !== "online-setup") ||
       !color ||
       !hostOrigin ||
@@ -1228,17 +1299,20 @@ export default function RacingPage({
     }
     onlineWheelCreatedRef.current = true;
     createOnlineWheelRoom(color === "w" ? "Wheel 1" : "Wheel 2");
-  }, [color, createOnlineWheelRoom, hostOrigin, screen]);
+  }, [color, createOnlineWheelRoom, hostOrigin, isMobile, screen]);
 
   const onlineWheelCode = onlineWheelUsingLocal
     ? onlineWheelRelay.code
     : onlineWheelWs.roomCode;
-  const onlineWheelConnected = onlineWheelUsingLocal
-    ? onlineWheelRelay.connected
-    : onlineWheelWs.peerConnected;
-  const localWheelReady =
-    onlineWheelConnected &&
-    (onlineWheelUsingLocal || onlineWheelStatus.ready);
+  const onlineWheelConnected = isMobile
+    ? true
+    : onlineWheelUsingLocal
+      ? onlineWheelRelay.connected
+      : onlineWheelWs.peerConnected;
+  const localWheelReady = isMobile
+    ? mobileReady
+    : onlineWheelConnected &&
+      (onlineWheelUsingLocal || onlineWheelStatus.ready);
   const peerWheelReady = Boolean(
     peerConnected && peerWheelStatus?.connected && peerWheelStatus.ready,
   );
@@ -1278,8 +1352,8 @@ export default function RacingPage({
       t: "race-controller-status",
       connected: onlineWheelConnected,
       ready: localWheelReady && !carPickerOpen,
-      gyro: onlineWheelStatus.gyro,
-      gyroReady: onlineWheelStatus.gyroReady,
+      gyro: isMobile ? mobileGyroGranted : onlineWheelStatus.gyro,
+      gyroReady: isMobile ? mobileGyroGranted : onlineWheelStatus.gyroReady,
       carId: selectedCarW,
     };
     sendRelay(payload);
@@ -1288,7 +1362,9 @@ export default function RacingPage({
   }, [
     carPickerOpen,
     color,
+    isMobile,
     localWheelReady,
+    mobileGyroGranted,
     onlineWheelConnected,
     onlineWheelStatus.gyro,
     onlineWheelStatus.gyroReady,
@@ -1307,6 +1383,7 @@ export default function RacingPage({
   }, [onlineWheelConnected]);
 
   useEffect(() => {
+    if (isMobile) return;
     if (screen !== "online" && screen !== "online-setup") return;
     if (!color) return;
     if (!onlineWheelCode || !hostOrigin) return;
@@ -1328,7 +1405,7 @@ export default function RacingPage({
     return () => {
       cancelled = true;
     };
-  }, [color, hostOrigin, onlineWheelCode, onlineWheelUsingLocal, screen]);
+  }, [color, hostOrigin, isMobile, onlineWheelCode, onlineWheelUsingLocal, screen]);
 
   useEffect(() => {
     if (
@@ -1490,9 +1567,35 @@ export default function RacingPage({
     resetRace();
   }
 
+  async function handleEnableMobileGyro(): Promise<boolean> {
+    playUiClick();
+    const res = await requestMobileGyroPermission();
+    if (res === "granted") {
+      setMobileGyroGranted(true);
+      setMobileGyroMessage(null);
+      return true;
+    }
+    setMobileGyroGranted(false);
+    setMobileGyroMessage(
+      res === "insecure"
+        ? "Gyro requires HTTPS — touch steer fallback will be used."
+        : res === "denied"
+          ? "Motion access denied — touch steer fallback will be used."
+          : "Gyro sensor unavailable — touch steer fallback will be used.",
+    );
+    return false;
+  }
+
   function beginPracticeRace(): void {
     setPracticeStarted(true);
     resetRace();
+  }
+
+  async function beginMobilePracticeRace(): Promise<void> {
+    if (!mobileGyroGranted && needsGyroPermissionPrompt()) {
+      await handleEnableMobileGyro();
+    }
+    beginPracticeRace();
   }
 
   function leavePractice(): void {
@@ -1551,6 +1654,7 @@ export default function RacingPage({
     setOnlineWheelQr(null);
     setOnlineWheelStatus(EMPTY_WHEEL_STATUS);
     setPeerWheelStatus(null);
+    setMobileReady(false);
     setGuestCarB(null);
     setPeerHostCar(null);
     setPendingInviteCode(null);
@@ -1623,6 +1727,7 @@ export default function RacingPage({
     setOnlineWheelQr(null);
     setOnlineWheelStatus(EMPTY_WHEEL_STATUS);
     setPeerWheelStatus(null);
+    setMobileReady(false);
     setGuestCarB(null);
     setPeerHostCar(null);
     setPendingInviteCode(null);
@@ -1789,7 +1894,11 @@ export default function RacingPage({
         <RaceConsoleFrame
           eyebrow={`Online 2P · ${isHost ? "Player 1" : "Player 2"}`}
         title="Wheel Check-In"
-        subtitle="Choose a car, scan your wheel QR, calibrate tilt, and tap Ready. The host starts only when every driver is ready."
+        subtitle={
+          isMobile
+            ? "Choose a car, enable your phone's built-in gyro, and tap Ready. No QR code needed."
+            : "Choose a car, scan your wheel QR, calibrate tilt, and tap Ready. The host starts only when every driver is ready."
+        }
         accent={accent}
         statusLabel={`Room ${roomCode ?? "—"}`}
         statusTone={canStartOnline ? "success" : "info"}
@@ -1811,21 +1920,33 @@ export default function RacingPage({
             title="You"
             subtitle={isHost ? "Cyan car" : "Rose car"}
             accent={isHost ? "cyan" : "rose"}
-            qr={onlineWheelQr}
-            code={onlineWheelCode}
+            qr={isMobile ? null : onlineWheelQr}
+            code={isMobile ? null : onlineWheelCode}
             connected={onlineWheelConnected}
             ready={localWheelReady}
-            gyro={onlineWheelStatus.gyro}
-            gyroReady={onlineWheelStatus.gyroReady}
+            gyro={isMobile ? mobileGyroGranted : onlineWheelStatus.gyro}
+            gyroReady={isMobile ? mobileGyroGranted : onlineWheelStatus.gyroReady}
             isSelf
             carId={selectedCarW}
             onPickCar={openCarPicker}
+            mobileMode={isMobile}
+            mobileGyroGranted={mobileGyroGranted}
+            mobileGyroStatus={mobileGyroMessage}
+            onEnableMobileGyro={() => void handleEnableMobileGyro()}
+            onToggleMobileReady={() => {
+              void (async () => {
+                if (!mobileReady && !mobileGyroGranted && needsGyroPermissionPrompt()) {
+                  await handleEnableMobileGyro();
+                }
+                setMobileReady((v) => !v);
+              })();
+            }}
           />
 
           <div className="mx-auto flex w-full max-w-xs flex-col justify-center rounded-3xl border border-white/12 bg-black/45 p-4 text-center backdrop-blur-xl lg:w-64">
             <div className="font-mono text-[10px] uppercase tracking-[0.24em] text-white/35">
               {trackName} ·{" "}
-              {activeTrack.sprint ? "Sprint" : `${raceLaps} laps`}
+              {raceLaps === 1 ? "1 lap" : `${raceLaps} laps`}
             </div>
             <div className="mt-4 flex items-center justify-center gap-4">
               <span className="text-xs font-black uppercase tracking-[0.18em] text-cyan-300">
@@ -1867,7 +1988,9 @@ export default function RacingPage({
                   : !onlineWheelConnected
                     ? "Scan your QR to link this player's phone"
                     : !localWheelReady
-                      ? "Phone linked — choose a car, then tap Ready"
+                      ? isMobile
+                        ? "Choose a car, then tap Ready on your card"
+                        : "Phone linked — choose a car, then tap Ready"
                       : "Your wheel is ready — waiting for your opponent"}
             </p>
 
@@ -1877,28 +2000,30 @@ export default function RacingPage({
               </p>
             )}
 
-            <label className="mt-4 flex items-center gap-2 rounded-xl border border-white/10 bg-black/30 px-2.5 py-2">
-              <span className="shrink-0 font-mono text-[8px] uppercase tracking-[0.16em] text-white/30">
-                Host URL
-              </span>
-              <input
-                value={originDraft}
-                onChange={(event) => setOriginDraft(event.target.value)}
-                onBlur={() => {
-                  const next = originDraft.trim().replace(/\/+$/, "");
-                  if (next) setHostOrigin(next);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
+            {!isMobile && (
+              <label className="mt-4 flex items-center gap-2 rounded-xl border border-white/10 bg-black/30 px-2.5 py-2">
+                <span className="shrink-0 font-mono text-[8px] uppercase tracking-[0.16em] text-white/30">
+                  Host URL
+                </span>
+                <input
+                  value={originDraft}
+                  onChange={(event) => setOriginDraft(event.target.value)}
+                  onBlur={() => {
                     const next = originDraft.trim().replace(/\/+$/, "");
                     if (next) setHostOrigin(next);
-                  }
-                }}
-                spellCheck={false}
-                className="min-w-0 flex-1 bg-transparent text-right font-mono text-[9px] text-white/45 outline-none"
-                aria-label="Controller host URL"
-              />
-            </label>
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      const next = originDraft.trim().replace(/\/+$/, "");
+                      if (next) setHostOrigin(next);
+                    }
+                  }}
+                  spellCheck={false}
+                  className="min-w-0 flex-1 bg-transparent text-right font-mono text-[9px] text-white/45 outline-none"
+                  aria-label="Controller host URL"
+                />
+              </label>
+            )}
           </div>
 
           <RaceWheelCard
@@ -1959,11 +2084,37 @@ export default function RacingPage({
           pingMs: online.pingMs,
           onLeave: handleExit,
         }}
-        phone={{
-          connected: onlineWheelConnected,
-          roomCode: onlineWheelCode,
-          qr: onlineWheelQr,
-        }}
+        phone={
+          isMobile
+            ? undefined
+            : {
+                connected: onlineWheelConnected,
+                roomCode: onlineWheelCode,
+                qr: onlineWheelQr,
+              }
+        }
+        mobile={
+          isMobile
+            ? {
+                enabled: true,
+                gyroGranted: mobileGyroGranted,
+                onControl: (control) => {
+                  controlsRef.current[onlinePlayer] = control;
+                  sourceRef.current[onlinePlayer] = "relay";
+                  if (color === "b" && peerConnected) {
+                    sendRelay({
+                      t: "race-input",
+                      seq: ++inputSeqRef.current,
+                      steer: control.steer,
+                      throttle: control.throttle,
+                      brake: control.brake,
+                      boost: control.boost === true,
+                    });
+                  }
+                },
+              }
+            : undefined
+        }
       />
     );
   }
@@ -2006,11 +2157,27 @@ export default function RacingPage({
         opponentName="AI"
         onExit={handleExit}
         onRematch={rematch}
-        phone={{
-          connected: practiceConnected,
-          roomCode: practiceCode,
-          qr: practiceQr,
-        }}
+        phone={
+          isMobile
+            ? undefined
+            : {
+                connected: practiceConnected,
+                roomCode: practiceCode,
+                qr: practiceQr,
+              }
+        }
+        mobile={
+          isMobile
+            ? {
+                enabled: true,
+                gyroGranted: mobileGyroGranted,
+                onControl: (control) => {
+                  controlsRef.current.w = control;
+                  sourceRef.current.w = "relay";
+                },
+              }
+            : undefined
+        }
       />
     );
   }
@@ -2026,10 +2193,22 @@ export default function RacingPage({
         <RaceConsoleFrame
           eyebrow="Solo · Practice"
           title="Practice Run"
-          subtitle="Learn the racing line against the AI. Scan a phone wheel or start with the keyboard."
+          subtitle={
+            isMobile
+              ? "Steer directly with your phone's built-in gyro and on-screen pedals — no QR needed."
+              : "Learn the racing line against the AI. Scan a phone wheel or start with the keyboard."
+          }
           accent="#fbbf24"
-          statusLabel={connected ? "Phone ready" : "Waiting for phone"}
-          statusTone={connected ? "success" : "info"}
+          statusLabel={
+            isMobile
+              ? mobileGyroGranted
+                ? "Built-in gyro ready"
+                : "Mobile gyro mode"
+              : connected
+                ? "Phone ready"
+                : "Waiting for phone"
+          }
+          statusTone={isMobile ? (mobileGyroGranted ? "success" : "info") : connected ? "success" : "info"}
           backLabel="Racing modes"
           onBack={leavePractice}
           actions={
@@ -2044,45 +2223,83 @@ export default function RacingPage({
           }
         >
           <div className="grid flex-1 gap-4 lg:grid-cols-[0.85fr_1.25fr]">
-            <aside className="flex flex-col items-center justify-center rounded-3xl border border-amber-400/25 bg-black/45 p-5 text-center backdrop-blur-xl">
-              <div className="flex w-full items-center justify-between gap-2">
-                <div className="font-mono text-[9px] uppercase tracking-[0.24em] text-amber-300/70">
-                  Player 1
+            {isMobile ? (
+              <aside className="flex flex-col items-center justify-center rounded-3xl border border-cyan-400/25 bg-black/45 p-5 text-center backdrop-blur-xl">
+                <div className="flex w-full items-center justify-between gap-2">
+                  <div className="font-mono text-[9px] uppercase tracking-[0.24em] text-cyan-300/80">
+                    Mobile Controls
+                  </div>
+                  <Badge variant={mobileGyroGranted ? "success" : "warning"}>
+                    {mobileGyroGranted ? "Gyro active" : "Enable gyro"}
+                  </Badge>
                 </div>
-                <Badge variant={connected ? "success" : "warning"}>
-                  {connected ? "Phone connected" : "Waiting for phone"}
-                </Badge>
-              </div>
-              <div className="mt-4 flex h-52 w-52 items-center justify-center rounded-2xl border border-white/20 bg-white p-2 shadow-2xl">
-                {practiceQr ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={practiceQr}
-                    alt="QR code for the phone steering wheel"
-                    className="h-full w-full rounded-xl"
-                  />
-                ) : (
-                  <span className="px-3 text-center font-mono text-[9px] uppercase tracking-[0.16em] text-[#05070f]/50">
-                    {code ? "Building QR…" : "Creating room…"}
-                  </span>
-                )}
-              </div>
-              <div className="mt-4 font-mono text-[9px] uppercase tracking-[0.22em] text-white/35">
-                Controller code
-              </div>
-              <div className="font-mono text-3xl font-black tracking-[0.24em] text-white">
-                {code ?? "—"}
-              </div>
-              <p className="mt-3 max-w-xs text-[11px] leading-relaxed text-white/45">
-                Put the phone and this screen on the same Wi-Fi. Scan once, hold
-                the phone sideways, and steer with tilt.
-              </p>
-              {(qrError || practiceError) && (
-                <p className="mt-3 text-[11px] text-rose-300">
-                  {qrError ?? practiceError}
+                <div className="mt-5 flex h-24 w-24 items-center justify-center rounded-3xl border border-cyan-400/30 bg-cyan-400/10 text-4xl">
+                  📱
+                </div>
+                <div className="mt-4 text-base font-black text-white">
+                  Built-in Gyro Steering
+                </div>
+                <p className="mt-2 max-w-xs text-[11px] leading-relaxed text-white/55">
+                  No QR code needed on mobile. Tilt your phone to steer, and use
+                  the on-screen GAS, BRAKE, and R2 NITRO pedals.
                 </p>
-              )}
-            </aside>
+                {!mobileGyroGranted && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void handleEnableMobileGyro()}
+                    className="mt-4 border-cyan-300/40 bg-cyan-400/15 font-mono text-[10px] uppercase tracking-[0.16em] text-cyan-100"
+                  >
+                    Enable Gyro Sensor
+                  </Button>
+                )}
+                {mobileGyroMessage && (
+                  <p className="mt-3 text-[11px] text-amber-200/90">
+                    {mobileGyroMessage}
+                  </p>
+                )}
+              </aside>
+            ) : (
+              <aside className="flex flex-col items-center justify-center rounded-3xl border border-amber-400/25 bg-black/45 p-5 text-center backdrop-blur-xl">
+                <div className="flex w-full items-center justify-between gap-2">
+                  <div className="font-mono text-[9px] uppercase tracking-[0.24em] text-amber-300/70">
+                    Player 1
+                  </div>
+                  <Badge variant={connected ? "success" : "warning"}>
+                    {connected ? "Phone connected" : "Waiting for phone"}
+                  </Badge>
+                </div>
+                <div className="mt-4 flex h-52 w-52 items-center justify-center rounded-2xl border border-white/20 bg-white p-2 shadow-2xl">
+                  {practiceQr ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={practiceQr}
+                      alt="QR code for the phone steering wheel"
+                      className="h-full w-full rounded-xl"
+                    />
+                  ) : (
+                    <span className="px-3 text-center font-mono text-[9px] uppercase tracking-[0.16em] text-[#05070f]/50">
+                      {code ? "Building QR…" : "Creating room…"}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-4 font-mono text-[9px] uppercase tracking-[0.22em] text-white/35">
+                  Controller code
+                </div>
+                <div className="font-mono text-3xl font-black tracking-[0.24em] text-white">
+                  {code ?? "—"}
+                </div>
+                <p className="mt-3 max-w-xs text-[11px] leading-relaxed text-white/45">
+                  Put the phone and this screen on the same Wi-Fi. Scan once, hold
+                  the phone sideways, and steer with tilt.
+                </p>
+                {(qrError || practiceError) && (
+                  <p className="mt-3 text-[11px] text-rose-300">
+                    {qrError ?? practiceError}
+                  </p>
+                )}
+              </aside>
+            )}
 
             <div className="flex min-h-0 flex-col gap-3">
               <div className="rounded-3xl border border-white/12 bg-black/35 p-4 backdrop-blur-xl">
@@ -2111,8 +2328,8 @@ export default function RacingPage({
                   {[
                     ["Track", practiceTrack],
                     [
-                      "Format",
-                      activeTrack.sprint ? "Sprint" : `${raceLaps} laps`,
+                      "Distance",
+                      raceLaps === 1 ? "1 lap" : `${raceLaps} laps`,
                     ],
                     ["Your car", resolveRaceCar(selectedCarW).name],
                     ["AI car", resolveRaceCar(selectedCarB).name],
@@ -2137,53 +2354,69 @@ export default function RacingPage({
                   <div>
                     <div className="text-sm font-black text-white">Start solo</div>
                     <p className="mt-1 font-mono text-[9px] uppercase tracking-[0.16em] text-white/35">
-                      {connected
-                        ? "Phone connected — ready to race"
-                        : "Connect a phone, or start with the keyboard"}
+                      {isMobile
+                        ? "Tilt to steer · touch pedals ready"
+                        : connected
+                          ? "Phone connected — ready to race"
+                          : "Connect a phone, or start with the keyboard"}
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    <Button
-                      variant="accent"
-                      disabled={!connected}
-                      onClick={beginPracticeRace}
-                      className="h-12 min-w-40 rounded-xl text-xs font-black uppercase tracking-[0.16em]"
-                    >
-                      Start race
-                    </Button>
-                    <Button
-                      variant="outline"
-                      onClick={beginPracticeRace}
-                      className="h-12 rounded-xl"
-                    >
-                      Keyboard only
-                    </Button>
+                    {isMobile ? (
+                      <Button
+                        variant="accent"
+                        onClick={() => void beginMobilePracticeRace()}
+                        className="h-12 min-w-40 rounded-xl text-xs font-black uppercase tracking-[0.16em]"
+                      >
+                        Start race
+                      </Button>
+                    ) : (
+                      <>
+                        <Button
+                          variant="accent"
+                          disabled={!connected}
+                          onClick={beginPracticeRace}
+                          className="h-12 min-w-40 rounded-xl text-xs font-black uppercase tracking-[0.16em]"
+                        >
+                          Start race
+                        </Button>
+                        <Button
+                          variant="outline"
+                          onClick={beginPracticeRace}
+                          className="h-12 rounded-xl"
+                        >
+                          Keyboard only
+                        </Button>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
 
-              <label className="flex items-center gap-2 rounded-xl border border-white/10 bg-black/30 px-3 py-2">
-                <span className="shrink-0 font-mono text-[9px] uppercase tracking-[0.18em] text-white/35">
-                  Controller host
-                </span>
-                <input
-                  value={originDraft}
-                  onChange={(event) => setOriginDraft(event.target.value)}
-                  onBlur={() => {
-                    const next = originDraft.trim().replace(/\/+$/, "");
-                    if (next) setHostOrigin(next);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
+              {!isMobile && (
+                <label className="flex items-center gap-2 rounded-xl border border-white/10 bg-black/30 px-3 py-2">
+                  <span className="shrink-0 font-mono text-[9px] uppercase tracking-[0.18em] text-white/35">
+                    Controller host
+                  </span>
+                  <input
+                    value={originDraft}
+                    onChange={(event) => setOriginDraft(event.target.value)}
+                    onBlur={() => {
                       const next = originDraft.trim().replace(/\/+$/, "");
                       if (next) setHostOrigin(next);
-                    }
-                  }}
-                  spellCheck={false}
-                  className="min-w-0 flex-1 bg-transparent text-right font-mono text-[10px] text-white/55 outline-none"
-                  aria-label="Controller host URL"
-                />
-              </label>
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        const next = originDraft.trim().replace(/\/+$/, "");
+                        if (next) setHostOrigin(next);
+                      }
+                    }}
+                    spellCheck={false}
+                    className="min-w-0 flex-1 bg-transparent text-right font-mono text-[10px] text-white/55 outline-none"
+                    aria-label="Controller host URL"
+                  />
+                </label>
+              )}
             </div>
           </div>
         </RaceConsoleFrame>
@@ -2328,8 +2561,8 @@ export default function RacingPage({
                 {[
                   ["Track", splitTrack],
                   [
-                    "Format",
-                    activeTrack.sprint ? "Sprint" : `${raceLaps} laps`,
+                    "Distance",
+                    raceLaps === 1 ? "1 lap" : `${raceLaps} laps`,
                   ],
                   ["P1 car", resolveRaceCar(selectedCarW).name],
                   ["P2 car", resolveRaceCar(selectedCarB).name],
@@ -2440,7 +2673,7 @@ export default function RacingPage({
         title="Neon Grand Prix"
         subtitle="Pick a mode, tune the race, and go. Phone wheels become steering wheels with tilt, brake, and gas."
         accent={focusedMode.accent}
-        statusLabel={`${trackMeta.name} · ${trackMeta.sprint ? "Sprint" : `${raceLaps} laps`}`}
+        statusLabel={`${trackMeta.name} · ${raceLaps === 1 ? "1 lap" : `${raceLaps} laps`}`}
         backLabel="All Games"
         onBack={onExit}
         secondaryBackLabel="3D Showroom"
@@ -2594,7 +2827,7 @@ export default function RacingPage({
                     {trackMeta.difficulty}
                   </span>
                   <span className="rounded-full border border-white/15 bg-black/30 px-2 py-0.5">
-                    {activeTrack.sprint ? "Sprint" : `${raceLaps} laps`}
+                    {raceLaps === 1 ? "1 lap" : `${raceLaps} laps`}
                   </span>
                   <span className="rounded-full border border-white/15 bg-black/30 px-2 py-0.5">
                     {playerCar.name}

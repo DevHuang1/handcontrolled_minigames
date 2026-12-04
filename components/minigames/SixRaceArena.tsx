@@ -6,10 +6,12 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import SoundToggleButton from "@/components/SoundToggleButton";
+import MobileGyroControls from "@/components/minigames/MobileGyroControls";
 import NitroHud from "@/components/minigames/NitroHud";
 import NitroSpeedOverlay from "@/components/minigames/NitroSpeedOverlay";
 import RaceMiniMap from "@/components/minigames/RaceMiniMap";
 import RaceTelemetryBadge from "@/components/minigames/RaceTelemetryBadge";
+import { useIsMobileDevice } from "@/lib/mobileDevice";
 import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
 import {
   getResolutionPreset,
@@ -181,6 +183,7 @@ export default function SixRaceArena({
 }: SixRaceArenaProps) {
   const isOnline = onlineMode === "host" || onlineMode === "guest";
   const isGuest = onlineMode === "guest";
+  const isMobile = useIsMobileDevice();
   const activeSeat = Math.max(
     0,
     Math.min(SIX_RACE_PLAYER_COUNT - 1, localSeat),
@@ -428,7 +431,7 @@ export default function SixRaceArena({
           direction: cameraDirection,
         });
       }
-      if (!initialized) {
+      if (!initialized || position.distanceToSquared(cameraDesired) > 45 * 45) {
         position.copy(cameraDesired);
       } else {
         const follow = 1 - Math.exp(-(inIntro ? 12 : 7.5) * dt);
@@ -646,7 +649,10 @@ export default function SixRaceArena({
           entrant.car.angle,
           entrant.car.heading,
         );
-        if (snapHeights) {
+        const mesh = meshes[index];
+        const wrapped =
+          Math.hypot(entrant.car.x - mesh.position.x, entrant.car.z - mesh.position.z) > 30;
+        if (snapHeights || wrapped) {
           carHeights[index] = pose.y;
           carPitches[index] = pose.pitch;
           carRolls[index] = pose.roll;
@@ -777,6 +783,7 @@ export default function SixRaceArena({
             if ((sec === 3 || sec === 2 || sec === 1) && sec < lastCountdownTick) {
               lastCountdownTick = sec;
               playRaceCountdown(sec);
+              raceMusic.start();
             }
           }
         } else if (!goSoundPlayed) {
@@ -786,7 +793,7 @@ export default function SixRaceArena({
         }
       }
       const localLaps = entrants[activeSeat]?.car.laps ?? 0;
-      if (!sprint && localLaps > lastLocalLaps && localLaps < targetLaps) {
+      if (targetLaps > 1 && localLaps > lastLocalLaps && localLaps < targetLaps) {
         playRaceLap(localLaps === targetLaps - 1);
       }
       lastLocalLaps = localLaps;
@@ -1034,7 +1041,9 @@ export default function SixRaceArena({
       <div className="pointer-events-none absolute left-1/2 top-4 z-20 -translate-x-1/2">
         <div className="rounded-xl border border-cyan-400/20 bg-black/60 px-5 py-2 text-center backdrop-blur-md">
           <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-zinc-400">
-            {sprint ? "Point-to-point sprint" : `First to ${targetLaps} laps`}
+            {sprint && targetLaps <= 1
+              ? "Point-to-point sprint"
+              : `First to ${targetLaps} ${targetLaps === 1 ? "lap" : "laps"}`}
           </div>
           <div className="mt-0.5 flex items-center justify-center gap-2 font-mono text-xs">
             {hud.order.slice(0, 3).map((entry) => (
@@ -1047,9 +1056,9 @@ export default function SixRaceArena({
                 }
               >
                 {entry.name}{" "}
-                {sprint
+                {sprint && targetLaps <= 1
                   ? `${Math.round(entry.progress * 100)}%`
-                  : `${entry.laps}/${targetLaps}`}
+                  : `${Math.min(entry.laps + 1, targetLaps)}/${targetLaps}`}
               </span>
             ))}
           </div>
@@ -1080,9 +1089,9 @@ export default function SixRaceArena({
                 </span>
               </span>
               <span className="text-white/45">
-                {sprint
+                {sprint && targetLaps <= 1
                   ? `${Math.round(entry.progress * 100)}%`
-                  : `${entry.laps}/${targetLaps}`}
+                  : `${Math.min(entry.laps + 1, targetLaps)}/${targetLaps}`}
               </span>
             </div>
           ))}
@@ -1107,7 +1116,7 @@ export default function SixRaceArena({
 
       {isOnline && (
         <>
-          <div className="pointer-events-none absolute bottom-5 right-4 z-20 rounded-lg border border-cyan-400/25 bg-black/55 px-3 py-2 font-mono text-[11px] text-cyan-200 backdrop-blur-sm">
+          <div className={`pointer-events-none absolute right-4 z-20 rounded-lg border border-cyan-400/25 bg-black/55 px-3 py-2 font-mono text-[11px] text-cyan-200 backdrop-blur-sm ${isMobile ? "bottom-36" : "bottom-5"}`}>
             {Math.round((localHudCar?.speed ?? 0) * 3.6)} km/h
           </div>
           <NitroHud
@@ -1115,7 +1124,7 @@ export default function SixRaceArena({
             boosting={localHudCar?.boosting ?? false}
             label={`P${activeSeat + 1} Nitro`}
             accent={SIX_RACE_PALETTE[activeSeat]}
-            className="absolute bottom-14 left-1/2 z-20 w-[min(82vw,22rem)] -translate-x-1/2"
+            className={`absolute left-1/2 z-20 w-[min(82vw,22rem)] -translate-x-1/2 ${isMobile ? "bottom-36" : "bottom-14"}`}
           />
         </>
       )}
@@ -1179,11 +1188,23 @@ export default function SixRaceArena({
         </div>
       )}
 
-      <div className="pointer-events-none absolute bottom-4 left-4 z-20 rounded-lg border border-white/10 bg-black/55 px-3 py-2 font-mono text-[10px] uppercase tracking-[0.16em] text-white/45 backdrop-blur-md">
-        {isOnline
-          ? "W/S/A/D or arrows · Space/Shift nitro · empty seats race as AI"
-          : "P1: W/S/A/D or arrows · Space/Shift nitro · empty seats race as AI"}
-      </div>
+      {!isMobile && (
+        <div className="pointer-events-none absolute bottom-4 left-4 z-20 rounded-lg border border-white/10 bg-black/55 px-3 py-2 font-mono text-[10px] uppercase tracking-[0.16em] text-white/45 backdrop-blur-md">
+          {isOnline
+            ? "W/S/A/D or arrows · Space/Shift nitro · empty seats race as AI"
+            : "P1: W/S/A/D or arrows · Space/Shift nitro · empty seats race as AI"}
+        </div>
+      )}
+
+      {isMobile && (
+        <MobileGyroControls
+          disabled={Boolean(winner)}
+          onControl={(control) => {
+            controlsRef.current[activeSeat] = control;
+            onLocalInputRef.current?.(control);
+          }}
+        />
+      )}
     </div>
   );
 }

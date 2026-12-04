@@ -6,9 +6,11 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import SoundToggleButton from "@/components/SoundToggleButton";
+import MobileGyroControls from "@/components/minigames/MobileGyroControls";
 import NitroHud from "@/components/minigames/NitroHud";
 import NitroSpeedOverlay from "@/components/minigames/NitroSpeedOverlay";
 import RaceTelemetryBadge from "@/components/minigames/RaceTelemetryBadge";
+import { useIsMobileDevice } from "@/lib/mobileDevice";
 import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
 import {
   getResolutionPreset,
@@ -114,6 +116,11 @@ type RacingArenaProps = {
     roomCode: string | null;
     connected: boolean;
     qr?: string | null;
+  };
+  mobile?: {
+    enabled: boolean;
+    gyroGranted?: boolean;
+    onControl?: (control: RaceControl) => void;
   };
 };
 
@@ -229,7 +236,10 @@ export default function RacingArena({
   onRematch,
   online,
   phone,
+  mobile,
 }: RacingArenaProps) {
+  const detectedMobile = useIsMobileDevice();
+  const mobileMode = (mobile ? mobile.enabled : detectedMobile) && mode !== "split";
   const effectiveTrackId =
     role === "guest" && snapshot?.trackId ? snapshot.trackId : trackId;
   const effectiveEnvId =
@@ -516,7 +526,7 @@ export default function RacingArena({
           direction: cameraDirection,
         });
       }
-      if (!initialized) {
+      if (!initialized || position.distanceToSquared(cameraDesired) > 45 * 45) {
         position.copy(cameraDesired);
       } else {
         const follow = 1 - Math.exp(-(inIntro ? 12 : 7.5) * dt);
@@ -859,20 +869,34 @@ export default function RacingArena({
       } else {
         const dropFollow = 1 - Math.exp(-20 * dt);
         const tiltFollow = 1 - Math.exp(-14 * dt);
-        // Climb immediately when the road rises so cars never sink under ramps;
-        // smooth gently on drops.
-        carYW =
-          poseW.y >= carYW
-            ? poseW.y
-            : carYW + (poseW.y - carYW) * dropFollow;
-        carYB =
-          poseB.y >= carYB
-            ? poseB.y
-            : carYB + (poseB.y - carYB) * dropFollow;
-        carPitchW += (poseW.pitch - carPitchW) * tiltFollow;
-        carPitchB += (poseB.pitch - carPitchB) * tiltFollow;
-        carRollW += (poseW.roll - carRollW) * tiltFollow;
-        carRollB += (poseB.roll - carRollB) * tiltFollow;
+        const wrappedW =
+          Math.hypot(cars.w.x - carMeshes.w.position.x, cars.w.z - carMeshes.w.position.z) > 30;
+        const wrappedB =
+          Math.hypot(cars.b.x - carMeshes.b.position.x, cars.b.z - carMeshes.b.position.z) > 30;
+        if (wrappedW) {
+          carYW = poseW.y;
+          carPitchW = poseW.pitch;
+          carRollW = poseW.roll;
+        } else {
+          carYW =
+            poseW.y >= carYW
+              ? poseW.y
+              : carYW + (poseW.y - carYW) * dropFollow;
+          carPitchW += (poseW.pitch - carPitchW) * tiltFollow;
+          carRollW += (poseW.roll - carRollW) * tiltFollow;
+        }
+        if (wrappedB) {
+          carYB = poseB.y;
+          carPitchB = poseB.pitch;
+          carRollB = poseB.roll;
+        } else {
+          carYB =
+            poseB.y >= carYB
+              ? poseB.y
+              : carYB + (poseB.y - carYB) * dropFollow;
+          carPitchB += (poseB.pitch - carPitchB) * tiltFollow;
+          carRollB += (poseB.roll - carRollB) * tiltFollow;
+        }
       }
       nitroField.setGroundHeight((angle, x, z) =>
         getTrackRoadHeightAt(effectiveTrackId, angle, x, z),
@@ -1100,6 +1124,7 @@ export default function RacingArena({
             if ((sec === 3 || sec === 2 || sec === 1) && sec < lastCountdownTick) {
               lastCountdownTick = sec;
               playRaceCountdown(sec);
+              raceMusic.start();
             }
           }
         } else if (!goSoundPlayed) {
@@ -1110,7 +1135,7 @@ export default function RacingArena({
       }
       const myLaps = playerColor === "w" ? cars.w.laps : cars.b.laps;
       const otherLaps = playerColor === "w" ? cars.b.laps : cars.w.laps;
-      if (!trackMeta.sprint) {
+      if (effectiveTargetLaps > 1) {
         if (myLaps > lastPlayerLaps && myLaps < effectiveTargetLaps) {
           playRaceLap(myLaps === effectiveTargetLaps - 1);
         } else if (
@@ -1347,10 +1372,11 @@ export default function RacingArena({
   const leftScore = hud.wLaps;
   const rightScore = hud.bLaps;
   const sprint = Boolean(trackMeta.sprint);
-  const leftScoreLabel = sprint
+  const singleSprint = sprint && effectiveTargetLaps <= 1;
+  const leftScoreLabel = singleSprint
     ? `${Math.round(hud.wProgress * 100)}%`
     : `${Math.min(leftScore + 1, effectiveTargetLaps)}/${effectiveTargetLaps}`;
-  const rightScoreLabel = sprint
+  const rightScoreLabel = singleSprint
     ? `${Math.round(hud.bProgress * 100)}%`
     : `${Math.min(rightScore + 1, effectiveTargetLaps)}/${effectiveTargetLaps}`;
   const result =
@@ -1407,7 +1433,7 @@ export default function RacingArena({
             {online.roomCode ?? "Room"} · {online.connected ? "connected" : "waiting"}
           </Badge>
         )}
-        {phone && (
+        {phone && !mobileMode && (
           <Button
             variant="outline"
             size="sm"
@@ -1433,6 +1459,7 @@ export default function RacingArena({
 
       {(() => {
         const showPhoneQr =
+          !mobileMode &&
           Boolean(phone?.qr) &&
           (qrVisibleOverride !== null ? qrVisibleOverride : !phone?.connected);
         return (
@@ -1463,11 +1490,11 @@ export default function RacingArena({
             <div className="pointer-events-none absolute left-1/2 top-4 z-20 w-[min(88vw,42rem)] -translate-x-1/2">
               <div className="mx-auto w-fit rounded-xl border border-cyan-400/20 bg-black/60 px-5 py-2 text-center backdrop-blur-md">
                 <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-zinc-400">
-                  {sprint
+                  {singleSprint
                     ? "Point-to-point sprint"
                     : mode === "split"
-                      ? `Split screen · ${effectiveTargetLaps} laps`
-                      : `First to ${effectiveTargetLaps} laps`}
+                      ? `Split screen · ${effectiveTargetLaps} ${effectiveTargetLaps === 1 ? "lap" : "laps"}`
+                      : `First to ${effectiveTargetLaps} ${effectiveTargetLaps === 1 ? "lap" : "laps"}`}
                 </div>
                 <div className="mt-1 flex items-center justify-center gap-4 text-lg font-bold">
                   <span className="flex items-baseline gap-1.5 text-cyan-300">
@@ -1504,7 +1531,11 @@ export default function RacingArena({
             )}
 
             {mode !== "split" && (
-              <div className="pointer-events-none absolute bottom-5 right-4 z-20 rounded-lg border border-cyan-400/25 bg-black/50 px-3 py-2 font-mono text-[11px] text-cyan-200 backdrop-blur-sm">
+              <div
+                className={`pointer-events-none absolute right-4 z-20 rounded-lg border border-cyan-400/25 bg-black/50 px-3 py-2 font-mono text-[11px] text-cyan-200 backdrop-blur-sm ${
+                  mobileMode ? "bottom-36" : "bottom-5"
+                }`}
+              >
                 {Math.round((playerColor === "w" ? hud.wSpeed : hud.bSpeed) * 3.6)} km/h
               </div>
             )}
@@ -1533,15 +1564,31 @@ export default function RacingArena({
                   playerColor === "w" ? hud.wBoosting : hud.bBoosting
                 }
                 label="Nitro"
-                className="absolute bottom-16 left-1/2 z-20 w-[min(82vw,22rem)] -translate-x-1/2"
+                className={`absolute left-1/2 z-20 w-[min(82vw,22rem)] -translate-x-1/2 ${
+                  mobileMode ? "bottom-36" : "bottom-16"
+                }`}
               />
             )}
 
-            {mode !== "split" && !showPhoneQr && (
+            {mode !== "split" && !showPhoneQr && !mobileMode && (
               <div className="pointer-events-none absolute bottom-5 left-4 z-20 max-w-[min(82vw,26rem)] rounded-lg border border-white/10 bg-black/50 px-3 py-2 text-[11px] leading-relaxed text-white/55 backdrop-blur-sm">
                 W / ↑ accelerate · S / ↓ brake · A D / ← → steer · Shift /
                 Space nitro
               </div>
+            )}
+
+            {mobileMode && (
+              <MobileGyroControls
+                initialGyroActive={Boolean(mobile?.gyroGranted)}
+                disabled={Boolean(hud.winner)}
+                onControl={(control) => {
+                  if (mobile?.onControl) {
+                    mobile.onControl(control);
+                  } else {
+                    controlsRef.current[playerColor] = control;
+                  }
+                }}
+              />
             )}
           </>
         );

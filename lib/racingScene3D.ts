@@ -15,6 +15,7 @@ import {
 } from "./racingEnvironments";
 import {
   getTrackRoadHeightAt,
+  getTrackRoadPoseAt,
   loadFittedRaceMap,
   loadTrackMap,
 } from "./racingMapGlb";
@@ -175,6 +176,144 @@ function createChevronTexture(
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
+}
+
+/** Subtle painted road-surface double-chevron arrow pointing toward canvas top (+Z after plane flip). */
+function createRoadArrowTexture(): THREE.CanvasTexture | null {
+  if (typeof document === "undefined") return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 192;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+
+  const drawChevron = (tipY: number, fillStyle: string) => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(64, tipY);
+    ctx.lineTo(112, tipY + 52);
+    ctx.lineTo(95, tipY + 66);
+    ctx.lineTo(64, tipY + 32);
+    ctx.lineTo(33, tipY + 66);
+    ctx.lineTo(16, tipY + 52);
+    ctx.closePath();
+    ctx.shadowColor = "rgba(2, 6, 23, 0.35)";
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetY = 2;
+    ctx.fillStyle = fillStyle;
+    ctx.fill();
+    ctx.restore();
+  };
+
+  // Leading chevron slightly crisper than the trailing echo for instant direction read
+  drawChevron(26, "rgba(224, 242, 254, 0.62)");
+  drawChevron(96, "rgba(186, 230, 253, 0.34)");
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+/**
+ * Subtle instanced road-surface direction chevrons along the racing centerline.
+ * Spaced sparsely on straights and tighter through bends so turns and city
+ * intersections are always easy to read without cluttering the track.
+ */
+function createRoadDirectionArrows(
+  trackId: RaceTrackId,
+  importedMap: boolean,
+  disposables: THREE.Texture[],
+): { mesh: THREE.InstancedMesh; updateHeights: () => void } | null {
+  const trackMeta = RACE_TRACKS[trackId];
+  const sprint = Boolean(trackMeta.sprint);
+  const startAngle = sprint ? (trackMeta.startAngle ?? 0) : 0;
+  const endAngle = sprint ? (trackMeta.finishAngle ?? Math.PI) : Math.PI * 2;
+  const span = Math.max(0.01, endAngle - startAngle);
+  const raceLength = Math.max(100, trackMeta.raceLength ?? trackMeta.totalLength);
+
+  const marginMeters = 20;
+  const marginAngle = (marginMeters / raceLength) * span;
+  const minAngle = startAngle + marginAngle;
+  const maxAngle = endAngle - marginAngle;
+  if (!(maxAngle > minAngle)) return null;
+
+  const placements: { angle: number; x: number; z: number; yaw: number }[] = [];
+  const stepMeters = 4;
+  const stepAngle = (stepMeters / raceLength) * span;
+  let metersSinceLast = 999;
+
+  for (let angle = minAngle; angle <= maxAngle; angle += stepAngle) {
+    const curv = Math.abs(trackCurvatureAt(angle, trackId));
+    const aheadCurv = Math.abs(
+      trackCurvatureAt(Math.min(maxAngle, angle + stepAngle * 4), trackId),
+    );
+    const inTurn = Math.max(curv, aheadCurv) > 0.007;
+    const spacing = inTurn ? 24 : 46;
+    if (metersSinceLast < spacing) {
+      metersSinceLast += stepMeters;
+      continue;
+    }
+    metersSinceLast = 0;
+    const center = trackCenter(angle, trackId);
+    const tangent = trackTangent(angle, trackId);
+    placements.push({
+      angle,
+      x: center.x,
+      z: center.z,
+      yaw: Math.atan2(tangent.x, tangent.z),
+    });
+  }
+
+  if (placements.length === 0) return null;
+
+  const arrowTex = createRoadArrowTexture();
+  if (arrowTex) disposables.push(arrowTex);
+
+  const width = Math.min(3.4, Math.max(2.1, trackMeta.halfWidth * 0.42));
+  const length = width * 1.38;
+  const geo = new THREE.PlaneGeometry(width, length);
+  // Lay flat on XZ facing +Y up, with canvas top pointing along +Z (forward)
+  geo.rotateX(-Math.PI / 2);
+  geo.rotateY(Math.PI);
+
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    map: arrowTex,
+    transparent: true,
+    opacity: importedMap ? 0.68 : 0.5,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+
+  const mesh = new THREE.InstancedMesh(geo, mat, placements.length);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 2;
+
+  const dummy = new THREE.Object3D();
+  dummy.rotation.order = "YXZ";
+
+  const updateHeights = () => {
+    for (let i = 0; i < placements.length; i += 1) {
+      const p = placements[i];
+      if (importedMap) {
+        const pose = getTrackRoadPoseAt(trackId, p.x, p.z, p.angle, p.yaw);
+        dummy.position.set(p.x, pose.y + 0.09, p.z);
+        dummy.rotation.set(pose.pitch, p.yaw, pose.roll);
+      } else {
+        dummy.position.set(p.x, 0.052, p.z);
+        dummy.rotation.set(0, p.yaw, 0);
+      }
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  };
+
+  updateHeights();
+  return { mesh, updateHeights };
 }
 
 /** Procedural lit window-grid facade texture for Midnight Neon skyscrapers. */
@@ -2178,6 +2317,8 @@ export function buildRacingWorld({
   const finishLineAngle = trackMeta.finishAngle ?? Math.PI;
   let startLineGroup: THREE.Group | null = null;
   let finishLineGroup: THREE.Group | null = null;
+  const roadArrows = createRoadDirectionArrows(trackId, importedMap, disposables);
+  if (roadArrows) scene.add(roadArrows.mesh);
 
   const syncImportedMapGround = (root: THREE.Group) => {
     root.updateMatrixWorld(true);
@@ -2193,6 +2334,7 @@ export function buildRacingWorld({
       finishLineGroup.position.y =
         getTrackRoadHeightAt(trackId, finishLineAngle) + 0.055;
     }
+    roadArrows?.updateHeights();
   };
 
   if (trackMeta.mapUrl) {

@@ -954,6 +954,14 @@ export function createRacingVfx({
     palette: RibbonPalette,
   ): void {
     if (active) {
+      if (trail.history.length > 0) {
+        const prev = trail.history[0];
+        const jumpDx = x - prev.x;
+        const jumpDz = z - prev.z;
+        if (jumpDx * jumpDx + jumpDz * jumpDz > 25 * 25) {
+          trail.history.length = 0;
+        }
+      }
       trail.history.unshift({ x, y, z, rx: rightX, rz: rightZ, alpha: 1 });
       if (trail.history.length > trail.segments) {
         trail.history.length = trail.segments;
