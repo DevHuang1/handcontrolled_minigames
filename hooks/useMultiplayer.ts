@@ -242,11 +242,9 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
     if (dataRelayRef.current && sessionRef.current?.color === "w") {
       try {
         const dc = pc.createDataChannel("relay", {
-          // Keep relay frames ordered. With ordered:false, a late race
-          // snapshot/input could overwrite a newer one and make cars lurch
-          // forward or steer with stale controls. Lost frames are still
-          // dropped immediately instead of blocking the stream.
-          ordered: true,
+          // Race frames carry their own sequence/timestamp, so unordered is
+          // safe and avoids head-of-line stalls when a packet is dropped.
+          ordered: false,
           maxRetransmits: 0,
         });
         attachDataChannel(dc);
@@ -761,13 +759,26 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
       const dc = dcRef.current;
       const isStreamFrame =
         payload.t === "race-input" || payload.t === "race-snapshot";
+      // High-rate race frames are replaceable: if the transport is backed up,
+      // drop the old frame instead of adding latency to the next one.
+      const OVERLOAD_BYTES = 6_000;
       if (isStreamFrame && dc && dc.readyState === "open") {
+        if (dc.bufferedAmount > OVERLOAD_BYTES) return;
         try {
           dc.send(JSON.stringify(payload));
           return;
         } catch {
           // Fall through to WebSocket relay.
         }
+      }
+      const ws = wsRef.current;
+      if (
+        isStreamFrame &&
+        ws &&
+        ws.readyState === 1 &&
+        ws.bufferedAmount > OVERLOAD_BYTES * 2
+      ) {
+        return;
       }
       send({ type: "relay", payload });
     },

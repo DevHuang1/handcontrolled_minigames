@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import SoundToggleButton from "@/components/SoundToggleButton";
+import CarShowroom3D from "@/components/minigames/CarShowroom3D";
 import { useMultiplayer } from "@/hooks/useMultiplayer";
 import { playConnectSound, playUiClick, playUiConfirm } from "@/lib/audio";
-import { SHOWROOM_CAR_LIST, type RaceCarId } from "@/lib/racingCars";
+import { resolveRaceCar, type RaceCarId } from "@/lib/racingCars";
 import { SIX_RACE_CAR_IDS } from "@/lib/sixRace";
 import {
   tiltAxisForOrientation,
@@ -46,12 +47,15 @@ export default function RaceWheelPage() {
   const [localRetry, setLocalRetry] = useState(0);
   const [input, setInput] = useState<WheelInput>(EMPTY_INPUT);
   const inputRef = useRef<WheelInput>(EMPTY_INPUT);
+  const inputSeqRef = useRef(0);
   const joinAttempted = useRef(false);
   const wheelRef = useRef<HTMLDivElement | null>(null);
   const [gyroEnabled, setGyroEnabled] = useState(false);
   const [sixMode, setSixMode] = useState(false);
   const [sixSeat, setSixSeat] = useState<number | null>(null);
   const [sixCarId, setSixCarId] = useState<RaceCarId | null>(null);
+  const [carPickerOpen, setCarPickerOpen] = useState(false);
+  const previousCarRef = useRef<RaceCarId | null>(null);
   const [sixConnected, setSixConnected] = useState(false);
   const [sixHostConnected, setSixHostConnected] = useState(false);
   const [sixError, setSixError] = useState<string | null>(null);
@@ -241,11 +245,22 @@ export default function RaceWheelPage() {
     (sixSeat !== null
       ? (SIX_RACE_CAR_IDS[sixSeat] ?? SIX_RACE_CAR_IDS[0])
       : SIX_RACE_CAR_IDS[0]);
+  const selectedSixCarSpec = resolveRaceCar(selectedSixCar);
 
-  function chooseSixCar(carId: RaceCarId): void {
-    playUiClick();
-    setSixCarId(carId);
+  function openCarPicker(): void {
+    previousCarRef.current = selectedSixCar;
     markNotReady();
+    playUiClick();
+    setCarPickerOpen(true);
+  }
+
+  function closeCarPicker(confirm: boolean): void {
+    if (!confirm && previousCarRef.current) {
+      setSixCarId(previousCarRef.current);
+    }
+    previousCarRef.current = null;
+    setCarPickerOpen(false);
+    if (confirm) markNotReady();
   }
 
   function markReady(): void {
@@ -338,6 +353,7 @@ export default function RaceWheelPage() {
       lastSent = { ...cur };
       sendRelay({
         t: "race-input",
+        seq: ++inputSeqRef.current,
         steer: cur.steer,
         throttle: cur.throttle,
         brake: cur.brake,
@@ -867,38 +883,53 @@ export default function RaceWheelPage() {
           <div className="mt-2 border-t border-white/10 pt-2">
             <div className="flex items-center justify-between font-mono text-[9px] uppercase tracking-[0.16em]">
               <span className="text-white/40">Your car</span>
-              <span className="text-emerald-200">
-                {SHOWROOM_CAR_LIST.find((car) => car.id === selectedSixCar)
-                  ?.name ?? selectedSixCar}
-              </span>
+              <button
+                type="button"
+                onClick={openCarPicker}
+                className="text-emerald-300 transition hover:text-emerald-200"
+              >
+                Change in 3D →
+              </button>
             </div>
-            <div className="mt-1.5 flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none]">
-              {SHOWROOM_CAR_LIST.map((car) => {
-                const active = car.id === selectedSixCar;
-                return (
-                  <button
-                    key={car.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => chooseSixCar(car.id)}
-                    className={`w-20 shrink-0 rounded-lg border p-1.5 text-left transition ${
-                      active
-                        ? "border-emerald-300/70 bg-emerald-400/15"
-                        : "border-white/10 bg-white/[0.04]"
-                    }`}
-                  >
-                    <span
-                      className="block h-3.5 w-full rounded border border-white/15"
-                      style={{
-                        background: `linear-gradient(135deg, ${car.swatch[0]}, ${car.swatch[1]})`,
-                      }}
-                    />
-                    <span className="mt-1 block truncate text-[9px] font-semibold text-white/80">
-                      {car.name}
-                    </span>
-                  </button>
-                );
-              })}
+            <div className="mt-1.5 flex items-center gap-2 rounded-lg border border-white/10 bg-white/[0.04] p-2">
+              <span
+                className="h-6 w-9 shrink-0 rounded border border-white/15"
+                style={{
+                  background: `linear-gradient(135deg, ${selectedSixCarSpec.swatch[0]}, ${selectedSixCarSpec.swatch[1]})`,
+                }}
+              />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[11px] font-bold text-white/90">
+                  {selectedSixCarSpec.name}
+                </div>
+                <div className="mt-1 grid grid-cols-3 gap-1.5">
+                  {[
+                    ["SPD", selectedSixCarSpec.stats.speed],
+                    ["ACC", selectedSixCarSpec.stats.accel],
+                    ["GRP", selectedSixCarSpec.stats.grip],
+                  ].map(([label, value]) => (
+                    <div key={label}>
+                      <div className="flex justify-between font-mono text-[7px] uppercase text-white/35">
+                        <span>{label}</span>
+                        <span>{value}</span>
+                      </div>
+                      <div className="mt-0.5 h-1 overflow-hidden rounded-full bg-white/10">
+                        <div
+                          className="h-full rounded-full bg-emerald-400"
+                          style={{ width: `${(Number(value) / 5) * 100}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={openCarPicker}
+                className="shrink-0 rounded-full border border-emerald-300/35 bg-emerald-400/15 px-2 py-1 font-mono text-[8px] font-bold uppercase tracking-[0.12em] text-emerald-200"
+              >
+                3D
+              </button>
             </div>
           </div>
         )}
@@ -1038,6 +1069,22 @@ export default function RaceWheelPage() {
         >
           Retry connection
         </button>
+      )}
+
+      {carPickerOpen && sixMode && (
+        <div className="fixed inset-0 z-[160]">
+          <CarShowroom3D
+            carW={selectedSixCar}
+            carB={selectedSixCar}
+            onCarWChange={(carId) => setSixCarId(carId)}
+            onCarBChange={() => {}}
+            onContinue={() => closeCarPicker(true)}
+            onExit={() => closeCarPicker(false)}
+            onCancel={() => closeCarPicker(false)}
+            pickerMode
+            pickerLabel={`Choose your car · P${sixSeat !== null ? sixSeat + 1 : 1}`}
+          />
+        </div>
       )}
     </main>
   );

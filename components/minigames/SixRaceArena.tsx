@@ -120,6 +120,7 @@ export default function SixRaceArena({
   onExit,
   onRematch,
 }: SixRaceArenaProps) {
+  const sprint = Boolean(RACE_TRACKS[trackId]?.sprint);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const remoteSeatsRef = useRef(remoteSeats);
   const [hud, setHud] = useState<SixHud>(EMPTY_HUD);
@@ -246,9 +247,12 @@ export default function SixRaceArena({
     ): boolean {
       const forwardX = Math.sin(car.heading);
       const forwardZ = Math.cos(car.heading);
-      const desiredX = car.x - forwardX * 11.6;
-      const desiredY = 5.3;
-      const desiredZ = car.z - forwardZ * 11.6;
+      const chase = sprint ? 9.2 : 11.6;
+      const height = sprint ? 4.4 : 5.3;
+      const lookAhead = sprint ? 6.4 : 7.4;
+      const desiredX = car.x - forwardX * chase;
+      const desiredY = height;
+      const desiredZ = car.z - forwardZ * chase;
       if (!initialized) {
         position.set(desiredX, desiredY, desiredZ);
       } else {
@@ -259,9 +263,9 @@ export default function SixRaceArena({
       }
       camera.position.copy(position);
       camera.lookAt(
-        car.x + forwardX * 7.4,
+        car.x + forwardX * lookAhead,
         1.15,
-        car.z + forwardZ * 7.4,
+        car.z + forwardZ * lookAhead,
       );
       return true;
     }
@@ -500,12 +504,15 @@ export default function SixRaceArena({
       <div className="pointer-events-none absolute left-1/2 top-4 z-20 -translate-x-1/2">
         <div className="rounded-xl border border-cyan-400/20 bg-black/60 px-5 py-2 text-center backdrop-blur-md">
           <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-zinc-400">
-            First to {targetLaps} laps
+            {sprint ? "Point-to-point sprint" : `First to ${targetLaps} laps`}
           </div>
           <div className="mt-0.5 flex items-center justify-center gap-2 font-mono text-xs">
             {hud.order.slice(0, 3).map((entry) => (
               <span key={entry.seat} className="text-white/80">
-                P{entry.seat + 1} {entry.laps}/{targetLaps}
+                P{entry.seat + 1}{" "}
+                {sprint
+                  ? `${Math.round(entry.progress * 100)}%`
+                  : `${entry.laps}/${targetLaps}`}
               </span>
             ))}
           </div>
@@ -530,7 +537,11 @@ export default function SixRaceArena({
                 />
                 <span className="truncate text-white/70">{entry.name}</span>
               </span>
-              <span className="text-white/40">{entry.laps}/{targetLaps}</span>
+              <span className="text-white/40">
+                {sprint
+                  ? `${Math.round(entry.progress * 100)}%`
+                  : `${entry.laps}/${targetLaps}`}
+              </span>
             </div>
           ))}
         </div>

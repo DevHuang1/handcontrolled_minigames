@@ -45,6 +45,7 @@ import {
   RACE_MAX_SPEED,
   RACE_TRACKS,
   aiRaceControl,
+  carFromSnapshot,
   carToSnapshot,
   createRaceCars,
   freshRaceControl,
@@ -96,6 +97,8 @@ type RacingArenaProps = {
 type HudState = {
   wLaps: number;
   bLaps: number;
+  wProgress: number;
+  bProgress: number;
   wSpeed: number;
   bSpeed: number;
   countdownMs: number;
@@ -107,6 +110,8 @@ type HudState = {
 const EMPTY_HUD: HudState = {
   wLaps: 0,
   bLaps: 0,
+  wProgress: 0,
+  bProgress: 0,
   wSpeed: 0,
   bSpeed: 0,
   countdownMs: RACE_COUNTDOWN_MS,
@@ -130,7 +135,7 @@ type MiniCarState = {
  * 20–30 Hz, so interpolating between the two bracketing snapshots removes the
  * catch-up lurch that made remote cars look like they were glitching forward.
  */
-const GUEST_INTERPOLATION_DELAY_MS = 100;
+const GUEST_INTERPOLATION_DELAY_MS = 56;
 
 function lerpAngle(from: number, to: number, amount: number): number {
   let delta = to - from;
@@ -207,7 +212,7 @@ export default function RacingArena({
   const carSpecW = resolveRaceCar(effectiveCarW, DEFAULT_PLAYER_CAR);
   const carSpecB = resolveRaceCar(effectiveCarB, DEFAULT_RIVAL_CAR);
   const trackMeta = RACE_TRACKS[effectiveTrackId];
-  const envTheme = resolveRaceEnv(effectiveEnvId);
+  const envTheme = resolveRaceEnv(trackMeta.envId ?? effectiveEnvId);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const snapshotRef = useRef<RaceSnapshot | null>(snapshot);
   const snapshotReceivedAt = useRef(0);
@@ -217,7 +222,10 @@ export default function RacingArena({
     at: number;
   } | null>(null);
   const lastSnapshotReceivedAtRef = useRef(0);
-  const snapshotIntervalRef = useRef(1000 / 30);
+  const snapshotIntervalRef = useRef(1000 / 60);
+  const snapshotJitterRef = useRef(0);
+  const hostOffsetRef = useRef(0);
+  const hostOffsetInitRef = useRef(false);
   const onSnapshotRef = useRef(onSnapshot);
   const hudKeyRef = useRef("");
   const [hud, setHud] = useState<HudState>(EMPTY_HUD);
@@ -240,11 +248,16 @@ export default function RacingArena({
     }
 
     const receivedAt = performance.now();
-    if (lastSnapshotReceivedAtRef.current > 0) {
-      const interval = receivedAt - lastSnapshotReceivedAtRef.current;
-      if (interval > 8 && interval < 500) {
-        snapshotIntervalRef.current =
-          snapshotIntervalRef.current * 0.8 + interval * 0.2;
+    const sameRace = !last || snapshot.raceKey === last.raceKey;
+    const hostInterval = last && sameRace ? snapshot.at - last.at : 0;
+    if (hostInterval > 4 && hostInterval < 250) {
+      snapshotIntervalRef.current =
+        snapshotIntervalRef.current * 0.82 + hostInterval * 0.18;
+      const arrivalInterval = receivedAt - lastSnapshotReceivedAtRef.current;
+      if (lastSnapshotReceivedAtRef.current > 0 && arrivalInterval > 0) {
+        const jitter = Math.min(180, Math.abs(arrivalInterval - hostInterval));
+        snapshotJitterRef.current =
+          snapshotJitterRef.current * 0.86 + jitter * 0.14;
       }
     }
     lastSnapshotReceivedAtRef.current = receivedAt;
@@ -252,13 +265,24 @@ export default function RacingArena({
     snapshotReceivedAt.current = receivedAt;
     lastSnapshotMetaRef.current = { raceKey: snapshot.raceKey, at: snapshot.at };
 
+    // Map the host clock to this browser. Using the least-delayed packet keeps
+    // bursts or jitter from dragging the interpolation timeline around.
+    const offset = receivedAt - snapshot.at;
+    if (!hostOffsetInitRef.current) {
+      hostOffsetRef.current = offset;
+      hostOffsetInitRef.current = true;
+    } else {
+      hostOffsetRef.current = Math.min(hostOffsetRef.current + 0.12, offset);
+    }
+
     const buffer = snapshotBufferRef.current;
-    if (!last || snapshot.raceKey !== last.raceKey) {
+    if (!sameRace) {
       buffer.length = 0;
-      snapshotIntervalRef.current = 1000 / 30;
+      snapshotIntervalRef.current = 1000 / 60;
+      snapshotJitterRef.current = 0;
     }
     buffer.push({ snapshot, receivedAt });
-    if (buffer.length > 60) buffer.splice(0, buffer.length - 60);
+    if (buffer.length > 90) buffer.splice(0, buffer.length - 90);
   }, [snapshot]);
 
   useEffect(() => {
@@ -329,6 +353,8 @@ export default function RacingArena({
     const isSim = role !== "guest";
     const startAt = performance.now() + RACE_COUNTDOWN_MS;
     let winner: RaceColor | null = null;
+    let predictedPlayer: RaceCarState | null = null;
+    let rivalSmoothInit = false;
     let countdownMs = RACE_COUNTDOWN_MS;
     let goAt = 0;
     let lastSnapshotAt = 0;
@@ -359,9 +385,12 @@ export default function RacingArena({
     ): boolean {
       const forwardX = Math.sin(car.heading);
       const forwardZ = Math.cos(car.heading);
-      const desiredX = car.x - forwardX * 11.6;
-      const desiredY = 5.3;
-      const desiredZ = car.z - forwardZ * 11.6;
+      const chase = trackMeta.sprint ? 9.2 : 11.6;
+      const height = trackMeta.sprint ? 4.4 : 5.3;
+      const lookAhead = trackMeta.sprint ? 6.4 : 7.4;
+      const desiredX = car.x - forwardX * chase;
+      const desiredY = height;
+      const desiredZ = car.z - forwardZ * chase;
       if (!initialized) {
         position.set(desiredX, desiredY, desiredZ);
       } else {
@@ -372,9 +401,9 @@ export default function RacingArena({
       }
       camera.position.copy(position);
       camera.lookAt(
-        car.x + forwardX * 7.4,
+        car.x + forwardX * lookAhead,
         1.15,
-        car.z + forwardZ * 7.4,
+        car.z + forwardZ * lookAhead,
       );
       return true;
     }
@@ -444,7 +473,7 @@ export default function RacingArena({
           if (winner) goAt = goAt || now;
         }
 
-        if (onSnapshotRef.current && now - lastSnapshotAt > 33) {
+        if (onSnapshotRef.current && now - lastSnapshotAt > 15) {
           lastSnapshotAt = now;
           onSnapshotRef.current({
             cars: {
@@ -465,26 +494,130 @@ export default function RacingArena({
       } else {
         const snap = snapshotRef.current;
         if (snap) {
-          const received = snapshotReceivedAt.current;
+          const hostNow = hostOffsetInitRef.current
+            ? now - hostOffsetRef.current
+            : now - snapshotReceivedAt.current + snap.at;
           countdownMs = Math.max(
             0,
-            snap.countdownMs - Math.max(0, now - received),
+            snap.countdownMs - Math.max(0, hostNow - snap.at),
           );
           if (countdownMs <= 0 && goAt === 0) goAt = now;
 
           const interpolationDelayMs = Math.max(
             GUEST_INTERPOLATION_DELAY_MS,
-            Math.min(240, snapshotIntervalRef.current * 2.4 + 20),
+            Math.min(
+              200,
+              snapshotIntervalRef.current * 1.9 +
+                snapshotJitterRef.current * 1.5 +
+                20,
+            ),
           );
           const sampled = interpolateRaceSnapshotFrames(
             snapshotBufferRef.current,
-            now - interpolationDelayMs,
-            { extrapolateMs: 140 },
+            hostNow - interpolationDelayMs,
+            { extrapolateMs: 120, timeline: "host" },
           );
           if (sampled) {
-            for (const color of ["w", "b"] as const) {
-              Object.assign(cars[color], sampled[color]);
+            const rivalColor: RaceColor = playerColor === "w" ? "b" : "w";
+            const rivalTarget = sampled[rivalColor];
+            const rival = cars[rivalColor];
+            if (!rivalSmoothInit) {
+              Object.assign(rival, rivalTarget);
+              rivalSmoothInit = true;
+            } else {
+              const dx = rivalTarget.x - rival.x;
+              const dz = rivalTarget.z - rival.z;
+              const error = Math.hypot(dx, dz);
+              if (error > 6) {
+                Object.assign(rival, rivalTarget);
+              } else {
+                // A final, very soft render spring on the opponent car. The
+                // spline already removes network jitter; this removes the tiny
+                // per-frame corrections that remain so the mesh never twitches.
+                const alpha = 1 - Math.exp(-30 * dt);
+                rival.x += dx * alpha;
+                rival.z += dz * alpha;
+                rival.heading = lerpAngle(
+                  rival.heading,
+                  rivalTarget.heading,
+                  alpha,
+                );
+                rival.speed +=
+                  (rivalTarget.speed - rival.speed) * alpha;
+                rival.angle = rivalTarget.angle;
+                rival.laps = rivalTarget.laps;
+                rival.progress = rivalTarget.progress;
+                rival.finished = rivalTarget.finished;
+                rival.finishAt = rivalTarget.finishAt;
+              }
             }
+
+            const hostPlayer = sampled[playerColor];
+            if (!predictedPlayer || snap.winner || hostPlayer.finished) {
+              predictedPlayer = carFromSnapshot(
+                hostPlayer,
+                playerColor,
+                effectiveTrackId,
+              );
+            } else if (countdownMs <= 0) {
+              // Local prediction: the guest's own car responds immediately to
+              // their input, then eases back to the host's authoritative state.
+              const spec = playerColor === "w" ? carSpecW : carSpecB;
+              const control = freshRaceControl(
+                controlsRef.current[playerColor],
+                now,
+              );
+              let remaining = dt;
+              while (remaining > 1e-6) {
+                const slice = Math.min(remaining, 1 / 120);
+                stepRaceCar(
+                  predictedPlayer,
+                  control,
+                  slice,
+                  RACE_MAX_SPEED * spec.speedMul,
+                  effectiveTrackId,
+                  { accelMul: spec.accelMul, steerMul: spec.steerMul },
+                  effectiveTargetLaps,
+                );
+                remaining -= slice;
+              }
+
+              const error = Math.hypot(
+                predictedPlayer.x - hostPlayer.x,
+                predictedPlayer.z - hostPlayer.z,
+              );
+              if (error > 2.5 || predictedPlayer.laps !== hostPlayer.laps) {
+                predictedPlayer = carFromSnapshot(
+                  hostPlayer,
+                  playerColor,
+                  effectiveTrackId,
+                );
+              } else {
+                const blend = 1 - Math.exp(-10 * dt);
+                const deadzone = 0.2;
+                if (error > deadzone) {
+                  const strength =
+                    blend * Math.min(1, (error - deadzone) / 1.2);
+                  predictedPlayer.x +=
+                    (hostPlayer.x - predictedPlayer.x) * strength;
+                  predictedPlayer.z +=
+                    (hostPlayer.z - predictedPlayer.z) * strength;
+                  predictedPlayer.heading = lerpAngle(
+                    predictedPlayer.heading,
+                    hostPlayer.heading,
+                    strength,
+                  );
+                  predictedPlayer.speed +=
+                    (hostPlayer.speed - predictedPlayer.speed) * strength;
+                }
+                predictedPlayer.laps = hostPlayer.laps;
+                predictedPlayer.progress = hostPlayer.progress;
+                predictedPlayer.angle = hostPlayer.angle;
+                predictedPlayer.finished = hostPlayer.finished;
+                predictedPlayer.finishAt = hostPlayer.finishAt;
+              }
+            }
+            Object.assign(cars[playerColor], predictedPlayer);
           } else {
             // First frame before the buffer fills: show the latest packet.
             for (const color of ["w", "b"] as const) {
@@ -639,10 +772,16 @@ export default function RacingArena({
       }
       const myLaps = playerColor === "w" ? cars.w.laps : cars.b.laps;
       const otherLaps = playerColor === "w" ? cars.b.laps : cars.w.laps;
-      if (myLaps > lastPlayerLaps && myLaps < effectiveTargetLaps) {
-        playRaceLap(myLaps === effectiveTargetLaps - 1);
-      } else if (mode === "split" && otherLaps > lastRivalLaps && otherLaps < effectiveTargetLaps) {
-        playRaceLap(otherLaps === effectiveTargetLaps - 1);
+      if (!trackMeta.sprint) {
+        if (myLaps > lastPlayerLaps && myLaps < effectiveTargetLaps) {
+          playRaceLap(myLaps === effectiveTargetLaps - 1);
+        } else if (
+          mode === "split" &&
+          otherLaps > lastRivalLaps &&
+          otherLaps < effectiveTargetLaps
+        ) {
+          playRaceLap(otherLaps === effectiveTargetLaps - 1);
+        }
       }
       lastPlayerLaps = myLaps;
       lastRivalLaps = otherLaps;
@@ -670,6 +809,8 @@ export default function RacingArena({
       const nextHud: HudState = {
         wLaps: cars.w.laps,
         bLaps: cars.b.laps,
+        wProgress: cars.w.progress,
+        bProgress: cars.b.progress,
         wSpeed: cars.w.speed,
         bSpeed: cars.b.speed,
         countdownMs,
@@ -678,6 +819,8 @@ export default function RacingArena({
         leader,
       };
       const key = `${nextHud.wLaps}|${nextHud.bLaps}|${Math.round(
+        nextHud.wProgress * 100,
+      )}|${Math.round(nextHud.bProgress * 100)}|${Math.round(
         nextHud.wSpeed,
       )}|${Math.round(nextHud.bSpeed)}|${Math.ceil(
         nextHud.countdownMs / 100,
@@ -780,6 +923,13 @@ export default function RacingArena({
     mode === "split" ? "P2" : playerColor === "w" ? opponentName : "You";
   const leftScore = hud.wLaps;
   const rightScore = hud.bLaps;
+  const sprint = Boolean(trackMeta.sprint);
+  const leftScoreLabel = sprint
+    ? `${Math.round(hud.wProgress * 100)}%`
+    : `${Math.min(leftScore + 1, effectiveTargetLaps)}/${effectiveTargetLaps}`;
+  const rightScoreLabel = sprint
+    ? `${Math.round(hud.bProgress * 100)}%`
+    : `${Math.min(rightScore + 1, effectiveTargetLaps)}/${effectiveTargetLaps}`;
   const result =
     hud.winner === null
       ? null
@@ -800,7 +950,7 @@ export default function RacingArena({
           ← All Games
         </Button>
         <Badge variant="accent" className="font-mono text-[10px]">
-          {trackMeta.name} · {envTheme.name}
+          {trackMeta.name} · {trackMeta.sprint ? "Sprint" : envTheme.name}
         </Badge>
         <Button variant="outline" size="sm" onClick={onRematch}>
           Rematch
@@ -859,14 +1009,16 @@ export default function RacingArena({
             <div className="pointer-events-none absolute left-1/2 top-4 z-20 w-[min(88vw,42rem)] -translate-x-1/2">
               <div className="mx-auto w-fit rounded-xl border border-cyan-400/20 bg-black/60 px-5 py-2 text-center backdrop-blur-md">
                 <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-zinc-400">
-                  {mode === "split"
-                    ? `Split screen · ${effectiveTargetLaps} laps`
-                    : `First to ${effectiveTargetLaps} laps`}
+                  {sprint
+                    ? "Point-to-point sprint"
+                    : mode === "split"
+                      ? `Split screen · ${effectiveTargetLaps} laps`
+                      : `First to ${effectiveTargetLaps} laps`}
                 </div>
                 <div className="mt-1 flex items-center justify-center gap-4 text-lg font-bold">
                   <span className="flex items-baseline gap-1.5 text-cyan-300">
                     <span>
-                      {leftLabel} {Math.min(leftScore + 1, effectiveTargetLaps)}/{effectiveTargetLaps}
+                      {leftLabel} {leftScoreLabel}
                     </span>
                     <span className="font-mono text-[10px] font-medium text-cyan-200/70">
                       {carSpecW.name}
@@ -875,7 +1027,7 @@ export default function RacingArena({
                   <span className="text-zinc-600">·</span>
                   <span className="flex items-baseline gap-1.5 text-rose-300">
                     <span>
-                      {rightLabel} {Math.min(rightScore + 1, effectiveTargetLaps)}/{effectiveTargetLaps}
+                      {rightLabel} {rightScoreLabel}
                     </span>
                     <span className="font-mono text-[10px] font-medium text-rose-200/70">
                       {carSpecB.name}
@@ -957,7 +1109,9 @@ export default function RacingArena({
                 ? "Split-screen race complete."
                 : result === "win"
                   ? "You took the checkered flag."
-                  : "Better luck next lap."}
+                  : trackMeta.sprint
+                    ? "Better luck next run."
+                    : "Better luck next lap."}
             </div>
           </div>
         </div>

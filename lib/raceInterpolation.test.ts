@@ -80,6 +80,35 @@ describe("race snapshot interpolation", () => {
     expect(early?.w.heading).toBeLessThanOrEqual(Math.PI);
   });
 
+  it("does not jump when packets arrive in a burst on the host timeline", () => {
+    // Host timestamps are 33 ms apart, but the network delivers both packets
+    // almost together. Arrival-time interpolation would run through the whole
+    // segment in one frame; host-time interpolation keeps the same 33 ms span.
+    const frames = [
+      frame(1005, snapshot(1000, car(0))),
+      frame(1008, snapshot(1033, car(10))),
+    ];
+    const sampled = interpolateRaceSnapshotFrames(frames, 1016.5, {
+      timeline: "host",
+    });
+    expect(sampled?.w.x).toBeCloseTo(5);
+  });
+
+  it("uses a C1 Catmull-Rom curve when four snapshots are buffered", () => {
+    const frames = [
+      frame(1000, snapshot(1000, car(0))),
+      frame(1033, snapshot(1033, car(10))),
+      frame(1066, snapshot(1066, car(30))),
+      frame(1099, snapshot(1099, car(60))),
+    ];
+    // Linear would be 20 here. Catmull-Rom bends through the neighbouring
+    // points, giving the car a continuous tangent instead of a corner.
+    const sampled = interpolateRaceSnapshotFrames(frames, 1049.5, {
+      timeline: "host",
+    });
+    expect(sampled?.w.x).toBeCloseTo(18.75);
+  });
+
   it("extrapolates briefly when the newest packet is behind the render time", () => {
     const frames = [frame(1000, snapshot(1000, car(0, 0, 10)))];
     const sampled = interpolateRaceSnapshotFrames(frames, 1050, {

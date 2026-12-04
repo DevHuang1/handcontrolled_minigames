@@ -20,6 +20,10 @@ type CarShowroom3DProps = {
   onCarBChange: (carId: RaceCarId) => void;
   onContinue: () => void;
   onExit: () => void;
+  /** Single-slot selection used by the pre-race car picker. */
+  pickerMode?: boolean;
+  pickerLabel?: string;
+  onCancel?: () => void;
 };
 
 type SlotKey = "w" | "b";
@@ -77,10 +81,14 @@ export default function CarShowroom3D({
   onCarBChange,
   onContinue,
   onExit,
+  pickerMode = false,
+  pickerLabel = "Choose your car",
+  onCancel,
 }: CarShowroom3DProps) {
   const cars = SHOWROOM_CAR_LIST;
   const [activeSlot, setActiveSlot] = useState<SlotKey>("w");
-  const selectedCarId = activeSlot === "w" ? carW : carB;
+  const slot: SlotKey = pickerMode ? "w" : activeSlot;
+  const selectedCarId = slot === "w" ? carW : carB;
   const activeIndex = indexForCar(selectedCarId, cars);
   const activeCar = cars[activeIndex] ?? cars[0];
 
@@ -110,13 +118,13 @@ export default function CarShowroom3D({
       const nextCar = cars[wrapped];
       if (!nextCar) return;
       playUiClick();
-      if (activeSlot === "w") {
+      if (slot === "w") {
         onCarWChange(nextCar.id);
       } else {
         onCarBChange(nextCar.id);
       }
     },
-    [activeSlot, cars, onCarBChange, onCarWChange],
+    [cars, onCarBChange, onCarWChange, slot],
   );
 
   const stepCar = useCallback(
@@ -142,12 +150,13 @@ export default function CarShowroom3D({
       } else if (event.key === "Escape") {
         event.preventDefault();
         playUiBack();
-        onExit();
+        if (pickerMode) onCancel?.();
+        else onExit();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onContinue, onExit, stepCar]);
+  }, [onCancel, onContinue, onExit, pickerMode, stepCar]);
 
   // 3D Showroom WebGL scene
   useEffect(() => {
@@ -488,45 +497,51 @@ export default function CarShowroom3D({
             size="sm"
             onClick={() => {
               playUiBack();
-              onExit();
+              if (pickerMode) onCancel?.();
+              else onExit();
             }}
             className="border-white/15 bg-black/40 text-white/80 backdrop-blur-md hover:bg-white/10 hover:text-white"
           >
-            ← All Games
+            ← {pickerMode ? "Cancel" : "All Games"}
           </Button>
         </div>
 
-        {/* P1 / Rival slot toggle */}
-        <div className="pointer-events-auto flex items-center rounded-full border border-white/12 bg-black/50 p-1 backdrop-blur-md">
-          <button
-            type="button"
-            onClick={() => {
-              playUiClick();
-              setActiveSlot("w");
-            }}
-            className={`rounded-full px-3.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.18em] transition ${
-              activeSlot === "w"
-                ? "bg-white text-[#06080f]"
-                : "text-white/55 hover:text-white"
-            }`}
-          >
-            Your Car
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              playUiClick();
-              setActiveSlot("b");
-            }}
-            className={`rounded-full px-3.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.18em] transition ${
-              activeSlot === "b"
-                ? "bg-white text-[#06080f]"
-                : "text-white/55 hover:text-white"
-            }`}
-          >
-            Rival / P2
-          </button>
-        </div>
+        {pickerMode ? (
+          <div className="pointer-events-none rounded-full border border-white/12 bg-black/50 px-4 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-white/65 backdrop-blur-md">
+            {pickerLabel}
+          </div>
+        ) : (
+          <div className="pointer-events-auto flex items-center rounded-full border border-white/12 bg-black/50 p-1 backdrop-blur-md">
+            <button
+              type="button"
+              onClick={() => {
+                playUiClick();
+                setActiveSlot("w");
+              }}
+              className={`rounded-full px-3.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.18em] transition ${
+                activeSlot === "w"
+                  ? "bg-white text-[#06080f]"
+                  : "text-white/55 hover:text-white"
+              }`}
+            >
+              Your Car
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                playUiClick();
+                setActiveSlot("b");
+              }}
+              className={`rounded-full px-3.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.18em] transition ${
+                activeSlot === "b"
+                  ? "bg-white text-[#06080f]"
+                  : "text-white/55 hover:text-white"
+              }`}
+            >
+              Rival / P2
+            </button>
+          </div>
+        )}
 
         <div className="font-mono text-xs tracking-[0.22em] text-white/45">
           {String(activeIndex + 1).padStart(2, "0")} /{" "}
@@ -638,7 +653,7 @@ export default function CarShowroom3D({
               }}
               className="flex items-center gap-3 rounded-full bg-white px-7 py-3.5 text-xs font-bold uppercase tracking-[0.2em] text-[#06080f] shadow-[0_12px_36px_rgba(0,0,0,0.5)] transition hover:scale-[1.03] active:scale-[0.99]"
             >
-              Drive This Car
+              {pickerMode ? "Select this car" : "Drive This Car"}
               <span aria-hidden="true">→</span>
             </button>
 

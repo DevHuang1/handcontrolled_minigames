@@ -13,7 +13,7 @@ import {
   type RaceEnvId,
   type RaceEnvTheme,
 } from "./racingEnvironments";
-import { loadFittedRaceMap } from "./racingMapGlb";
+import { loadFittedRaceMap, loadTrackMap } from "./racingMapGlb";
 
 function seededRandom(seed: number): () => number {
   let state = seed >>> 0;
@@ -397,10 +397,11 @@ function createStartLine(
   trackId: RaceTrackId,
   halfWidth: number,
   theme: RaceEnvTheme,
+  startAngle = 0,
 ): THREE.Group {
   const group = new THREE.Group();
-  const tangent = trackTangent(0, trackId);
-  const center = trackCenter(0, trackId);
+  const tangent = trackTangent(startAngle, trackId);
+  const center = trackCenter(startAngle, trackId);
   group.position.set(center.x, 0.055, center.z);
   group.rotation.y = Math.atan2(tangent.x, tangent.z);
 
@@ -2057,15 +2058,18 @@ export function buildRacingWorld({
   trackId: RaceTrackId;
   envId: RaceEnvId;
 }): { disposeTextures: () => void; dispose: () => void } {
-  const theme = resolveRaceEnv(envId);
   const trackMeta = RACE_TRACKS[trackId];
+  const theme = resolveRaceEnv(trackMeta.envId ?? envId);
   const disposables: THREE.Texture[] = [];
-  const mapTheme = Boolean(theme.mapUrl);
+  const importedMap = Boolean(trackMeta.mapUrl);
+  const mapTheme = importedMap;
   let disposed = false;
   let mapRoot: THREE.Group | null = null;
   const groundSize = Math.max(700, trackMeta.maxExtent * 4.8);
   const skyRadius = Math.max(420, trackMeta.maxExtent * 2.5);
-  const worldScale = Math.max(1, trackMeta.maxExtent / 95);
+  const worldScale = importedMap
+    ? Math.max(1, trackMeta.maxExtent / 260)
+    : Math.max(1, trackMeta.maxExtent / 95);
   const trackSegments = Math.min(
     1400,
     Math.max(720, Math.round(trackMeta.totalLength / 3.0)),
@@ -2156,11 +2160,31 @@ export function buildRacingWorld({
     }),
   );
   ground.rotation.x = -Math.PI / 2;
-  ground.position.y = mapTheme ? -0.55 : -0.06;
+  ground.position.y = importedMap ? -2.5 : -0.06;
   ground.receiveShadow = true;
   scene.add(ground);
 
-  if (theme.mapUrl) {
+  if (trackMeta.mapUrl) {
+    loadTrackMap(trackMeta.mapUrl, {
+      scale: trackMeta.mapScale ?? 1,
+      offsetX: trackMeta.mapOffsetX ?? 0,
+      offsetZ: trackMeta.mapOffsetZ ?? 0,
+    })
+      ?.then((root) => {
+        if (disposed) return;
+        mapRoot = root;
+        root.traverse((object) => {
+          if (object instanceof THREE.Mesh) {
+            object.castShadow = false;
+            object.receiveShadow = true;
+          }
+        });
+        scene.add(root);
+      })
+      .catch(() => {
+        // Keep the generated circuit if the imported map cannot load.
+      });
+  } else if (theme.mapUrl) {
     const extent = Math.max(1, trackMeta.maxExtent);
     loadFittedRaceMap(theme.mapUrl, {
       trackId,
@@ -2185,6 +2209,7 @@ export function buildRacingWorld({
       });
   }
 
+  if (!importedMap) {
   // Textured tarmac asphalt band
   const asphaltTexture = createAsphaltTexture(theme, trackMeta.totalLength);
   if (asphaltTexture) disposables.push(asphaltTexture);
@@ -2365,26 +2390,46 @@ export function buildRacingWorld({
   outerPosts.frustumCulled = false;
   innerPosts.frustumCulled = false;
   scene.add(outerPosts, innerPosts);
+  }
 
   // Start/finish complex, sector bridges, pit lane, grandstands, safety props, and light poles
-  scene.add(createStartLine(trackId, trackMeta.halfWidth, theme));
-  addSectorBridges(scene, trackId, trackMeta.halfWidth, theme);
-  addPitAndGrandstandComplex(scene, trackId, trackMeta.halfWidth, theme);
-  addCornerSafetyProps(
-    scene,
-    trackId,
-    trackMeta.halfWidth,
-    trackMeta.totalLength,
-    theme,
-    disposables,
+  scene.add(
+    createStartLine(
+      trackId,
+      trackMeta.halfWidth,
+      theme,
+      trackMeta.startAngle ?? 0,
+    ),
   );
-  addTrackLightPoles(
-    scene,
-    trackId,
-    trackMeta.halfWidth,
-    trackMeta.totalLength,
-    theme,
-  );
+  if (trackMeta.sprint) {
+    scene.add(
+      createStartLine(
+        trackId,
+        trackMeta.halfWidth,
+        theme,
+        trackMeta.finishAngle ?? Math.PI,
+      ),
+    );
+  }
+  if (!importedMap) {
+    addSectorBridges(scene, trackId, trackMeta.halfWidth, theme);
+    addPitAndGrandstandComplex(scene, trackId, trackMeta.halfWidth, theme);
+    addCornerSafetyProps(
+      scene,
+      trackId,
+      trackMeta.halfWidth,
+      trackMeta.totalLength,
+      theme,
+      disposables,
+    );
+    addTrackLightPoles(
+      scene,
+      trackId,
+      trackMeta.halfWidth,
+      trackMeta.totalLength,
+      theme,
+    );
+  }
 
   // Environment-specific 3D models & trackside crowd
   if (!mapTheme) {
@@ -2397,7 +2442,9 @@ export function buildRacingWorld({
       disposables,
     );
   }
-  addTrackCrowd(scene, trackId, trackMeta.halfWidth, trackMeta.totalLength);
+  if (!importedMap) {
+    addTrackCrowd(scene, trackId, trackMeta.halfWidth, trackMeta.totalLength);
+  }
 
   if (theme.stars) {
     const stars = new THREE.BufferGeometry();

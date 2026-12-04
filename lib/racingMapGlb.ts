@@ -5,6 +5,7 @@ import { RACE_TRACKS, trackCenter, type RaceTrackId } from "./racing";
 
 const rawMapCache = new Map<string, Promise<THREE.Group>>();
 const fittedMapCache = new Map<string, Promise<THREE.Group>>();
+const trackMapCache = new Map<string, Promise<THREE.Group>>();
 let sharedLoader: GLTFLoader | null = null;
 
 function getLoader(): GLTFLoader {
@@ -267,5 +268,62 @@ export function preloadRaceMap(
 ): void {
   loadFittedRaceMap(url, options)?.catch(() => {
     // Optional scenery: keep the generated circuit if the map cannot load.
+  });
+}
+
+export type TrackMapTransform = {
+  scale: number;
+  offsetX: number;
+  offsetZ: number;
+};
+
+/**
+ * Loads an imported NFS map as the actual racing world. Unlike the scenery
+ * fit, this uses the exact transform baked into the imported track's physics
+ * centerline so the road surface and the car's track projection agree.
+ */
+export function loadTrackMap(
+  url: string,
+  transform: TrackMapTransform,
+): Promise<THREE.Group> | null {
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return null;
+  }
+  const key = [
+    url,
+    transform.scale,
+    Math.round(transform.offsetX * 100) / 100,
+    Math.round(transform.offsetZ * 100) / 100,
+  ].join("|");
+  const cached = trackMapCache.get(key);
+  if (cached) return cached.then((template) => template.clone(true));
+
+  const promise = loadRawMap(url).then((raw) => {
+    const model = raw.clone(true);
+    const inner = new THREE.Group();
+    inner.add(model);
+    inner.scale.setScalar(transform.scale);
+    inner.position.set(transform.offsetX, 0, transform.offsetZ);
+    inner.updateMatrixWorld(true);
+    const merged = mergeMapMeshes(inner);
+    merged.userData.isRaceMap = true;
+    merged.userData.mapUrl = url;
+    return merged;
+  });
+  trackMapCache.set(key, promise);
+  return promise
+    .then((template) => template.clone(true))
+    .catch((error) => {
+      trackMapCache.delete(key);
+      throw error;
+    });
+}
+
+export function preloadTrackMap(
+  url: string,
+  transform: TrackMapTransform,
+): void {
+  loadTrackMap(url, transform)?.catch(() => {
+    // Keep the generated fallback surface if the imported map fails.
   });
 }

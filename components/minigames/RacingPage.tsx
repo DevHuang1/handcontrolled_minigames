@@ -23,15 +23,13 @@ import {
 import {
   DEFAULT_RACE_ENV,
   RACE_ENV_LIST,
-  resolveRaceEnv,
   type RaceEnvId,
 } from "@/lib/racingEnvironments";
-import { preloadRaceMap } from "@/lib/racingMapGlb";
+import { preloadTrackMap } from "@/lib/racingMapGlb";
 import {
   DEFAULT_RACE_TRACK,
   RACE_LAPS,
   RACE_LAP_OPTIONS,
-  RACE_TRACK_HALF_WIDTH,
   RACE_TRACK_LIST,
   RACE_TRACKS,
   emptyRaceControl,
@@ -111,6 +109,13 @@ const RACE_MODE_TILES = [
 
 type RaceModeId = (typeof RACE_MODE_TILES)[number]["id"];
 
+const RACE_MODE_NOTES: Record<RaceModeId, string> = {
+  split: "Two phones on the same screen. P1 drives W/S/A/D, P2 uses the arrow keys if no phone is connected.",
+  online: "Two devices, one host-owned race. Both drivers scan a personal wheel and ready up before the start.",
+  six: "One host screen, up to six phones. Pick a car, calibrate gyro, and the host starts when everyone is ready.",
+  practice: "Solo against the AI. Scan a phone wheel or use the keyboard to learn the racing line.",
+};
+
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
@@ -172,7 +177,7 @@ function RaceWheelCard({
   gyroReady,
   isSelf,
   carId,
-  onCarChange,
+  onPickCar,
 }: {
   title: string;
   subtitle: string;
@@ -185,13 +190,9 @@ function RaceWheelCard({
   gyroReady: boolean;
   isSelf: boolean;
   carId?: RaceCarId | null;
-  onCarChange?: (next: RaceCarId) => void;
+  onPickCar?: () => void;
 }) {
   const carSpec = carId ? resolveRaceCar(carId) : null;
-  const activeCarClass =
-    accent === "cyan"
-      ? "border-cyan-300/70 bg-cyan-400/12"
-      : "border-rose-300/70 bg-rose-400/12";
   const accentText = accent === "cyan" ? "text-cyan-300" : "text-rose-300";
   const border = ready
     ? accent === "cyan"
@@ -224,7 +225,7 @@ function RaceWheelCard({
       </div>
 
       <div className="mt-4 flex flex-col items-center gap-3 sm:flex-row sm:items-start">
-        {isSelf || qr ? (
+        {(isSelf || qr) && (
           <div className="flex h-40 w-40 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white p-1.5 shadow-xl">
             {qr ? (
               // eslint-disable-next-line @next/next/no-img-element
@@ -239,20 +240,22 @@ function RaceWheelCard({
               </span>
             )}
           </div>
-        ) : (
-          <div className="flex h-40 w-40 shrink-0 items-center justify-center rounded-xl border border-dashed border-white/15 bg-black/30 p-3 text-center">
-            <span className="font-mono text-[9px] uppercase tracking-[0.16em] text-white/35">
-              {connected ? "Wheel linked" : "They scan their own QR"}
-            </span>
-          </div>
         )}
-        <div className="min-w-0 text-center sm:text-left">
-          <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/40">
-            Controller code
-          </div>
-          <div className="font-mono text-2xl font-black tracking-[0.22em] text-white">
-            {code ?? "—"}
-          </div>
+        <div
+          className={`min-w-0 text-center sm:text-left ${
+            !isSelf && !qr ? "flex-1" : ""
+          }`}
+        >
+          {code && (
+            <>
+              <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/40">
+                Controller code
+              </div>
+              <div className="font-mono text-2xl font-black tracking-[0.22em] text-white">
+                {code}
+              </div>
+            </>
+          )}
           <div className="mt-2 flex flex-wrap justify-center gap-1.5 sm:justify-start">
             <span
               className={`rounded-full border px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.14em] ${
@@ -281,7 +284,7 @@ function RaceWheelCard({
           </div>
           <p className="mt-2 max-w-[15rem] text-[11px] leading-relaxed text-white/45">
             {isSelf
-              ? "Choose a car, scan this with your phone, enable tilt steering, calibrate while level, then tap Ready."
+              ? "Open the 3D picker to choose a car, then scan this with your phone, calibrate tilt, and tap Ready."
               : ready
                 ? "Your opponent is ready for the start."
                 : connected
@@ -297,65 +300,57 @@ function RaceWheelCard({
             Car
           </span>
           <span className="font-mono text-[9px] uppercase tracking-[0.14em] text-white/30">
-            {onCarChange
-              ? "Tap to switch"
-              : carSpec
-                ? carSpec.classLabel
-                : "Choosing…"}
+            {carSpec ? carSpec.classLabel : "Choosing…"}
           </span>
         </div>
-        {onCarChange ? (
-          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-            {SHOWROOM_CAR_LIST.map((car) => {
-              const active = car.id === carId;
-              return (
-                <button
-                  key={car.id}
-                  type="button"
-                  onClick={() => {
-                    playUiClick();
-                    onCarChange(car.id);
-                  }}
-                  className={`rounded-lg border p-2 text-left transition ${
-                    active
-                      ? activeCarClass
-                      : "border-white/10 bg-white/[0.03] hover:border-white/25 hover:bg-white/[0.06]"
-                  }`}
-                >
-                  <span
-                    className="block h-4 w-full rounded border border-white/15"
-                    style={{
-                      background: `linear-gradient(135deg, ${car.swatch[0]}, ${car.swatch[1]})`,
-                    }}
-                  />
-                  <span className="mt-1 block truncate text-[10px] font-bold text-white">
-                    {car.name}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="flex items-center gap-2 rounded-lg border border-white/10 bg-black/25 px-2.5 py-2">
-            {carSpec ? (
-              <>
-                <span
-                  className="h-5 w-8 shrink-0 rounded-md border border-white/20"
-                  style={{
-                    background: `linear-gradient(135deg, ${carSpec.swatch[0]}, ${carSpec.swatch[1]})`,
-                  }}
-                />
-                <span className="min-w-0 truncate text-xs font-bold text-white">
+        <div className="flex items-center gap-2.5 rounded-xl border border-white/10 bg-black/25 p-2.5">
+          {carSpec ? (
+            <>
+              <span
+                className="h-6 w-10 shrink-0 rounded-md border border-white/20"
+                style={{
+                  background: `linear-gradient(135deg, ${carSpec.swatch[0]}, ${carSpec.swatch[1]})`,
+                }}
+              />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-bold text-white">
                   {carSpec.name}
-                </span>
-              </>
-            ) : (
-              <span className="font-mono text-[9px] uppercase tracking-[0.14em] text-white/35">
-                Opponent is choosing…
-              </span>
-            )}
-          </div>
-        )}
+                </div>
+                <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+                  <StatBar
+                    label="SPD"
+                    value={carSpec.stats.speed}
+                    accent={accent}
+                  />
+                  <StatBar
+                    label="ACC"
+                    value={carSpec.stats.accel}
+                    accent={accent}
+                  />
+                  <StatBar
+                    label="GRP"
+                    value={carSpec.stats.grip}
+                    accent={accent}
+                  />
+                </div>
+              </div>
+              {onPickCar && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={onPickCar}
+                  className="shrink-0 border-white/20 bg-white/[0.04] px-2.5 font-mono text-[9px] uppercase tracking-[0.14em]"
+                >
+                  3D
+                </Button>
+              )}
+            </>
+          ) : (
+            <span className="font-mono text-[9px] uppercase tracking-[0.14em] text-white/35">
+              Opponent is choosing…
+            </span>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -408,6 +403,8 @@ function TrackAndEnvPicker({
       accent: "rose" as const,
     },
   ];
+  const currentTrack = RACE_TRACKS[trackId];
+  const importedWorld = Boolean(currentTrack.envId && currentTrack.mapUrl);
 
   return (
     <div className={compact ? "mt-5 space-y-3" : "mt-7 space-y-4"}>
@@ -417,7 +414,7 @@ function TrackAndEnvPicker({
             Circuit Map
           </span>
           <span className="font-mono text-[10px] text-white/40">
-            {Math.round(RACE_TRACK_HALF_WIDTH * 2)}m wide roads
+            {Math.round(currentTrack.halfWidth * 2)}m wide roads
           </span>
         </div>
         <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
@@ -457,10 +454,11 @@ function TrackAndEnvPicker({
                       {track.name}
                     </span>
                     <span className="whitespace-nowrap rounded bg-white/10 px-1.5 py-0.5 font-mono text-[8px] uppercase text-white/70">
+                      {track.mapUrl ? "NFS · " : ""}
                       {track.difficulty} ·{" "}
-                      {track.totalLength >= 1000
-                        ? `${(track.totalLength / 1000).toFixed(1)} km`
-                        : `${Math.round(track.totalLength)} m`}
+                      {(track.raceLength ?? track.totalLength) >= 1000
+                        ? `${((track.raceLength ?? track.totalLength) / 1000).toFixed(1)} km`
+                        : `${Math.round(track.raceLength ?? track.totalLength)} m`}
                     </span>
                   </div>
                   {!compact && (
@@ -481,53 +479,68 @@ function TrackAndEnvPicker({
             World Environment
           </span>
           <span className="font-mono text-[10px] text-white/40">
-            Sky, shadows &amp; 3D maps
+            {importedWorld ? "Imported NFS lighting" : "Sky & shadows"}
           </span>
         </div>
-        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-          {RACE_ENV_LIST.map((env) => {
-            const active = env.id === envId;
-            return (
-              <button
-                key={env.id}
-                type="button"
-                onClick={() => {
-                  playUiClick();
-                  onEnvChange(env.id);
-                }}
-                className={`flex items-center gap-2.5 rounded-xl border p-3 text-left transition ${
-                  active
-                    ? "border-amber-300/70 bg-amber-400/12 shadow-[0_0_24px_rgba(251,191,36,0.12)]"
-                    : "border-white/12 bg-white/[0.03] hover:border-white/25 hover:bg-white/[0.06]"
-                }`}
-              >
-                <span
-                  className="h-7 w-7 shrink-0 rounded-lg border border-white/20"
-                  style={{
-                    background: `linear-gradient(135deg, ${env.swatch[0]}, ${env.swatch[1]})`,
+        {importedWorld ? (
+          <div className="flex items-center gap-3 rounded-xl border border-amber-300/35 bg-amber-400/[0.06] p-3">
+            <span
+              className="h-7 w-7 shrink-0 rounded-lg border border-white/20"
+              style={{
+                background: "linear-gradient(135deg, #f59e0b, #0f172a)",
+              }}
+            />
+            <div>
+              <div className="text-xs font-bold text-white">
+                {currentTrack.name} imported world
+              </div>
+              <p className="mt-0.5 text-[10px] leading-snug text-white/45">
+                This NFS map uses its own baked lighting, city, and trackside
+                scenery.
+              </p>
+            </div>
+          </div>
+        ) : (
+          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            {RACE_ENV_LIST.map((env) => {
+              const active = env.id === envId;
+              return (
+                <button
+                  key={env.id}
+                  type="button"
+                  onClick={() => {
+                    playUiClick();
+                    onEnvChange(env.id);
                   }}
-                />
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="truncate text-xs font-bold text-white">
-                      {env.name}
-                    </span>
-                    {env.mapUrl && (
-                      <span className="shrink-0 rounded border border-cyan-300/30 bg-cyan-400/10 px-1 py-0.5 font-mono text-[8px] uppercase tracking-[0.12em] text-cyan-200">
-                        3D map
+                  className={`flex items-center gap-2.5 rounded-xl border p-3 text-left transition ${
+                    active
+                      ? "border-amber-300/70 bg-amber-400/12 shadow-[0_0_24px_rgba(251,191,36,0.12)]"
+                      : "border-white/12 bg-white/[0.03] hover:border-white/25 hover:bg-white/[0.06]"
+                  }`}
+                >
+                  <span
+                    className="h-7 w-7 shrink-0 rounded-lg border border-white/20"
+                    style={{
+                      background: `linear-gradient(135deg, ${env.swatch[0]}, ${env.swatch[1]})`,
+                    }}
+                  />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate text-xs font-bold text-white">
+                        {env.name}
                       </span>
+                    </div>
+                    {!compact && (
+                      <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-white/45">
+                        {env.tagline}
+                      </p>
                     )}
                   </div>
-                  {!compact && (
-                    <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-white/45">
-                      {env.tagline}
-                    </p>
-                  )}
-                </div>
-              </button>
-            );
-          })}
-        </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       <div>
@@ -641,31 +654,43 @@ function TrackAndEnvPicker({
             Race Distance
           </span>
           <span className="font-mono text-[10px] text-white/40">
-            Endurance lap count
+            {currentTrack.sprint ? "Point-to-point sprint" : "Endurance lap count"}
           </span>
         </div>
-        <div className="grid grid-cols-4 gap-2">
-          {RACE_LAP_OPTIONS.map((option) => {
-            const active = option === laps;
-            return (
-              <button
-                key={option}
-                type="button"
-                onClick={() => {
-                  playUiClick();
-                  onLapsChange(option);
-                }}
-                className={`rounded-xl border px-3 py-2 text-center font-mono text-xs font-bold transition ${
-                  active
-                    ? "border-cyan-300/70 bg-cyan-400/15 text-cyan-200 shadow-[0_0_20px_rgba(34,211,238,0.12)]"
-                    : "border-white/12 bg-white/[0.03] text-white/70 hover:border-white/25 hover:bg-white/[0.06]"
-                }`}
-              >
-                {option} Laps
-              </button>
-            );
-          })}
-        </div>
+        {currentTrack.sprint ? (
+          <div className="rounded-xl border border-cyan-300/35 bg-cyan-400/[0.08] p-3">
+            <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-cyan-200">
+              One run · first to the finish
+            </div>
+            <p className="mt-1 text-[10px] leading-snug text-white/45">
+              Imported NFS maps are point-to-point stages. Every driver gets a
+              single run from the start line to the finish.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-4 gap-2">
+            {RACE_LAP_OPTIONS.map((option) => {
+              const active = option === laps;
+              return (
+                <button
+                  key={option}
+                  type="button"
+                  onClick={() => {
+                    playUiClick();
+                    onLapsChange(option);
+                  }}
+                  className={`rounded-xl border px-3 py-2 text-center font-mono text-xs font-bold transition ${
+                    active
+                      ? "border-cyan-300/70 bg-cyan-400/15 text-cyan-200 shadow-[0_0_20px_rgba(34,211,238,0.12)]"
+                      : "border-white/12 bg-white/[0.03] text-white/70 hover:border-white/25 hover:bg-white/[0.06]"
+                  }`}
+                >
+                  {option} Laps
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -687,6 +712,8 @@ export default function RacingPage({
   const [selectedCarB, setSelectedCarB] =
     useState<RaceCarId>(DEFAULT_RIVAL_CAR);
   const [selectedLaps, setSelectedLaps] = useState<number>(RACE_LAPS);
+  const activeTrack = RACE_TRACKS[selectedTrack];
+  const raceLaps = activeTrack.sprint ? 1 : selectedLaps;
   const [guestCarB, setGuestCarB] = useState<RaceCarId | null>(null);
   const [peerHostCar, setPeerHostCar] = useState<RaceCarId | null>(null);
   const [splitStarted, setSplitStarted] = useState(false);
@@ -694,6 +721,8 @@ export default function RacingPage({
   const [raceKey, setRaceKey] = useState(0);
   const [modeFocus, setModeFocus] = useState<RaceModeId>("online");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [carPickerOpen, setCarPickerOpen] = useState(false);
+  const carPickerPreviousRef = useRef<RaceCarId | null>(null);
   const [lobbyOpen, setLobbyOpen] = useState(false);
   const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(
     initialInviteCode,
@@ -727,6 +756,11 @@ export default function RacingPage({
   const onlineSendRef = useRef<(payload: Record<string, unknown>) => void>(
     () => {},
   );
+  const inputSeqRef = useRef(0);
+  const lastGuestInputSeqRef = useRef(0);
+  const lastWheelInputSeqRef = useRef(0);
+  const lastSplitSeqARef = useRef(0);
+  const lastSplitSeqBRef = useRef(0);
 
   useEffect(() => {
     screenRef.current = screen;
@@ -735,20 +769,17 @@ export default function RacingPage({
     splitStartedRef.current = splitStarted;
   }, [splitStarted]);
 
-  // Warm imported 3D maps while the player is still browsing the garage so
-  // the race does not hitch when the map appears.
+  // Warm imported NFS maps while the player is still browsing the garage so
+  // the actual racing world is ready before the grid forms up.
   useEffect(() => {
-    const env = resolveRaceEnv(selectedEnv);
-    if (!env.mapUrl) return;
     const track = RACE_TRACKS[selectedTrack];
-    preloadRaceMap(env.mapUrl, {
-      trackId: selectedTrack,
-      trackExtent: track.maxExtent,
-      mapScale: env.mapScale,
-      rotation: env.mapRotation,
-      yOffset: env.mapYOffset,
+    if (!track.mapUrl) return;
+    preloadTrackMap(track.mapUrl, {
+      scale: track.mapScale ?? 1,
+      offsetX: track.mapOffsetX ?? 0,
+      offsetZ: track.mapOffsetZ ?? 0,
     });
-  }, [selectedTrack, selectedEnv]);
+  }, [selectedTrack]);
 
   const setRelayControl = useCallback((color: RaceColor, payload: unknown) => {
     const control = sanitizeRaceControl(payload);
@@ -759,13 +790,25 @@ export default function RacingPage({
 
   const handleSplitRelayA = useCallback(
     (payload: Record<string, unknown>) => {
-      if (payload.t === "race-input") setRelayControl("w", payload);
+      if (payload.t !== "race-input") return;
+      const seq = Number(payload.seq);
+      if (Number.isFinite(seq)) {
+        if (seq <= lastSplitSeqARef.current) return;
+        lastSplitSeqARef.current = seq;
+      }
+      setRelayControl("w", payload);
     },
     [setRelayControl],
   );
   const handleSplitRelayB = useCallback(
     (payload: Record<string, unknown>) => {
-      if (payload.t === "race-input") setRelayControl("b", payload);
+      if (payload.t !== "race-input") return;
+      const seq = Number(payload.seq);
+      if (Number.isFinite(seq)) {
+        if (seq <= lastSplitSeqBRef.current) return;
+        lastSplitSeqBRef.current = seq;
+      }
+      setRelayControl("b", payload);
     },
     [setRelayControl],
   );
@@ -796,6 +839,11 @@ export default function RacingPage({
   const handleOnlineWheelRelay = useCallback(
     (payload: Record<string, unknown>) => {
       if (payload.t === "race-input") {
+        const seq = Number(payload.seq);
+        if (Number.isFinite(seq)) {
+          if (seq <= lastWheelInputSeqRef.current) return;
+          lastWheelInputSeqRef.current = seq;
+        }
         setRelayControl(onlineColorRef.current, payload);
         return;
       }
@@ -827,6 +875,11 @@ export default function RacingPage({
   const handleOnlineRelay = useCallback(
     (payload: Record<string, unknown>, from: "w" | "b") => {
       if (payload.t === "race-input" && from === "b") {
+        const seq = Number(payload.seq);
+        if (Number.isFinite(seq)) {
+          if (seq <= lastGuestInputSeqRef.current) return;
+          lastGuestInputSeqRef.current = seq;
+        }
         setRelayControl("b", payload);
         return;
       }
@@ -1075,7 +1128,24 @@ export default function RacingPage({
   );
   const bothWheelsReady = localWheelReady && peerWheelReady;
   const peerCarChosen = color === "w" ? Boolean(guestCarB) : Boolean(peerHostCar);
-  const canStartOnline = bothWheelsReady && peerCarChosen;
+  const canStartOnline =
+    bothWheelsReady && peerCarChosen && !carPickerOpen;
+
+  useEffect(() => {
+    if (!splitA.peerConnected) lastSplitSeqARef.current = 0;
+  }, [splitA.peerConnected]);
+
+  useEffect(() => {
+    if (!splitB.peerConnected) lastSplitSeqBRef.current = 0;
+  }, [splitB.peerConnected]);
+
+  useEffect(() => {
+    if (!peerConnected) lastGuestInputSeqRef.current = 0;
+  }, [peerConnected]);
+
+  useEffect(() => {
+    if (!onlineWheelConnected) lastWheelInputSeqRef.current = 0;
+  }, [onlineWheelConnected]);
 
   useEffect(() => {
     if (screen !== "online" && screen !== "online-setup") return;
@@ -1091,7 +1161,7 @@ export default function RacingPage({
     const payload = {
       t: "race-controller-status",
       connected: onlineWheelConnected,
-      ready: localWheelReady,
+      ready: localWheelReady && !carPickerOpen,
       gyro: onlineWheelStatus.gyro,
       gyroReady: onlineWheelStatus.gyroReady,
       carId: selectedCarW,
@@ -1100,6 +1170,7 @@ export default function RacingPage({
     const timer = window.setInterval(() => sendRelay(payload), 1500);
     return () => window.clearInterval(timer);
   }, [
+    carPickerOpen,
     color,
     localWheelReady,
     onlineWheelConnected,
@@ -1248,13 +1319,14 @@ export default function RacingPage({
           const control = controlsRef.current[local];
           sendRelay({
             t: "race-input",
+            seq: ++inputSeqRef.current,
             steer: control.steer,
             throttle: control.throttle,
             brake: control.brake,
           });
         }
       }
-    }, 33);
+    }, 16);
 
     return () => {
       window.removeEventListener("keydown", onKeyDown);
@@ -1373,6 +1445,20 @@ export default function RacingPage({
     else startPractice();
   }
 
+  function openCarPicker(): void {
+    carPickerPreviousRef.current = selectedCarW;
+    playUiClick();
+    setCarPickerOpen(true);
+  }
+
+  function closeCarPicker(confirm: boolean): void {
+    if (!confirm && carPickerPreviousRef.current) {
+      setSelectedCarW(carPickerPreviousRef.current);
+    }
+    carPickerPreviousRef.current = null;
+    setCarPickerOpen(false);
+  }
+
   function closeLobby(): void {
     leaveRoom();
     onlineWheelWs.leaveRoom();
@@ -1433,6 +1519,67 @@ export default function RacingPage({
   const onlinePlayer: RaceColor = color ?? "w";
   const onlineActive = screen === "online" && Boolean(color);
   const splitReady = splitA.peerConnected && splitB.peerConnected;
+  const carPickerOverlay = carPickerOpen ? (
+    <div className="fixed inset-0 z-[140]">
+      <CarShowroom3D
+        carW={selectedCarW}
+        carB={selectedCarB}
+        onCarWChange={setSelectedCarW}
+        onCarBChange={setSelectedCarB}
+        onContinue={() => closeCarPicker(true)}
+        onExit={() => closeCarPicker(false)}
+        onCancel={() => closeCarPicker(false)}
+        pickerMode
+        pickerLabel="Choose your race car"
+      />
+    </div>
+  ) : null;
+  const raceSetupOverlay = settingsOpen ? (
+    <div className="fixed inset-0 z-[120] overflow-y-auto bg-black/75 p-3 backdrop-blur-md sm:p-6">
+      <div className="mx-auto my-4 w-full max-w-5xl rounded-3xl border border-white/15 bg-[#070b14]/95 p-4 text-zinc-100 shadow-2xl sm:my-8 sm:p-6">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <div className="font-mono text-[10px] uppercase tracking-[0.3em] text-cyan-300/70">
+              Race setup
+            </div>
+            <h2 className="mt-1 text-3xl font-black tracking-tight text-white">
+              Tune the grid
+            </h2>
+            <p className="mt-1 text-xs text-white/45">
+              Track, environment, cars, and distance. Changes apply to every
+              mode.
+            </p>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setSettingsOpen(false)}
+            className="border-white/20 bg-white/5"
+          >
+            Done
+          </Button>
+        </div>
+        <TrackAndEnvPicker
+          trackId={selectedTrack}
+          envId={selectedEnv}
+          carW={selectedCarW}
+          carB={selectedCarB}
+          laps={raceLaps}
+          onTrackChange={setSelectedTrack}
+          onEnvChange={setSelectedEnv}
+          onCarWChange={setSelectedCarW}
+          onCarBChange={setSelectedCarB}
+          onLapsChange={setSelectedLaps}
+          onOpenShowroom={() => {
+            setSettingsOpen(false);
+            setScreen("garage");
+          }}
+          carWLabel="Your Car (P1)"
+          carBLabel="P2 / AI Car"
+        />
+      </div>
+    </div>
+  ) : null;
 
   if (screen === "garage") {
     return (
@@ -1469,8 +1616,9 @@ export default function RacingPage({
       selectedTrack;
     const accent = isHost ? "#22d3ee" : "#fb7185";
     return (
-      <RaceConsoleFrame
-        eyebrow={`Online 2P · ${isHost ? "Player 1" : "Player 2"}`}
+      <>
+        <RaceConsoleFrame
+          eyebrow={`Online 2P · ${isHost ? "Player 1" : "Player 2"}`}
         title="Wheel Check-In"
         subtitle="Choose a car, scan your wheel QR, calibrate tilt, and tap Ready. The host starts only when every driver is ready."
         accent={accent}
@@ -1502,12 +1650,13 @@ export default function RacingPage({
             gyroReady={onlineWheelStatus.gyroReady}
             isSelf
             carId={selectedCarW}
-            onCarChange={setSelectedCarW}
+            onPickCar={openCarPicker}
           />
 
           <div className="mx-auto flex w-full max-w-xs flex-col justify-center rounded-3xl border border-white/12 bg-black/45 p-4 text-center backdrop-blur-xl lg:w-64">
             <div className="font-mono text-[10px] uppercase tracking-[0.24em] text-white/35">
-              {trackName} · {selectedLaps} laps
+              {trackName} ·{" "}
+              {activeTrack.sprint ? "Sprint" : `${raceLaps} laps`}
             </div>
             <div className="mt-4 flex items-center justify-center gap-4">
               <span className="text-xs font-black uppercase tracking-[0.18em] text-cyan-300">
@@ -1598,6 +1747,8 @@ export default function RacingPage({
           />
         </div>
       </RaceConsoleFrame>
+        {carPickerOverlay}
+      </>
     );
   }
 
@@ -1628,7 +1779,7 @@ export default function RacingPage({
             ? (guestCarB ?? DEFAULT_RIVAL_CAR)
             : selectedCarW
         }
-        targetLaps={selectedLaps}
+        targetLaps={raceLaps}
         opponentName={peerName ?? "Opponent"}
         onExit={handleExit}
         onRematch={rematch}
@@ -1659,7 +1810,7 @@ export default function RacingPage({
         envId={selectedEnv}
         carW={selectedCarW}
         carB={selectedCarB}
-        targetLaps={selectedLaps}
+        targetLaps={raceLaps}
         opponentName="Player 2"
         onExit={handleExit}
         onRematch={rematch}
@@ -1680,7 +1831,7 @@ export default function RacingPage({
         envId={selectedEnv}
         carW={selectedCarW}
         carB={selectedCarB}
-        targetLaps={selectedLaps}
+        targetLaps={raceLaps}
         opponentName="AI"
         onExit={handleExit}
         onRematch={rematch}
@@ -1696,197 +1847,198 @@ export default function RacingPage({
   if (screen === "practice") {
     const code = practiceCode;
     const connected = practiceConnected;
+    const practiceTrack =
+      RACE_TRACK_LIST.find((track) => track.id === selectedTrack)?.name ??
+      selectedTrack;
     return (
-      <div className="min-h-full sentio-bg px-4 py-6 text-zinc-100 light:text-foreground sm:px-8">
-        <div className="mx-auto max-w-2xl">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" onClick={handleExit}>
-                ← All Games
-              </Button>
-              <Button variant="ghost" size="sm" onClick={leavePractice}>
-                Modes
-              </Button>
-            </div>
-            <Badge variant="accent" className="font-mono text-[10px]">
-              Practice · phone wheel
-            </Badge>
-          </div>
-
-          <div className="mt-6 text-center">
-            <p className="font-mono text-[10px] uppercase tracking-[0.35em] text-amber-300/80">
-              Solo vs AI
-            </p>
-            <h1 className="mt-2 text-4xl font-black tracking-tight text-white lg:text-5xl light:text-stone-900">
-              Scan to race the bot
-            </h1>
-            <p className="mx-auto mt-3 max-w-xl text-sm leading-relaxed text-white/55 light:text-stone-600">
-              Turn your phone into a steering wheel with gas and brake. Both the
-              phone and this screen must be on the same Wi-Fi. You can also
-              start with the keyboard — W/S/A/D or the arrow keys.
-            </p>
-          </div>
-
-          <div className="mx-auto mt-6 max-w-md rounded-2xl border border-amber-400/30 bg-amber-400/[0.04] p-4">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <div className="font-mono text-[10px] uppercase tracking-[0.24em] text-white/45">
+      <>
+        <RaceConsoleFrame
+          eyebrow="Solo · Practice"
+          title="Practice Run"
+          subtitle="Learn the racing line against the AI. Scan a phone wheel or start with the keyboard."
+          accent="#fbbf24"
+          statusLabel={connected ? "Phone ready" : "Waiting for phone"}
+          statusTone={connected ? "success" : "info"}
+          backLabel="Racing modes"
+          onBack={leavePractice}
+          actions={
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleExit}
+              className="border-white/20 bg-black/30 text-white/75 hover:bg-white/10 hover:text-white"
+            >
+              All Games
+            </Button>
+          }
+        >
+          <div className="grid flex-1 gap-4 lg:grid-cols-[0.85fr_1.25fr]">
+            <aside className="flex flex-col items-center justify-center rounded-3xl border border-amber-400/25 bg-black/45 p-5 text-center backdrop-blur-xl">
+              <div className="flex w-full items-center justify-between gap-2">
+                <div className="font-mono text-[9px] uppercase tracking-[0.24em] text-amber-300/70">
                   Player 1
                 </div>
-                <div className="text-lg font-bold text-white">Your car</div>
+                <Badge variant={connected ? "success" : "warning"}>
+                  {connected ? "Phone connected" : "Waiting for phone"}
+                </Badge>
               </div>
-              <Badge variant={connected ? "success" : "warning"}>
-                {connected
-                  ? "Phone connected"
-                  : "Waiting for phone"}
-              </Badge>
-            </div>
-
-            <div className="mt-4 flex flex-col items-center gap-3">
-              {practiceQr ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={practiceQr}
-                  alt="QR code for the phone steering wheel"
-                  className="h-52 w-52 rounded-xl border border-white/20 bg-white p-2 shadow-2xl"
-                />
-              ) : (
-                <div className="flex h-52 w-52 items-center justify-center rounded-xl border border-dashed border-white/20 bg-black/30 text-center font-mono text-[10px] uppercase tracking-[0.2em] text-white/40">
-                  {code ? "Building QR…" : "Creating room…"}
-                </div>
+              <div className="mt-4 flex h-52 w-52 items-center justify-center rounded-2xl border border-white/20 bg-white p-2 shadow-2xl">
+                {practiceQr ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={practiceQr}
+                    alt="QR code for the phone steering wheel"
+                    className="h-full w-full rounded-xl"
+                  />
+                ) : (
+                  <span className="px-3 text-center font-mono text-[9px] uppercase tracking-[0.16em] text-[#05070f]/50">
+                    {code ? "Building QR…" : "Creating room…"}
+                  </span>
+                )}
+              </div>
+              <div className="mt-4 font-mono text-[9px] uppercase tracking-[0.22em] text-white/35">
+                Controller code
+              </div>
+              <div className="font-mono text-3xl font-black tracking-[0.24em] text-white">
+                {code ?? "—"}
+              </div>
+              <p className="mt-3 max-w-xs text-[11px] leading-relaxed text-white/45">
+                Put the phone and this screen on the same Wi-Fi. Scan once, hold
+                the phone sideways, and steer with tilt.
+              </p>
+              {(qrError || practiceError) && (
+                <p className="mt-3 text-[11px] text-rose-300">
+                  {qrError ?? practiceError}
+                </p>
               )}
-              <div className="text-center">
-                <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/40">
-                  Room code
+            </aside>
+
+            <div className="flex min-h-0 flex-col gap-3">
+              <div className="rounded-3xl border border-white/12 bg-black/35 p-4 backdrop-blur-xl">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[9px] uppercase tracking-[0.24em] text-white/40">
+                    Race summary
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSettingsOpen(true)}
+                    className="font-mono text-[9px] uppercase tracking-[0.16em] text-cyan-300 transition hover:text-cyan-200"
+                  >
+                    Edit →
+                  </button>
                 </div>
-                <div className="font-mono text-2xl font-black tracking-[0.28em] text-white">
-                  {code ?? "—"}
+                <div className="mt-3 grid grid-cols-2 gap-2 text-[10px] sm:grid-cols-4">
+                  {[
+                    ["Track", practiceTrack],
+                    [
+                      "Format",
+                      activeTrack.sprint ? "Sprint" : `${raceLaps} laps`,
+                    ],
+                    ["Your car", resolveRaceCar(selectedCarW).name],
+                    ["AI car", resolveRaceCar(selectedCarB).name],
+                  ].map(([label, value]) => (
+                    <div
+                      key={label}
+                      className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5"
+                    >
+                      <div className="font-mono text-[8px] uppercase tracking-[0.16em] text-white/30">
+                        {label}
+                      </div>
+                      <div className="mt-1 truncate font-bold text-white/80">
+                        {value}
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
-            </div>
-          </div>
 
-          {qrError && (
-            <p className="mt-3 text-center text-xs text-rose-300">{qrError}</p>
-          )}
-          {practiceError && (
-            <div className="mt-3 text-center text-xs text-rose-300">
-              {practiceError}
-              <button
-                type="button"
-                className="ml-2 underline decoration-dotted"
-                onClick={() => {
-                  practiceCreatedRef.current = true;
-                  practiceWs.createRoom("Wheel 1");
-                  practiceRelay.reset();
-                }}
-              >
-                Retry room
-              </button>
-            </div>
-          )}
+              <div className="rounded-3xl border border-white/12 bg-black/40 p-4 backdrop-blur-xl">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-sm font-black text-white">Start solo</div>
+                    <p className="mt-1 font-mono text-[9px] uppercase tracking-[0.16em] text-white/35">
+                      {connected
+                        ? "Phone connected — ready to race"
+                        : "Connect a phone, or start with the keyboard"}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      variant="accent"
+                      disabled={!connected}
+                      onClick={beginPracticeRace}
+                      className="h-12 min-w-40 rounded-xl text-xs font-black uppercase tracking-[0.16em]"
+                    >
+                      Start race
+                    </Button>
+                    <Button
+                      variant="outline"
+                      onClick={beginPracticeRace}
+                      className="h-12 rounded-xl"
+                    >
+                      Keyboard only
+                    </Button>
+                  </div>
+                </div>
+              </div>
 
-          <TrackAndEnvPicker
-            trackId={selectedTrack}
-            envId={selectedEnv}
-            carW={selectedCarW}
-            carB={selectedCarB}
-            laps={selectedLaps}
-            onTrackChange={setSelectedTrack}
-            onEnvChange={setSelectedEnv}
-            onCarWChange={setSelectedCarW}
-            onCarBChange={setSelectedCarB}
-            onLapsChange={setSelectedLaps}
-            onOpenShowroom={() => setScreen("garage")}
-            carWLabel="Your Car"
-            carBLabel="AI Rival Car"
-            compact
-          />
-
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
-            <Button
-              variant="accent"
-              disabled={!connected}
-              onClick={beginPracticeRace}
-              className="min-w-44"
-            >
-              Start race
-            </Button>
-            <Button variant="outline" onClick={beginPracticeRace}>
-              Start with keyboard only
-            </Button>
-          </div>
-          <p className="mt-3 text-center font-mono text-[10px] uppercase tracking-[0.2em] text-white/35">
-            {connected
-              ? "Phone connected — ready to race"
-              : "Start becomes available when your phone connects"}
-          </p>
-
-          <div className="mx-auto mt-4 flex max-w-xl flex-col items-center gap-1">
-            <label className="flex w-full items-center gap-2 rounded-lg border border-white/10 bg-black/30 px-3 py-2">
-              <span className="shrink-0 font-mono text-[9px] uppercase tracking-[0.18em] text-white/35">
-                Controller host
-              </span>
-              <input
-                value={originDraft}
-                onChange={(event) => setOriginDraft(event.target.value)}
-                onBlur={() => {
-                  const next = originDraft.trim().replace(/\/+$/, "");
-                  if (next) setHostOrigin(next);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
+              <label className="flex items-center gap-2 rounded-xl border border-white/10 bg-black/30 px-3 py-2">
+                <span className="shrink-0 font-mono text-[9px] uppercase tracking-[0.18em] text-white/35">
+                  Controller host
+                </span>
+                <input
+                  value={originDraft}
+                  onChange={(event) => setOriginDraft(event.target.value)}
+                  onBlur={() => {
                     const next = originDraft.trim().replace(/\/+$/, "");
                     if (next) setHostOrigin(next);
-                  }
-                }}
-                spellCheck={false}
-                className="min-w-0 flex-1 bg-transparent text-right font-mono text-[10px] text-white/60 outline-none"
-                aria-label="Controller host URL"
-              />
-            </label>
-            <p className="text-center font-mono text-[9px] uppercase tracking-[0.16em] text-white/25">
-              Wrong address? Use your Mac&apos;s LAN IP, then scan again.
-            </p>
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      const next = originDraft.trim().replace(/\/+$/, "");
+                      if (next) setHostOrigin(next);
+                    }
+                  }}
+                  spellCheck={false}
+                  className="min-w-0 flex-1 bg-transparent text-right font-mono text-[10px] text-white/55 outline-none"
+                  aria-label="Controller host URL"
+                />
+              </label>
+            </div>
           </div>
-        </div>
-      </div>
+        </RaceConsoleFrame>
+        {raceSetupOverlay}
+      </>
     );
   }
 
   if (screen === "split") {
+    const splitTrack =
+      RACE_TRACK_LIST.find((track) => track.id === selectedTrack)?.name ??
+      selectedTrack;
     return (
-      <div className="min-h-full sentio-bg px-4 py-6 text-zinc-100 light:text-foreground sm:px-8">
-        <div className="mx-auto max-w-5xl">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" onClick={handleExit}>
-                ← All Games
-              </Button>
-              <Button variant="ghost" size="sm" onClick={leaveSplit}>
-                Modes
-              </Button>
-            </div>
-            <Badge variant="accent" className="font-mono text-[10px]">
-              Split screen · 2 QR wheels
-            </Badge>
-          </div>
-
-          <div className="mt-6 text-center">
-            <p className="font-mono text-[10px] uppercase tracking-[0.35em] text-cyan-300/70">
-              Two phones · one screen
-            </p>
-            <h1 className="mt-2 text-4xl font-black tracking-tight text-white lg:text-5xl light:text-stone-900">
-              Scan to drive
-            </h1>
-            <p className="mx-auto mt-3 max-w-2xl text-sm leading-relaxed text-white/55 light:text-stone-600">
-              Each phone becomes a steering wheel with gas and brake. Both
-              devices must be on the same Wi-Fi as this screen. You can also
-              start with the keyboard — W/S/A/D for P1, arrow keys for P2.
-            </p>
-          </div>
-
-          <div className="mt-6 grid gap-4 md:grid-cols-2">
+      <>
+        <RaceConsoleFrame
+          eyebrow="Local · Split screen"
+          title="Split Screen"
+          subtitle="Two phones, two views on this screen. Scan a personal wheel QR for each driver, or start with the keyboard."
+          accent="#22d3ee"
+          statusLabel={`${splitA.peerConnected ? "P1 ready" : "P1 waiting"} · ${splitB.peerConnected ? "P2 ready" : "P2 waiting"}`}
+          statusTone={splitReady ? "success" : "info"}
+          backLabel="Racing modes"
+          onBack={leaveSplit}
+          actions={
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleExit}
+              className="border-white/20 bg-black/30 text-white/75 hover:bg-white/10 hover:text-white"
+            >
+              All Games
+            </Button>
+          }
+        >
+          <div className="grid flex-1 gap-4 md:grid-cols-2">
             {(["w", "b"] as const).map((side) => {
               const hook = side === "w" ? splitA : splitB;
               const connected = hook.peerConnected;
@@ -1895,139 +2047,168 @@ export default function RacingPage({
               return (
                 <div
                   key={side}
-                  className={`rounded-2xl border p-4 ${
+                  className={`flex flex-col items-center rounded-3xl border p-5 backdrop-blur-xl ${
                     connected
                       ? side === "w"
-                        ? "border-cyan-400/50 bg-cyan-400/5"
-                        : "border-rose-400/50 bg-rose-400/5"
-                      : "border-white/12 bg-white/[0.03]"
+                        ? "border-cyan-400/45 bg-cyan-400/[0.07]"
+                        : "border-rose-400/45 bg-rose-400/[0.07]"
+                      : "border-white/12 bg-black/35"
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex w-full items-center justify-between gap-2">
                     <div>
                       <div className="font-mono text-[10px] uppercase tracking-[0.24em] text-white/45">
                         {side === "w" ? "Player 1" : "Player 2"}
                       </div>
-                      <div className="text-lg font-bold text-white">
+                      <div
+                        className={`text-lg font-black ${
+                          side === "w" ? "text-cyan-300" : "text-rose-300"
+                        }`}
+                      >
                         {side === "w" ? "Cyan car" : "Rose car"}
                       </div>
                     </div>
                     <Badge variant={connected ? "success" : "warning"}>
-                      {connected ? hook.peerName ?? "Connected" : "Waiting for phone"}
+                      {connected
+                        ? (hook.peerName ?? "Connected")
+                        : "Waiting for phone"}
                     </Badge>
                   </div>
 
-                  <div className="mt-4 flex flex-col items-center gap-3">
+                  <div className="mt-5 flex h-52 w-52 items-center justify-center rounded-2xl border border-white/20 bg-white p-2 shadow-2xl">
                     {qr ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
                         src={qr}
                         alt={`QR code for Player ${side === "w" ? 1 : 2}`}
-                        className="h-52 w-52 rounded-xl border border-white/20 bg-white p-2 shadow-2xl"
+                        className="h-full w-full rounded-xl"
                       />
                     ) : (
-                      <div className="flex h-52 w-52 items-center justify-center rounded-xl border border-dashed border-white/20 bg-black/30 text-center font-mono text-[10px] uppercase tracking-[0.2em] text-white/40">
+                      <span className="px-3 text-center font-mono text-[9px] uppercase tracking-[0.16em] text-[#05070f]/50">
                         {code ? "Building QR…" : "Creating room…"}
-                      </div>
+                      </span>
                     )}
-                    <div className="text-center">
-                      <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/40">
-                        Room code
-                      </div>
-                      <div className="font-mono text-2xl font-black tracking-[0.28em] text-white">
-                        {code ?? "—"}
-                      </div>
-                    </div>
+                  </div>
+                  <div className="mt-4 font-mono text-[9px] uppercase tracking-[0.22em] text-white/35">
+                    Controller code
+                  </div>
+                  <div className="font-mono text-3xl font-black tracking-[0.24em] text-white">
+                    {code ?? "—"}
                   </div>
                 </div>
               );
             })}
           </div>
 
-          {qrError && (
-            <p className="mt-3 text-center text-xs text-rose-300">{qrError}</p>
-          )}
-          {(splitA.error || splitB.error) && (
+          {(qrError || splitA.error || splitB.error) && (
             <div className="mt-3 text-center text-xs text-rose-300">
-              {splitA.error ?? splitB.error}
-              <button
-                type="button"
-                className="ml-2 underline decoration-dotted"
-                onClick={() => {
-                  splitCreatedRef.current = true;
-                  splitA.createRoom("Wheel 1");
-                  splitB.createRoom("Wheel 2");
-                }}
-              >
-                Retry rooms
-              </button>
+              {qrError ?? splitA.error ?? splitB.error}
+              {(splitA.error || splitB.error) && (
+                <button
+                  type="button"
+                  className="ml-2 underline decoration-dotted"
+                  onClick={() => {
+                    splitCreatedRef.current = true;
+                    splitA.createRoom("Wheel 1");
+                    splitB.createRoom("Wheel 2");
+                  }}
+                >
+                  Retry rooms
+                </button>
+              )}
             </div>
           )}
 
-          <TrackAndEnvPicker
-            trackId={selectedTrack}
-            envId={selectedEnv}
-            carW={selectedCarW}
-            carB={selectedCarB}
-            laps={selectedLaps}
-            onTrackChange={setSelectedTrack}
-            onEnvChange={setSelectedEnv}
-            onCarWChange={setSelectedCarW}
-            onCarBChange={setSelectedCarB}
-            onLapsChange={setSelectedLaps}
-            onOpenShowroom={() => setScreen("garage")}
-            carWLabel="Player 1 Car"
-            carBLabel="Player 2 Car"
-            compact
-          />
+          <div className="mt-4 grid gap-3 lg:grid-cols-[1fr_auto]">
+            <div className="rounded-3xl border border-white/12 bg-black/35 p-4 backdrop-blur-xl">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[9px] uppercase tracking-[0.24em] text-white/40">
+                  Race summary
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  className="font-mono text-[9px] uppercase tracking-[0.16em] text-cyan-300 transition hover:text-cyan-200"
+                >
+                  Edit →
+                </button>
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-2 text-[10px] sm:grid-cols-4">
+                {[
+                  ["Track", splitTrack],
+                  [
+                    "Format",
+                    activeTrack.sprint ? "Sprint" : `${raceLaps} laps`,
+                  ],
+                  ["P1 car", resolveRaceCar(selectedCarW).name],
+                  ["P2 car", resolveRaceCar(selectedCarB).name],
+                ].map(([label, value]) => (
+                  <div
+                    key={label}
+                    className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5"
+                  >
+                    <div className="font-mono text-[8px] uppercase tracking-[0.16em] text-white/30">
+                      {label}
+                    </div>
+                    <div className="mt-1 truncate font-bold text-white/80">
+                      {value}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
 
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
-            <Button
-              variant="accent"
-              disabled={!splitReady}
-              onClick={beginSplitRace}
-              className="min-w-44"
-            >
-              Start race
-            </Button>
-            <Button variant="outline" onClick={beginSplitRace}>
-              Start with keyboard only
-            </Button>
+            <div className="flex min-w-64 flex-col justify-center rounded-3xl border border-white/12 bg-black/40 p-4 backdrop-blur-xl">
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="accent"
+                  disabled={!splitReady}
+                  onClick={beginSplitRace}
+                  className="h-12 flex-1 rounded-xl text-xs font-black uppercase tracking-[0.16em]"
+                >
+                  Start race
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={beginSplitRace}
+                  className="h-12 rounded-xl"
+                >
+                  Keyboard
+                </Button>
+              </div>
+              <p className="mt-2 text-center font-mono text-[9px] uppercase tracking-[0.14em] text-white/35">
+                {splitReady
+                  ? "Both wheels connected — ready to race"
+                  : "Start unlocks when both phones connect"}
+              </p>
+            </div>
           </div>
-          <p className="mt-3 text-center font-mono text-[10px] uppercase tracking-[0.2em] text-white/35">
-            {splitReady
-              ? "Both wheels connected — ready to race"
-              : "Start becomes available when both phones connect"}
-          </p>
-          <div className="mx-auto mt-4 flex max-w-xl flex-col items-center gap-1">
-            <label className="flex w-full items-center gap-2 rounded-lg border border-white/10 bg-black/30 px-3 py-2">
-              <span className="shrink-0 font-mono text-[9px] uppercase tracking-[0.18em] text-white/35">
-                Controller host
-              </span>
-              <input
-                value={originDraft}
-                onChange={(event) => setOriginDraft(event.target.value)}
-                onBlur={() => {
+
+          <label className="mt-3 flex items-center gap-2 rounded-xl border border-white/10 bg-black/30 px-3 py-2">
+            <span className="shrink-0 font-mono text-[9px] uppercase tracking-[0.18em] text-white/35">
+              Controller host
+            </span>
+            <input
+              value={originDraft}
+              onChange={(event) => setOriginDraft(event.target.value)}
+              onBlur={() => {
+                const next = originDraft.trim().replace(/\/+$/, "");
+                if (next) setHostOrigin(next);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
                   const next = originDraft.trim().replace(/\/+$/, "");
                   if (next) setHostOrigin(next);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    const next = originDraft.trim().replace(/\/+$/, "");
-                    if (next) setHostOrigin(next);
-                  }
-                }}
-                spellCheck={false}
-                className="min-w-0 flex-1 bg-transparent text-right font-mono text-[10px] text-white/60 outline-none"
-                aria-label="Controller host URL"
-              />
-            </label>
-            <p className="text-center font-mono text-[9px] uppercase tracking-[0.16em] text-white/25">
-              Wrong address? Use your Mac&apos;s LAN IP, then scan again.
-            </p>
-          </div>
-        </div>
-      </div>
+                }
+              }}
+              spellCheck={false}
+              className="min-w-0 flex-1 bg-transparent text-right font-mono text-[10px] text-white/55 outline-none"
+              aria-label="Controller host URL"
+            />
+          </label>
+        </RaceConsoleFrame>
+        {raceSetupOverlay}
+      </>
     );
   }
 
@@ -2036,168 +2217,238 @@ export default function RacingPage({
       <SixRacePage
         trackId={selectedTrack}
         envId={selectedEnv}
-        targetLaps={selectedLaps}
+        targetLaps={raceLaps}
         onExit={() => setScreen("menu")}
       />
     );
   }
 
-  return (
-    <div className="relative min-h-full overflow-hidden sentio-bg px-4 py-8 text-zinc-100 sm:px-8 light:text-foreground">
-      <div
-        className="pointer-events-none absolute inset-0 bg-cover bg-center opacity-20"
-        style={{ backgroundImage: "url(/minigames/racing.svg)" }}
-      />
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_20%_20%,rgba(34,211,238,0.12),transparent_40%),linear-gradient(90deg,rgba(5,7,15,0.96),rgba(5,7,15,0.55))]" />
+  const focusedMode =
+    RACE_MODE_TILES.find((mode) => mode.id === modeFocus) ??
+    RACE_MODE_TILES[1];
+  const trackMeta =
+    RACE_TRACK_LIST.find((track) => track.id === selectedTrack) ??
+    RACE_TRACK_LIST[0];
+  const playerCar = resolveRaceCar(selectedCarW);
+  const rivalCar = resolveRaceCar(selectedCarB);
 
-      <div className="relative mx-auto max-w-4xl">
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" onClick={onExit}>
-            ← All Games
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              playUiClick();
-              setScreen("garage");
-            }}
-          >
-            ← 3D Car Showroom
-          </Button>
-        </div>
-        <div className="mt-5 flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <p className="font-mono text-[10px] uppercase tracking-[0.35em] text-cyan-300/70">
-              1v1 · Arcade racing
-            </p>
-            <h1 className="mt-2 text-5xl font-black tracking-tight text-white lg:text-6xl light:text-stone-900">
-              Neon Grand Prix
-            </h1>
-            <p className="mt-3 max-w-2xl text-sm leading-relaxed text-white/60 light:text-stone-600">
-              {selectedLaps} laps around expanded high-speed circuits, two
-              cars, one checkered flag. Drive with a phone steering wheel on
-              split screen, race a friend on two devices, or take on the AI.
-              The host owns the physics.
-            </p>
-            <div className="mt-4 flex flex-wrap items-center gap-2">
-              <Button variant="accent" size="sm" onClick={startJoin}>
-                🔑 Join room
-              </Button>
-              <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-white/35">
-                2-player or 6-player code
-              </span>
+  return (
+    <>
+      <RaceConsoleFrame
+        eyebrow="Racing modes"
+        title="Neon Grand Prix"
+        subtitle="Pick a mode, tune the race, and go. Phone wheels become steering wheels with tilt, brake, and gas."
+        accent={focusedMode.accent}
+        statusLabel={`${trackMeta.name} · ${trackMeta.sprint ? "Sprint" : `${raceLaps} laps`}`}
+        backLabel="All Games"
+        onBack={onExit}
+        secondaryBackLabel="3D Showroom"
+        onSecondaryBack={() => {
+          playUiClick();
+          setScreen("garage");
+        }}
+        actions={
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                playUiClick();
+                setSettingsOpen(true);
+              }}
+              className="border-white/20 bg-black/30 text-white/75 hover:bg-white/10 hover:text-white"
+            >
+              ⚙ Race setup
+            </Button>
+            <Button variant="accent" size="sm" onClick={startJoin}>
+              🔑 Join room
+            </Button>
+          </>
+        }
+      >
+        <div className="grid flex-1 gap-4 lg:grid-cols-[1.55fr_0.9fr]">
+          <div className="flex min-h-0 flex-col">
+            <div className="grid flex-1 gap-3 sm:grid-cols-2">
+              {RACE_MODE_TILES.map((mode) => {
+                const active = mode.id === modeFocus;
+                return (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      if (active) {
+                        startMode(mode.id);
+                        return;
+                      }
+                      playUiClick();
+                      setModeFocus(mode.id);
+                    }}
+                    onDoubleClick={() => startMode(mode.id)}
+                    className={`group relative flex min-h-[8.75rem] flex-col overflow-hidden rounded-3xl border p-5 text-left transition-all duration-300 ${
+                      active
+                        ? "scale-[1.01] border-white/50 shadow-[0_24px_60px_rgba(0,0,0,0.5)]"
+                        : "border-white/12 bg-black/30 opacity-75 hover:-translate-y-0.5 hover:border-white/25 hover:opacity-100"
+                    }`}
+                    style={
+                      active
+                        ? {
+                            borderColor: `${mode.accent}99`,
+                            background: `linear-gradient(135deg, ${mode.accent}26, rgba(3,5,12,0.55))`,
+                          }
+                        : undefined
+                    }
+                  >
+                    <div
+                      className="pointer-events-none absolute -right-8 -top-8 h-24 w-24 rounded-full blur-2xl transition-opacity"
+                      style={{
+                        backgroundColor: mode.accent,
+                        opacity: active ? 0.24 : 0.08,
+                      }}
+                    />
+                    <div className="relative flex items-center justify-between">
+                      <span className="text-3xl">{mode.icon}</span>
+                      <span
+                        className="rounded-full border px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.18em]"
+                        style={{
+                          borderColor: `${mode.accent}55`,
+                          color: active ? mode.accent : "rgba(255,255,255,0.45)",
+                          backgroundColor: active
+                            ? `${mode.accent}18`
+                            : "rgba(255,255,255,0.04)",
+                        }}
+                      >
+                        {mode.tag}
+                      </span>
+                    </div>
+                    <div className="relative mt-5">
+                      <div className="text-xl font-black tracking-tight text-white">
+                        {mode.title}
+                      </div>
+                      <p className="mt-1 text-[11px] leading-relaxed text-white/50">
+                        {mode.description}
+                      </p>
+                    </div>
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -bottom-4 right-2 text-8xl opacity-[0.055]"
+                    >
+                      {mode.icon}
+                    </span>
+                    {active && (
+                      <span
+                        className="absolute bottom-4 right-4 rounded-full px-2 py-0.5 font-mono text-[8px] font-bold uppercase tracking-[0.16em] text-[#041016]"
+                        style={{ backgroundColor: mode.accent }}
+                      >
+                        Selected
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mt-4 rounded-3xl border border-white/12 bg-black/40 p-4 backdrop-blur-xl">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div
+                    className="font-mono text-[9px] uppercase tracking-[0.24em]"
+                    style={{ color: focusedMode.accent }}
+                  >
+                    Selected mode
+                  </div>
+                  <div className="mt-1 truncate text-lg font-black tracking-tight text-white">
+                    {focusedMode.title}
+                  </div>
+                  <p className="mt-1 max-w-xl text-[11px] leading-relaxed text-white/45">
+                    {RACE_MODE_NOTES[focusedMode.id]}
+                  </p>
+                </div>
+                <Button
+                  variant="accent"
+                  onClick={() => startMode(focusedMode.id)}
+                  className="h-12 min-w-40 rounded-xl text-xs font-black uppercase tracking-[0.18em]"
+                >
+                  Start mode
+                </Button>
+              </div>
             </div>
           </div>
-          <Badge variant="accent" className="font-mono text-[10px]">
-            {selectedLaps} laps · 2 players
-          </Badge>
+
+          <aside className="hidden min-h-0 flex-col gap-3 lg:flex">
+            <div
+              className="relative min-h-44 flex-1 overflow-hidden rounded-3xl border border-white/12 bg-cover bg-center shadow-[0_24px_60px_rgba(0,0,0,0.45)]"
+              style={{ backgroundImage: "url(/minigames/racing.svg)" }}
+            >
+              <div className="absolute inset-0 bg-[linear-gradient(0deg,rgba(3,5,12,0.96),rgba(3,5,12,0.1)_70%)]" />
+              <div className="absolute inset-x-0 bottom-0 p-4">
+                <div className="font-mono text-[9px] uppercase tracking-[0.24em] text-cyan-300/70">
+                  Current race
+                </div>
+                <div className="mt-1 text-2xl font-black tracking-tight text-white">
+                  {trackMeta.name}
+                </div>
+                <div className="mt-1 flex flex-wrap gap-1.5 font-mono text-[9px] uppercase tracking-[0.14em] text-white/50">
+                  <span className="rounded-full border border-white/15 bg-black/30 px-2 py-0.5">
+                    {trackMeta.difficulty}
+                  </span>
+                  <span className="rounded-full border border-white/15 bg-black/30 px-2 py-0.5">
+                    {activeTrack.sprint ? "Sprint" : `${raceLaps} laps`}
+                  </span>
+                  <span className="rounded-full border border-white/15 bg-black/30 px-2 py-0.5">
+                    {playerCar.name}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-3xl border border-white/12 bg-black/35 p-4 backdrop-blur-xl">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[9px] uppercase tracking-[0.24em] text-white/40">
+                  Race setup
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  className="font-mono text-[9px] uppercase tracking-[0.16em] text-cyan-300 transition hover:text-cyan-200"
+                >
+                  Edit →
+                </button>
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-2 text-[10px]">
+                <div className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
+                  <div className="font-mono text-[8px] uppercase tracking-[0.16em] text-white/30">
+                    Your car
+                  </div>
+                  <div className="mt-1 truncate font-bold text-white/80">
+                    {playerCar.name}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
+                  <div className="font-mono text-[8px] uppercase tracking-[0.16em] text-white/30">
+                    Rival / AI
+                  </div>
+                  <div className="mt-1 truncate font-bold text-white/80">
+                    {rivalCar.name}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-4 text-[11px] leading-relaxed text-white/45">
+              <div className="font-mono text-[9px] uppercase tracking-[0.22em] text-white/35">
+                Controls
+              </div>
+              <p className="mt-1.5">
+                W / ↑ accelerate · S / ↓ brake · A D / ← → steer. On the phone
+                wheel, drag the rim and hold GAS/BRAKE.
+              </p>
+            </div>
+          </aside>
         </div>
+      </RaceConsoleFrame>
 
-        <TrackAndEnvPicker
-          trackId={selectedTrack}
-          envId={selectedEnv}
-          carW={selectedCarW}
-          carB={selectedCarB}
-          laps={selectedLaps}
-          onTrackChange={setSelectedTrack}
-          onEnvChange={setSelectedEnv}
-          onCarWChange={setSelectedCarW}
-          onCarBChange={setSelectedCarB}
-          onLapsChange={setSelectedLaps}
-          onOpenShowroom={() => setScreen("garage")}
-          carWLabel="Your Car (P1)"
-          carBLabel="P2 / AI Car"
-        />
-
-        <div className="mt-6 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-          <button
-            type="button"
-            onClick={startSplit}
-            className="group rounded-2xl border border-cyan-400/30 bg-cyan-400/[0.07] p-5 text-left transition hover:-translate-y-0.5 hover:border-cyan-300/60 hover:bg-cyan-400/10"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-3xl">📱</span>
-              <span className="rounded-full border border-cyan-300/25 px-2 py-0.5 text-[9px] uppercase tracking-[0.18em] text-cyan-200">
-                Local
-              </span>
-            </div>
-            <div className="mt-4 text-lg font-bold text-white">
-              Split Screen + QR Wheels
-            </div>
-            <p className="mt-1.5 text-xs leading-relaxed text-white/55">
-              Two phone steering wheels, two camera views on this screen. Scan
-              one QR with each phone.
-            </p>
-          </button>
-
-          <button
-            type="button"
-            onClick={startSix}
-            className="group rounded-2xl border border-emerald-400/30 bg-emerald-400/[0.06] p-5 text-left transition hover:-translate-y-0.5 hover:border-emerald-300/60 hover:bg-emerald-400/10"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-3xl">🏁</span>
-              <span className="rounded-full border border-emerald-300/25 px-2 py-0.5 text-[9px] uppercase tracking-[0.18em] text-emerald-200">
-                6P Party
-              </span>
-            </div>
-            <div className="mt-4 text-lg font-bold text-white">
-              Six-Player Grid
-            </div>
-            <p className="mt-1.5 text-xs leading-relaxed text-white/55">
-              Six phones, six views on this screen. Scan, enable gyro, tap Ready
-              — empty seats are filled by the AI.
-            </p>
-          </button>
-
-          <button
-            type="button"
-            onClick={startOnline}
-            className="group rounded-2xl border border-rose-400/30 bg-rose-400/[0.06] p-5 text-left transition hover:-translate-y-0.5 hover:border-rose-300/60 hover:bg-rose-400/10"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-3xl">🌐</span>
-              <span className="rounded-full border border-rose-300/25 px-2 py-0.5 text-[9px] uppercase tracking-[0.18em] text-rose-200">
-                Online
-              </span>
-            </div>
-            <div className="mt-4 text-lg font-bold text-white">
-              Host 2P Online
-            </div>
-            <p className="mt-1.5 text-xs leading-relaxed text-white/55">
-              Create a room and share the code. Both drivers then scan a
-              personal wheel QR, calibrate gyro, and ready up before the start.
-            </p>
-          </button>
-
-          <button
-            type="button"
-            onClick={startPractice}
-            className="group rounded-2xl border border-white/12 bg-white/[0.03] p-5 text-left transition hover:-translate-y-0.5 hover:border-amber-300/40 hover:bg-amber-400/[0.06]"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-3xl">🤖</span>
-              <span className="rounded-full border border-white/15 px-2 py-0.5 text-[9px] uppercase tracking-[0.18em] text-white/50">
-                Solo
-              </span>
-            </div>
-            <div className="mt-4 text-lg font-bold text-white">
-              Practice vs AI
-            </div>
-            <p className="mt-1.5 text-xs leading-relaxed text-white/55">
-              Learn the racing line against a clean AI driver. Scan a QR to
-              steer from your phone, or use W/S/A/D and the arrow keys.
-            </p>
-          </button>
-        </div>
-
-        <div className="mt-6 rounded-xl border border-white/10 bg-black/30 p-4 text-xs leading-relaxed text-white/45">
-          <span className="font-semibold text-white/65">Controls:</span> W or ↑
-          accelerates, S or ↓ brakes, A/D or ←/→ steer. On the phone wheel,
-          drag the rim to steer and hold GAS/BRAKE with your other thumb.
-        </div>
-      </div>
+      {raceSetupOverlay}
 
       <MultiplayerLobby
         open={lobbyOpen}
@@ -2214,6 +2465,6 @@ export default function RacingPage({
         onLeave={closeLobby}
         onClose={closeLobby}
       />
-    </div>
+    </>
   );
 }

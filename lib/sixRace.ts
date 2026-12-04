@@ -8,6 +8,7 @@ import {
   DEFAULT_RACE_TRACK,
   RACE_MAX_SPEED,
   RACE_START_ANGLE,
+  RACE_TRACKS,
   createRaceCar,
   resolveCarCollision,
   stepRaceCar,
@@ -47,12 +48,13 @@ function seatGridPosition(
   seat: number,
   trackId: RaceTrackId,
 ): { x: number; z: number; angle: number; heading: number } {
-  const center = trackCenter(RACE_START_ANGLE, trackId);
-  const tangent = trackTangent(RACE_START_ANGLE, trackId);
+  const startAngle = RACE_TRACKS[trackId]?.startAngle ?? RACE_START_ANGLE;
+  const center = trackCenter(startAngle, trackId);
+  const tangent = trackTangent(startAngle, trackId);
   const nx = tangent.z;
   const nz = -tangent.x;
   const row = Math.floor(seat / 2);
-  const lateral = seat % 2 === 0 ? -7.5 : 7.5;
+  const lateral = (seat % 2 === 0 ? -1 : 1) * Math.min(7.5, RACE_TRACKS[trackId].wallLimit * 0.55);
   const back = row * 5.6;
   const x = center.x + nx * lateral - tangent.x * back;
   const z = center.z + nz * lateral - tangent.z * back;

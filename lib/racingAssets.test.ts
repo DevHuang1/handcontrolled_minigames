@@ -3,6 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { RACE_CAR_LIST } from "./racingCars";
 import { RACE_ENV_LIST } from "./racingEnvironments";
+import { IMPORTED_RACE_TRACKS } from "./racingImportedTracks";
 
 function publicFile(url: string): string {
   return path.join(process.cwd(), "public", url.replace(/^\//, ""));
@@ -27,6 +28,14 @@ describe("racing 3D assets", () => {
       expect(existsSync(file), `${env.id} map missing: ${env.mapUrl}`).toBe(
         true,
       );
+      expect(statSync(file).size).toBeGreaterThan(1024);
+    }
+  });
+
+  it("ships every imported sprint map", () => {
+    for (const track of Object.values(IMPORTED_RACE_TRACKS)) {
+      const file = publicFile(track.mapUrl);
+      expect(existsSync(file), `${track.id} map missing`).toBe(true);
       expect(statSync(file).size).toBeGreaterThan(1024);
     }
   });

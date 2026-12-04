@@ -190,6 +190,7 @@ describe("racing rules", () => {
 
   it("builds expanded, wider circuits", () => {
     for (const track of RACE_TRACK_LIST) {
+      if (track.sprint) continue;
       expect(track.halfWidth * 2).toBeGreaterThanOrEqual(56);
       expect(track.totalLength).toBeGreaterThan(900);
       expect(track.maxExtent).toBeGreaterThan(210);
@@ -211,6 +212,7 @@ describe("racing rules", () => {
 
   it("lets the AI complete a multi-lap race across every expanded circuit without pinching", () => {
     for (const track of RACE_TRACK_LIST) {
+      if (track.sprint) continue;
       expect(track.minCurvatureRadius).toBeGreaterThan(track.halfWidth + 0.5);
       expect(track.svgPath.startsWith("M")).toBe(true);
       const car = createRaceCar("b", track.id);

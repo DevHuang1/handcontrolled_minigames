@@ -6,6 +6,11 @@ import {
   isRaceCarId,
   type RaceCarId,
 } from "./racingCars";
+import {
+  IMPORTED_RACE_TRACKS,
+  type ImportedRaceTrackDef,
+  type ImportedRaceTrackId,
+} from "./racingImportedTracks";
 
 /**
  * Shared rules, track definitions, and arcade physics for 1v1 racing.
@@ -27,7 +32,8 @@ export type RaceTrackId =
   | "chicane-complex"
   | "switchback-canyon"
   | "apex-grand-prix"
-  | "titan-endurance";
+  | "titan-endurance"
+  | ImportedRaceTrackId;
 
 export type RaceControl = {
   steer: number;
@@ -122,10 +128,21 @@ export type RaceTrackMeta = {
   halfWidth: number;
   wallLimit: number;
   totalLength: number;
+  /** Actual race distance; equals totalLength except for sprint tracks. */
+  raceLength?: number;
   maxExtent: number;
   minCurvatureRadius: number;
   svgPath: string;
   miniMap: RaceMiniMapProjection;
+  /** Point-to-point NFS sprint. The engine still samples a closed loop. */
+  sprint?: boolean;
+  startAngle?: number;
+  finishAngle?: number;
+  mapUrl?: string;
+  mapScale?: number;
+  mapOffsetX?: number;
+  mapOffsetZ?: number;
+  envId?: RaceEnvId;
 };
 
 export type RaceMiniMapProjection = {
@@ -194,6 +211,7 @@ function evalClosedBSpline(
 
 function buildSvgPath(
   points: readonly [number, number][],
+  closed = true,
 ): { path: string; projection: RaceMiniMapProjection } {
   let minX = Infinity;
   let maxX = -Infinity;
@@ -217,31 +235,39 @@ function buildSvgPath(
     const py = (offsetY + (z - minZ) * scale).toFixed(1);
     commands.push(`${i === 0 ? "M" : "L"}${px} ${py}`);
   }
-  commands.push("Z");
+  if (!closed && (points.length - 1) % 4 !== 0) {
+    const [x, z] = points[points.length - 1];
+    const px = (offsetX + (x - minX) * scale).toFixed(1);
+    const py = (offsetY + (z - minZ) * scale).toFixed(1);
+    commands.push(`L${px} ${py}`);
+  }
+  if (closed) commands.push("Z");
   return {
     path: commands.join(" "),
     projection: { minX, minZ, scale, offsetX, offsetY },
   };
 }
 
-function compileTrack(spec: {
+type TrackCompileSpec = {
   id: RaceTrackId;
   name: string;
   tagline: string;
   difficulty: "Fast" | "Technical" | "Hardcore";
   halfWidth: number;
-  pointAt: (angle: number) => [number, number];
-}): CompiledTrack {
-  const rawPoints: [number, number][] = [];
-  for (let i = 0; i < TRACK_SAMPLES; i += 1) {
-    rawPoints.push(spec.pointAt((i / TRACK_SAMPLES) * TWO_PI));
-  }
+};
 
+function compileFromRawPoints(
+  spec: TrackCompileSpec,
+  rawPoints: readonly [number, number][],
+  svgPoints: readonly [number, number][],
+  closed: boolean,
+  extra: Partial<RaceTrackMeta> = {},
+): CompiledTrack {
   let cumulativeS = 0;
   let maxRadius = 0;
   const preliminary = rawPoints.map(([x, z], i) => {
-    const prev = rawPoints[(i - 1 + TRACK_SAMPLES) % TRACK_SAMPLES];
-    const next = rawPoints[(i + 1) % TRACK_SAMPLES];
+    const prev = rawPoints[(i - 1 + rawPoints.length) % rawPoints.length];
+    const next = rawPoints[(i + 1) % rawPoints.length];
     if (i > 0) {
       cumulativeS += Math.hypot(x - prev[0], z - prev[1]);
     }
@@ -263,15 +289,15 @@ function compileTrack(spec: {
     };
   });
 
-  const last = rawPoints[TRACK_SAMPLES - 1];
+  const last = rawPoints[rawPoints.length - 1];
   const first = rawPoints[0];
   const totalLength =
     cumulativeS + Math.hypot(first[0] - last[0], first[1] - last[1]);
 
   let minCurvatureRadius = Infinity;
   const samples: TrackSample[] = preliminary.map((item, i) => {
-    const prev = preliminary[(i - 1 + TRACK_SAMPLES) % TRACK_SAMPLES];
-    const next = preliminary[(i + 1) % TRACK_SAMPLES];
+    const prev = preliminary[(i - 1 + preliminary.length) % preliminary.length];
+    const next = preliminary[(i + 1) % preliminary.length];
     const ds =
       Math.hypot(item.x - prev.x, item.z - prev.z) +
       Math.hypot(next.x - item.x, next.z - item.z);
@@ -286,7 +312,7 @@ function compileTrack(spec: {
     return { ...item, curvature };
   });
 
-  const svg = buildSvgPath(rawPoints);
+  const svg = buildSvgPath(svgPoints, closed);
   return {
     id: spec.id,
     name: spec.name,
@@ -295,12 +321,84 @@ function compileTrack(spec: {
     halfWidth: spec.halfWidth,
     wallLimit: spec.halfWidth - RACE_CAR_HALF_WIDTH,
     totalLength,
+    raceLength: extra.raceLength ?? totalLength,
     maxExtent: maxRadius + spec.halfWidth,
     minCurvatureRadius,
     svgPath: svg.path,
     miniMap: svg.projection,
     samples,
+    ...extra,
   };
+}
+
+function compileTrack(spec: {
+  id: RaceTrackId;
+  name: string;
+  tagline: string;
+  difficulty: "Fast" | "Technical" | "Hardcore";
+  halfWidth: number;
+  pointAt: (angle: number) => [number, number];
+}): CompiledTrack {
+  const rawPoints: [number, number][] = [];
+  for (let i = 0; i < TRACK_SAMPLES; i += 1) {
+    rawPoints.push(spec.pointAt((i / TRACK_SAMPLES) * TWO_PI));
+  }
+  return compileFromRawPoints(spec, rawPoints, rawPoints, true);
+}
+
+function compileImportedTrack(
+  def: ImportedRaceTrackDef,
+): CompiledTrack {
+  // Imported sprint routes are authored as uniformly spaced points. Resample
+  // to the engine's fixed sample count so angle remains proportional to arc
+  // length along the full (hidden-return) loop.
+  const closedPoints = def.points as readonly [number, number][];
+  const rawPoints: [number, number][] = [];
+  const segments = closedPoints.length;
+  let cumulative = 0;
+  const distances: number[] = [0];
+  for (let i = 1; i <= segments; i += 1) {
+    const a = closedPoints[i - 1];
+    const b = closedPoints[i % segments];
+    cumulative += Math.hypot(b[0] - a[0], b[1] - a[1]);
+    distances.push(cumulative);
+  }
+  const loopLength = cumulative;
+  for (let i = 0; i < TRACK_SAMPLES; i += 1) {
+    const target = (i / TRACK_SAMPLES) * loopLength;
+    let low = 0;
+    let high = segments;
+    while (low + 1 < high) {
+      const mid = (low + high) >> 1;
+      if (distances[mid] <= target) low = mid;
+      else high = mid;
+    }
+    const a = closedPoints[low];
+    const b = closedPoints[(low + 1) % segments];
+    const span = distances[low + 1] - distances[low] || 1;
+    const frac = (target - distances[low]) / span;
+    rawPoints.push([
+      a[0] + (b[0] - a[0]) * frac,
+      a[1] + (b[1] - a[1]) * frac,
+    ]);
+  }
+  return compileFromRawPoints(
+    def,
+    rawPoints,
+    def.route as readonly [number, number][],
+    false,
+    {
+      sprint: true,
+      startAngle: def.startAngle,
+      finishAngle: def.finishAngle,
+      raceLength: def.raceLength,
+      mapUrl: def.mapUrl,
+      mapScale: def.mapScale,
+      mapOffsetX: def.mapOffsetX,
+      mapOffsetZ: def.mapOffsetZ,
+      envId: def.envId,
+    },
+  );
 }
 
 const SERPENT_POINTS = [
@@ -425,6 +523,13 @@ const TITAN_ENDURANCE_POINTS = [
   [510, -360],
 ] as const;
 
+const IMPORTED_COMPILED_TRACKS = Object.fromEntries(
+  Object.values(IMPORTED_RACE_TRACKS).map((def) => [
+    def.id,
+    compileImportedTrack(def),
+  ]),
+) as Record<ImportedRaceTrackId, CompiledTrack>;
+
 const COMPILED_TRACKS: Record<RaceTrackId, CompiledTrack> = {
   "neon-ring": compileTrack({
     id: "neon-ring",
@@ -474,15 +579,11 @@ const COMPILED_TRACKS: Record<RaceTrackId, CompiledTrack> = {
     halfWidth: RACE_TRACK_HALF_WIDTH,
     pointAt: (angle) => evalClosedBSpline(TITAN_ENDURANCE_POINTS, angle / TWO_PI),
   }),
+  ...IMPORTED_COMPILED_TRACKS,
 };
 
 export const RACE_TRACKS: Record<RaceTrackId, RaceTrackMeta> = {
-  "neon-ring": COMPILED_TRACKS["neon-ring"],
-  "serpent-gp": COMPILED_TRACKS["serpent-gp"],
-  "chicane-complex": COMPILED_TRACKS["chicane-complex"],
-  "switchback-canyon": COMPILED_TRACKS["switchback-canyon"],
-  "apex-grand-prix": COMPILED_TRACKS["apex-grand-prix"],
-  "titan-endurance": COMPILED_TRACKS["titan-endurance"],
+  ...COMPILED_TRACKS,
 };
 
 export const RACE_TRACK_LIST: RaceTrackMeta[] = Object.values(RACE_TRACKS);
@@ -692,7 +793,9 @@ export function createRaceCar(
   color: RaceColor,
   trackId: RaceTrackId = DEFAULT_RACE_TRACK,
 ): RaceCarState {
-  const sample = sampleTrackAt(RACE_START_ANGLE, trackId);
+  const track = getCompiledTrack(trackId);
+  const startAngle = track.startAngle ?? RACE_START_ANGLE;
+  const sample = sampleTrackAt(startAngle, trackId);
   const lateral = color === "w" ? RACE_CAR_GAP : -RACE_CAR_GAP;
   const x = sample.x + sample.nx * lateral;
   const z = sample.z + sample.nz * lateral;
@@ -701,9 +804,9 @@ export function createRaceCar(
     z,
     heading: sample.heading,
     speed: 0,
-    angle: RACE_START_ANGLE,
-    prevAngle: RACE_START_ANGLE,
-    startAngle: RACE_START_ANGLE,
+    angle: startAngle,
+    prevAngle: startAngle,
+    startAngle,
     laps: 0,
     progress: 0,
     finished: false,
@@ -832,6 +935,21 @@ export function stepRaceCar(
   car.angle += delta;
 
   const completed = car.angle - car.startAngle;
+  if (track.sprint) {
+    const finishAngle = track.finishAngle ?? Math.PI;
+    const raceSpan = Math.max(0.0001, finishAngle - car.startAngle);
+    car.laps = car.angle >= finishAngle ? 1 : 0;
+    car.progress = clamp(completed / raceSpan, 0, 0.9999);
+    if (car.angle >= finishAngle) {
+      car.angle = finishAngle;
+      car.laps = 1;
+      car.progress = 1;
+      car.finished = true;
+      car.finishAt = car.finishAt ?? performance.now();
+    }
+    return wallHit;
+  }
+
   car.laps = Math.max(0, Math.floor(completed / TWO_PI));
   const fraction = completed / TWO_PI - Math.floor(completed / TWO_PI);
   car.progress = car.laps + clamp(fraction, 0, 0.9999);
@@ -873,16 +991,27 @@ export function aiRaceControl(
   opponent?: RaceCarState,
 ): RaceControl {
   const track = getCompiledTrack(trackId);
+  const sprint = Boolean(track.sprint);
+  const raceLength = track.raceLength ?? track.totalLength;
+  const parameterSpan = sprint ? Math.PI : TWO_PI;
+  const finishAngle = track.finishAngle ?? Math.PI;
   const speed = Math.min(car.speed, maxSpeed);
-  const trackScale = clamp(track.totalLength / 520, 1, 2.9);
+  const trackScale = sprint
+    ? clamp(raceLength / 1400, 0.7, 1.2)
+    : clamp(track.totalLength / 520, 1, 2.9);
   const lookAheadMeters = (8 + speed * 0.45) * trackScale;
-  const lookAheadAngle = (lookAheadMeters / track.totalLength) * TWO_PI;
-  const curSample = sampleTrackAt(car.angle, trackId);
-  const nearSample = sampleTrackAt(car.angle + lookAheadAngle * 0.32, trackId);
-  const midSample = sampleTrackAt(car.angle + lookAheadAngle * 0.58, trackId);
-  const sample = sampleTrackAt(car.angle + lookAheadAngle, trackId);
-  const farSample = sampleTrackAt(car.angle + lookAheadAngle * 1.5, trackId);
-  const horizonSample = sampleTrackAt(car.angle + lookAheadAngle * 2.1, trackId);
+  const lookAheadAngle = (lookAheadMeters / raceLength) * parameterSpan;
+  const sampleAt = (angle: number) =>
+    sampleTrackAt(
+      sprint ? Math.min(angle, finishAngle - 0.0001) : angle,
+      trackId,
+    );
+  const curSample = sampleAt(car.angle);
+  const nearSample = sampleAt(car.angle + lookAheadAngle * 0.32);
+  const midSample = sampleAt(car.angle + lookAheadAngle * 0.58);
+  const sample = sampleAt(car.angle + lookAheadAngle);
+  const farSample = sampleAt(car.angle + lookAheadAngle * 1.5);
+  const horizonSample = sampleAt(car.angle + lookAheadAngle * 2.1);
 
   // Dive toward the true inside apex on widened tracks while opening the exit line.
   const apexCurvature = sample.curvature * 0.58 + farSample.curvature * 0.42;
@@ -921,8 +1050,9 @@ export function aiRaceControl(
       Math.abs(lateralDist) < track.halfWidth * 0.34
     ) {
       const oppAngle =
-        car.angle + ((Math.max(2.5, forwardDist) / track.totalLength) * TWO_PI);
-      const oppTrack = sampleTrackAt(oppAngle, trackId);
+        car.angle +
+        (Math.max(2.5, forwardDist) / raceLength) * parameterSpan;
+      const oppTrack = sampleAt(oppAngle);
       const oppLat =
         (opponent.x - oppTrack.x) * oppTrack.nx +
         (opponent.z - oppTrack.z) * oppTrack.nz;
@@ -940,8 +1070,8 @@ export function aiRaceControl(
             : 1;
       const passAngle =
         car.angle +
-        ((Math.max(6.5, forwardDist + 3.6) / track.totalLength) * TWO_PI);
-      const passSample = sampleTrackAt(passAngle, trackId);
+        (Math.max(6.5, forwardDist + 3.6) / raceLength) * parameterSpan;
+      const passSample = sampleAt(passAngle);
       const desiredPassOffset = oppLat + passDir * clearance;
       const passOffset = clamp(
         desiredPassOffset,

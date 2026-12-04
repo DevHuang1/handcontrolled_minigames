@@ -46,6 +46,8 @@ export type RaceEnvTheme = {
   propKind: RaceEnvPropKind;
   /** Optional 3D GLB world loaded instead of the procedural scenery. */
   mapUrl?: string;
+  /** Internal imported-track themes are not shown in the procedural picker. */
+  hidden?: boolean;
   /** Map span = track.maxExtent * mapScale. */
   mapScale?: number;
   mapRotation?: number;
@@ -234,6 +236,7 @@ export const RACE_ENVIRONMENTS: Record<RaceEnvId, RaceEnvTheme> = {
     stars: true,
     waterRing: false,
     propKind: "towers",
+    hidden: true,
     mapUrl: "/models/maps/nfs_no_limits_-_cornerstone.glb",
     mapScale: 0.4,
     mapYOffset: -0.45,
@@ -273,6 +276,7 @@ export const RACE_ENVIRONMENTS: Record<RaceEnvId, RaceEnvTheme> = {
     stars: false,
     waterRing: false,
     propKind: "towers",
+    hidden: true,
     mapUrl: "/models/maps/nfs_shift_mobile_-_chicago.glb",
     mapScale: 4.2,
     mapYOffset: -0.45,
@@ -312,13 +316,16 @@ export const RACE_ENVIRONMENTS: Record<RaceEnvId, RaceEnvTheme> = {
     stars: false,
     waterRing: false,
     propKind: "towers",
+    hidden: true,
     mapUrl: "/models/maps/nfs_shift_mobile_-_london.glb",
     mapScale: 4.2,
     mapYOffset: -0.45,
   },
 };
 
-export const RACE_ENV_LIST: RaceEnvTheme[] = Object.values(RACE_ENVIRONMENTS);
+export const RACE_ENV_LIST: RaceEnvTheme[] = Object.values(
+  RACE_ENVIRONMENTS,
+).filter((env) => !env.hidden);
 
 export function isRaceEnvId(raw: unknown): raw is RaceEnvId {
   return typeof raw === "string" && raw in RACE_ENVIRONMENTS;
