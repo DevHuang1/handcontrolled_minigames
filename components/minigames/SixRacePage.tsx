@@ -6,9 +6,15 @@ import { Button } from "@/components/ui/button";
 import { playUiClick } from "@/lib/audio";
 import RaceConsoleFrame from "@/components/minigames/RaceConsoleFrame";
 import SixRaceArena from "@/components/minigames/SixRaceArena";
+import { useLocalRaceRelay } from "@/hooks/useLocalRaceRelay";
 import { useSixLocalRelay } from "@/hooks/useSixLocalRelay";
 import { useSixOnlineRoom } from "@/hooks/useSixOnlineRoom";
 import { storedMultiplayerName } from "@/hooks/useMultiplayer";
+import {
+  needsGyroPermissionPrompt,
+  requestMobileGyroPermission,
+  useIsMobileDevice,
+} from "@/lib/mobileDevice";
 import {
   RACE_TRACKS,
   emptyRaceControl,
@@ -69,12 +75,17 @@ export default function SixRacePage({
   onOpenMapGallery,
   onExit,
 }: SixRacePageProps) {
+  const isMobile = useIsMobileDevice();
   const [roomMode, setRoomMode] = useState<SixRoomMode>(initialMode);
   const [playerName, setPlayerName] = useState(
     () => initialPlayerName?.trim() || storedMultiplayerName() || "Player",
   );
   const [myCarId, setMyCarId] = useState<RaceCarId>(DEFAULT_PLAYER_CAR);
-  const [myReady, setMyReady] = useState(true);
+  const [myReady, setMyReady] = useState(false);
+  const [mobileGyroGranted, setMobileGyroGranted] = useState<boolean>(
+    () => !needsGyroPermissionPrompt(),
+  );
+  const [mobileGyroMessage, setMobileGyroMessage] = useState<string | null>(null);
   const [joinCodeInput, setJoinCodeInput] = useState(() =>
     normalizeRaceRoomCode(initialOnlineCode ?? ""),
   );
@@ -87,6 +98,7 @@ export default function SixRacePage({
 
   const [hostOrigin, setHostOrigin] = useState("");
   const [qr, setQr] = useState<string | null>(null);
+  const [wheelQr, setWheelQr] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [qrError, setQrError] = useState<string | null>(null);
   const [localStarted, setLocalStarted] = useState(false);
@@ -94,11 +106,24 @@ export default function SixRacePage({
   const [startedCarIds, setStartedCarIds] =
     useState<readonly RaceCarId[]>(SIX_RACE_CAR_IDS);
   const controlsRef = useRef<Record<number, RaceControl>>({});
+  const mySeatRef = useRef<number>(0);
+  const isOnlineJoinRef = useRef<boolean>(false);
+  const sendGuestInputRef = useRef<(control: RaceControl) => void>(() => {});
 
   const onInput = useCallback((seat: number, payload: Record<string, unknown>) => {
     const control = sanitizeRaceControl(payload);
     if (!control) return;
     controlsRef.current[seat] = { ...control, at: performance.now() };
+  }, []);
+
+  const onPersonalWheelInput = useCallback((payload: Record<string, unknown>) => {
+    const control = sanitizeRaceControl(payload);
+    if (!control) return;
+    const stamped: RaceControl = { ...control, at: performance.now() };
+    controlsRef.current[mySeatRef.current] = stamped;
+    if (isOnlineJoinRef.current) {
+      sendGuestInputRef.current(stamped);
+    }
   }, []);
 
   const onStatus = useCallback(() => {}, []);
@@ -107,6 +132,7 @@ export default function SixRacePage({
   const isOnlineHost = roomMode === "online-host";
   const isOnlineJoin = roomMode === "online-join";
   const isOnline = isOnlineHost || isOnlineJoin;
+  const onlineSessionActive = isOnlineHost || (isOnlineJoin && Boolean(joinedCode));
 
   const localRelay = useSixLocalRelay({
     enabled: isLocal,
@@ -114,21 +140,63 @@ export default function SixRacePage({
     onStatus,
   });
 
+  const personalWheel = useLocalRaceRelay({
+    enabled: onlineSessionActive && !isMobile,
+    onInput: onPersonalWheelInput,
+  });
+
+  const myGyro = isMobile
+    ? mobileGyroGranted
+    : personalWheel.connected && personalWheel.status.gyro;
+  const myGyroReady = isMobile
+    ? mobileGyroGranted
+    : personalWheel.connected && personalWheel.status.gyroReady;
+
   const onlineConfig = useMemo(
     () => ({ trackId, envId, targetLaps }),
     [trackId, envId, targetLaps],
   );
 
   const onlineRoom = useSixOnlineRoom({
-    enabled: isOnlineHost || (isOnlineJoin && Boolean(joinedCode)),
+    enabled: onlineSessionActive,
     role: isOnlineHost ? "host" : "guest",
     joinCode: isOnlineJoin ? joinedCode : null,
     playerName,
     carId: myCarId,
     ready: myReady,
+    gyro: myGyro,
+    gyroReady: myGyroReady,
     config: onlineConfig,
     onInput,
   });
+
+  const mySeat = isOnlineHost ? 0 : (onlineRoom.seat ?? 1);
+  useEffect(() => {
+    mySeatRef.current = mySeat;
+  }, [mySeat]);
+  useEffect(() => {
+    isOnlineJoinRef.current = isOnlineJoin;
+  }, [isOnlineJoin]);
+  useEffect(() => {
+    sendGuestInputRef.current = onlineRoom.sendGuestInput;
+  }, [onlineRoom.sendGuestInput]);
+
+  // Sync phone wheel Ready toggle into the online room's ready state
+  const prevWheelReadyRef = useRef(false);
+  useEffect(() => {
+    if (!onlineSessionActive || isMobile) {
+      prevWheelReadyRef.current = false;
+      return;
+    }
+    const wheelReady = personalWheel.connected && personalWheel.status.ready;
+    if (wheelReady !== prevWheelReadyRef.current) {
+      prevWheelReadyRef.current = wheelReady;
+      const frame = window.requestAnimationFrame(() => {
+        setMyReady(wheelReady);
+      });
+      return () => window.cancelAnimationFrame(frame);
+    }
+  }, [isMobile, onlineSessionActive, personalWheel.connected, personalWheel.status.ready]);
 
   const activeCode = isLocal ? localRelay.code : onlineRoom.code;
   const activeSeats = isLocal ? localRelay.seats : onlineRoom.seats;
@@ -172,8 +240,13 @@ export default function SixRacePage({
 
   const seatCars = seatCarIds.map((id) => resolveRaceCar(id));
   const canStartLocal = connectedCount === 0 || readyCount === connectedCount;
-  const canStartOnline = isOnlineHost && Boolean(onlineRoom.code);
-  const error = qrError ?? (isLocal ? localRelay.error : onlineRoom.error);
+  const allOnlineReady =
+    connectedCount > 0 && readyCount === connectedCount && myReady;
+  const canStartOnline =
+    isOnlineHost && Boolean(onlineRoom.code) && allOnlineReady;
+  const error =
+    qrError ??
+    (isLocal ? localRelay.error : onlineRoom.error ?? personalWheel.error);
 
   useEffect(() => {
     let cancelled = false;
@@ -203,6 +276,13 @@ export default function SixRacePage({
       ? `${effectiveOrigin}/race/wheel?room=${activeCode}&local=1&six=1`
       : `${effectiveOrigin}/minigames?game=racing&six=${activeCode}`;
   }, [activeCode, effectiveOrigin, isLocal, isOnlineJoin]);
+
+  const personalWheelUrl = useMemo(() => {
+    if (!effectiveOrigin || !personalWheel.code || !onlineSessionActive || isMobile) {
+      return "";
+    }
+    return `${effectiveOrigin}/race/wheel?room=${personalWheel.code}&player=${mySeat + 1}&local=1`;
+  }, [effectiveOrigin, isMobile, mySeat, onlineSessionActive, personalWheel.code]);
 
   useEffect(() => {
     let cancelled = false;
@@ -236,6 +316,53 @@ export default function SixRacePage({
       window.cancelAnimationFrame(frame);
     };
   }, [roomUrl]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!personalWheelUrl) {
+      const clearFrame = window.requestAnimationFrame(() => {
+        setWheelQr(null);
+      });
+      return () => window.cancelAnimationFrame(clearFrame);
+    }
+    const frame = window.requestAnimationFrame(() => {
+      setWheelQr(null);
+    });
+    createQrDataUrl(personalWheelUrl)
+      .then((value) => {
+        if (!cancelled) {
+          window.cancelAnimationFrame(frame);
+          setWheelQr(value);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          window.cancelAnimationFrame(frame);
+        }
+      });
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(frame);
+    };
+  }, [personalWheelUrl]);
+
+  async function handleEnableMobileGyro(): Promise<void> {
+    playUiClick();
+    const res = await requestMobileGyroPermission();
+    if (res === "granted") {
+      setMobileGyroGranted(true);
+      setMobileGyroMessage(null);
+      return;
+    }
+    setMobileGyroGranted(false);
+    setMobileGyroMessage(
+      res === "insecure"
+        ? "Gyro requires HTTPS — touch steer fallback will be used."
+        : res === "denied"
+          ? "Motion permission denied — touch steer fallback will be used."
+          : "Gyro sensor unavailable — touch steer fallback will be used.",
+    );
+  }
 
   async function copyRoomLink(): Promise<void> {
     if (!roomUrl) return;
@@ -315,6 +442,7 @@ export default function SixRacePage({
     playUiClick();
     if (isOnline) onlineRoom.leave();
     setLocalStarted(false);
+    setMyReady(false);
     setQrError(null);
     if (next !== "online-join") setJoinedCode(null);
     setRoomMode(next);
@@ -324,7 +452,16 @@ export default function SixRacePage({
     const clean = normalizeRaceRoomCode(joinCodeInput);
     if (!isValidRaceRoomCode(clean)) return;
     playUiClick();
+    setMyReady(false);
     setJoinedCode(clean);
+  }
+
+  function toggleOnlineReady(): void {
+    playUiClick();
+    if (isMobile && !myReady && !mobileGyroGranted && needsGyroPermissionPrompt()) {
+      void handleEnableMobileGyro();
+    }
+    setMyReady((v) => !v);
   }
 
   // Active local 6-way split race
@@ -370,7 +507,7 @@ export default function SixRacePage({
         controlsRef={controlsRef}
         remoteSeats={readySeats}
         onlineMode={isOnlineHost ? "host" : "guest"}
-        localSeat={isOnlineHost ? 0 : (onlineRoom.seat ?? 1)}
+        localSeat={mySeat}
         playerNames={activeNames}
         roomCode={onlineRoom.code}
         pingMs={onlineRoom.pingMs}
@@ -384,6 +521,15 @@ export default function SixRacePage({
   }
 
   const effectiveTrackId = isOnlineJoin ? onlineRoom.roomConfig.trackId : trackId;
+  const personalWheelBadge = personalWheel.connected
+    ? personalWheel.status.ready
+      ? personalWheel.status.gyro
+        ? "Gyro ready"
+        : "Wheel ready"
+      : personalWheel.status.gyro
+        ? "Gyro linked"
+        : "Phone linked"
+    : "Optional QR";
 
   return (
     <RaceConsoleFrame
@@ -393,8 +539,8 @@ export default function SixRacePage({
         isLocal
           ? "One screen, six phones. Scan the QR to join this screen. Empty seats race as AI."
           : isOnlineHost
-            ? "Up to 6 players join from their own browsers with one room code. Empty seats race as AI."
-            : "Join a friend's 6-player online room on your own screen. Pick your car and ready up."
+            ? "Share the room code, scan your personal gyro QR (or use keyboard), and ready up. All connected players must be ready to start."
+            : "Join a friend's 6-player online room, pick your car, scan your personal gyro QR, and tap Ready."
       }
       accent="#34d399"
       statusLabel={
@@ -402,10 +548,10 @@ export default function SixRacePage({
           ? `${connectedCount}/6 phones · ${readyCount} ready`
           : isOnlineJoin && !joinedCode
             ? "Enter room code"
-            : `${connectedCount}/6 online · ${readyCount} ready`
+            : `${connectedCount}/6 online · ${readyCount}/${connectedCount} ready`
       }
       statusTone={
-        (isLocal && canStartLocal) || (isOnline && connectedCount > 0)
+        (isLocal && canStartLocal) || (isOnline && allOnlineReady)
           ? "success"
           : "info"
       }
@@ -436,7 +582,7 @@ export default function SixRacePage({
         </div>
       }
     >
-      <div className="grid flex-1 gap-4 lg:grid-cols-[0.88fr_1.32fr]">
+      <div className="grid flex-1 gap-4 lg:grid-cols-[0.95fr_1.25fr]">
         <aside className="flex flex-col items-center justify-center rounded-3xl border border-emerald-400/25 bg-black/45 p-5 text-center shadow-[0_24px_80px_rgba(0,0,0,0.5)] backdrop-blur-xl">
           {isOnlineJoin && !joinedCode ? (
             <div className="w-full max-w-xs space-y-4">
@@ -483,8 +629,8 @@ export default function SixRacePage({
                 Join 6-player room
               </Button>
               <p className="text-[11px] leading-relaxed text-white/45">
-                You&apos;ll claim the next open seat (P2–P6) and race full-screen
-                on this device.
+                You&apos;ll claim the next open seat (P2–P6), get your own gyro
+                QR, and race full-screen on this device.
               </p>
             </div>
           ) : (
@@ -494,10 +640,10 @@ export default function SixRacePage({
                   ? "Party controller"
                   : isOnlineHost
                     ? "Online 6P invite"
-                    : `Connected as Player ${(onlineRoom.seat ?? 1) + 1}`}
+                    : `Connected as Player ${mySeat + 1}`}
               </div>
 
-              {!isOnlineJoin && (
+              {isLocal && (
                 <div className="mt-3 flex h-48 w-48 items-center justify-center rounded-2xl border border-white/20 bg-white p-2 shadow-2xl">
                   {qr ? (
                     // eslint-disable-next-line @next/next/no-img-element
@@ -514,30 +660,165 @@ export default function SixRacePage({
                 </div>
               )}
 
-              <div className="mt-4 font-mono text-[9px] uppercase tracking-[0.22em] text-white/35">
-                Shared room code
-              </div>
-              <div className="font-mono text-4xl font-black tracking-[0.24em] text-white">
-                {activeCode ?? "—"}
-              </div>
+              {isOnlineHost && (
+                <div className="mt-3 flex w-full items-center gap-3 rounded-2xl border border-white/12 bg-black/35 p-3 text-left">
+                  <div className="flex h-24 w-24 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white p-1.5 shadow-xl">
+                    {qr ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={qr}
+                        alt="Room invite QR code"
+                        className="h-full w-full rounded-lg"
+                      />
+                    ) : (
+                      <span className="px-1 text-center font-mono text-[8px] uppercase text-[#05070f]/50">
+                        {activeCode ? "QR…" : "Room…"}
+                      </span>
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-mono text-[8px] uppercase tracking-[0.2em] text-white/40">
+                      Room invite code
+                    </div>
+                    <div className="font-mono text-2xl font-black tracking-[0.22em] text-white">
+                      {activeCode ?? "—"}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void copyRoomLink()}
+                      disabled={!roomUrl}
+                      className={`mt-2 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-[9px] font-semibold uppercase tracking-[0.14em] transition ${
+                        copied
+                          ? "border-emerald-300/50 bg-emerald-400/15 text-emerald-200"
+                          : "border-white/15 bg-white/5 text-white/75 hover:border-white/35 hover:bg-white/10 hover:text-white"
+                      } disabled:cursor-not-allowed disabled:opacity-40`}
+                    >
+                      {copied ? "✓ Invite link copied" : "Copy invite link"}
+                    </button>
+                  </div>
+                </div>
+              )}
 
-              {!isOnlineJoin && (
-                <button
-                  type="button"
-                  onClick={() => void copyRoomLink()}
-                  disabled={!roomUrl}
-                  className={`mt-3 inline-flex items-center gap-1.5 rounded-full border px-4 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.14em] transition ${
-                    copied
-                      ? "border-emerald-300/50 bg-emerald-400/15 text-emerald-200"
-                      : "border-white/15 bg-white/5 text-white/70 hover:border-white/35 hover:bg-white/10 hover:text-white"
-                  } disabled:cursor-not-allowed disabled:opacity-40`}
-                >
-                  {copied ? "✓ Invite link copied" : "Copy invite link"}
-                </button>
+              {isLocal && (
+                <>
+                  <div className="mt-4 font-mono text-[9px] uppercase tracking-[0.22em] text-white/35">
+                    Shared room code
+                  </div>
+                  <div className="font-mono text-4xl font-black tracking-[0.24em] text-white">
+                    {activeCode ?? "—"}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void copyRoomLink()}
+                    disabled={!roomUrl}
+                    className={`mt-3 inline-flex items-center gap-1.5 rounded-full border px-4 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.14em] transition ${
+                      copied
+                        ? "border-emerald-300/50 bg-emerald-400/15 text-emerald-200"
+                        : "border-white/15 bg-white/5 text-white/70 hover:border-white/35 hover:bg-white/10 hover:text-white"
+                    } disabled:cursor-not-allowed disabled:opacity-40`}
+                  >
+                    {copied ? "✓ Invite link copied" : "Copy invite link"}
+                  </button>
+                </>
+              )}
+
+              {isOnlineJoin && (
+                <div className="mt-2 flex items-center gap-2">
+                  <span className="font-mono text-[9px] uppercase tracking-[0.2em] text-white/40">
+                    Room
+                  </span>
+                  <span className="font-mono text-2xl font-black tracking-[0.24em] text-white">
+                    {activeCode ?? "—"}
+                  </span>
+                </div>
+              )}
+
+              {/* Personal Gyro Wheel QR (desktop) or Built-in Gyro (mobile) for every online player */}
+              {isOnline && (
+                <div className="mt-3 w-full rounded-2xl border border-cyan-400/25 bg-cyan-400/[0.05] p-3 text-left">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[9px] font-semibold uppercase tracking-[0.2em] text-cyan-200/90">
+                      Your Gyro Wheel · P{mySeat + 1}
+                    </span>
+                    <Badge
+                      variant={
+                        isMobile
+                          ? mobileGyroGranted
+                            ? "success"
+                            : "warning"
+                          : personalWheel.connected && personalWheel.status.ready
+                            ? "success"
+                            : personalWheel.connected
+                              ? "warning"
+                              : "outline"
+                      }
+                    >
+                      {isMobile
+                        ? mobileGyroGranted
+                          ? "Built-in gyro"
+                          : "Enable gyro"
+                        : personalWheelBadge}
+                    </Badge>
+                  </div>
+
+                  {isMobile ? (
+                    <div className="mt-2 space-y-2">
+                      <p className="text-[11px] leading-snug text-white/60">
+                        Mobile detected — tilt your phone to steer directly with
+                        on-screen GAS, BRAKE, and NITRO pedals. No QR needed.
+                      </p>
+                      {mobileGyroMessage && (
+                        <p className="text-[10px] text-amber-200/90">
+                          {mobileGyroMessage}
+                        </p>
+                      )}
+                      {!mobileGyroGranted && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => void handleEnableMobileGyro()}
+                          className="border-cyan-300/40 bg-cyan-400/15 font-mono text-[9px] uppercase tracking-[0.14em] text-cyan-100"
+                        >
+                          Enable Gyro Sensor
+                        </Button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="mt-2.5 flex items-center gap-3">
+                      <div className="flex h-28 w-28 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white p-1.5 shadow-xl">
+                        {wheelQr ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={wheelQr}
+                            alt={`Personal gyro wheel QR for Player ${mySeat + 1}`}
+                            className="h-full w-full rounded-lg"
+                          />
+                        ) : (
+                          <span className="px-1 text-center font-mono text-[8px] uppercase text-[#05070f]/50">
+                            Building QR…
+                          </span>
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="font-mono text-[8px] uppercase tracking-[0.18em] text-white/40">
+                          Gyro controller code
+                        </div>
+                        <div className="font-mono text-xl font-black tracking-[0.2em] text-white">
+                          {personalWheel.code ?? "—"}
+                        </div>
+                        <p className="mt-1 text-[10px] leading-snug text-white/55">
+                          Scan with your phone to steer with tilt/gyro, or use
+                          keyboard. Tapping Ready on your phone readies you
+                          automatically.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
 
               {isOnline && (
-                <div className="mt-4 w-full space-y-2.5 text-left">
+                <div className="mt-3 w-full space-y-2.5 text-left">
                   <label className="block">
                     <span className="mb-1 block font-mono text-[8px] uppercase tracking-[0.2em] text-white/40">
                       Your driver name
@@ -551,10 +832,10 @@ export default function SixRacePage({
                   </label>
                   <div>
                     <span className="mb-1 block font-mono text-[8px] uppercase tracking-[0.2em] text-white/40">
-                      Your car
+                      Your car ({SHOWROOM_CAR_LIST.length} models)
                     </span>
                     <div className="grid grid-cols-2 gap-1.5">
-                      {SHOWROOM_CAR_LIST.slice(0, 6).map((car) => (
+                      {SHOWROOM_CAR_LIST.map((car) => (
                         <button
                           key={car.id}
                           type="button"
@@ -625,7 +906,18 @@ export default function SixRacePage({
                     </p>
                   </>
                 ) : isOnlineHost ? (
-                  <>
+                  <div className="flex flex-col gap-2">
+                    <Button
+                      variant={myReady ? "outline" : "accent"}
+                      onClick={toggleOnlineReady}
+                      className={`h-11 w-full rounded-xl text-xs font-black uppercase tracking-[0.16em] ${
+                        myReady
+                          ? "border-emerald-400/50 bg-emerald-400/15 text-emerald-200 hover:bg-emerald-400/20"
+                          : ""
+                      }`}
+                    >
+                      {myReady ? "✓ You are Ready (tap to undo)" : "Tap Ready"}
+                    </Button>
                     <Button
                       variant="accent"
                       onClick={beginOnlineRace}
@@ -634,28 +926,34 @@ export default function SixRacePage({
                     >
                       Start 6P online race
                     </Button>
-                    <p className="mt-2 text-center font-mono text-[9px] uppercase tracking-[0.14em] text-white/35">
-                      {connectedCount}/6 players in room ·{" "}
-                      {Math.max(0, SIX_RACE_PLAYER_COUNT - connectedCount)} AI
-                      seat(s)
+                    <p className="text-center font-mono text-[9px] uppercase tracking-[0.14em] text-white/35">
+                      {!myReady
+                        ? "Tap Ready (or Ready on your gyro wheel) to unlock start"
+                        : !allOnlineReady
+                          ? `Waiting for all players (${readyCount}/${connectedCount} ready)`
+                          : `All ${connectedCount} player(s) ready · ${Math.max(0, SIX_RACE_PLAYER_COUNT - connectedCount)} AI seat(s)`}
                     </p>
-                  </>
+                  </div>
                 ) : (
                   <div className="flex flex-col gap-2">
                     <Button
                       variant={myReady ? "outline" : "accent"}
-                      onClick={() => {
-                        playUiClick();
-                        setMyReady((v) => !v);
-                      }}
-                      className="h-11 w-full rounded-xl text-xs font-black uppercase tracking-[0.16em]"
+                      onClick={toggleOnlineReady}
+                      className={`h-11 w-full rounded-xl text-xs font-black uppercase tracking-[0.16em] ${
+                        myReady
+                          ? "border-emerald-400/50 bg-emerald-400/15 text-emerald-200 hover:bg-emerald-400/20"
+                          : ""
+                      }`}
                     >
-                      {myReady ? "✓ Ready — waiting for host" : "Tap Ready"}
+                      {myReady
+                        ? "✓ Ready — waiting for host"
+                        : "Tap Ready to begin"}
                     </Button>
                     <button
                       type="button"
                       onClick={() => {
                         onlineRoom.leave();
+                        setMyReady(false);
                         setJoinedCode(null);
                       }}
                       className="font-mono text-[9px] uppercase tracking-[0.14em] text-white/45 hover:text-white"
@@ -753,13 +1051,13 @@ export default function SixRacePage({
                           : isConnected
                             ? "Pick car & Ready"
                             : "Open"
-                        : seat === 0 && isConnected
-                          ? "Host"
-                          : isReady
-                            ? "Ready"
-                            : isConnected
-                              ? "Joined"
-                              : "Open"}
+                        : isReady
+                          ? status?.gyro
+                            ? "Gyro ready"
+                            : "Ready"
+                          : isConnected
+                            ? "Not ready"
+                            : "Open"}
                     </Badge>
                   </div>
                   <div className="relative mt-3 flex items-center justify-between font-mono text-[9px] uppercase tracking-[0.16em]">
@@ -771,7 +1069,9 @@ export default function SixRacePage({
                             ? "Phone connected"
                             : "AI if empty"
                         : isConnected
-                          ? "Online driver"
+                          ? status?.gyro
+                            ? "Gyro wheel"
+                            : "Online driver"
                           : "AI if empty"}
                     </span>
                     <span className="text-white/50">
@@ -786,7 +1086,7 @@ export default function SixRacePage({
           <p className="mt-2 text-center font-mono text-[9px] uppercase tracking-[0.18em] text-white/25">
             {isLocal
               ? "Local 6-way split screen · P1 keyboard Space/Shift = nitro"
-              : "6-player online room · every player drives full-screen on their own device · W/A/S/D or arrows + Space/Shift nitro"}
+              : "6-player online room · every player drives full-screen with their own gyro QR or keyboard · Space/Shift nitro"}
           </p>
         </div>
       </div>

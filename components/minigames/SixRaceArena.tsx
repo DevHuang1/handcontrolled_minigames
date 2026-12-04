@@ -451,6 +451,24 @@ export default function SixRaceArena({
       return true;
     }
 
+    let lastKeyboardWriteAt = -1;
+
+    function hasKeyboardInput(): boolean {
+      return (
+        keys.has("KeyW") ||
+        keys.has("ArrowUp") ||
+        keys.has("KeyS") ||
+        keys.has("ArrowDown") ||
+        keys.has("KeyA") ||
+        keys.has("ArrowLeft") ||
+        keys.has("KeyD") ||
+        keys.has("ArrowRight") ||
+        keys.has("Space") ||
+        keys.has("ShiftLeft") ||
+        keys.has("ShiftRight")
+      );
+    }
+
     function readKeyboardControl(seat: number, now: number): RaceControl {
       const hasUp = keys.has("KeyW") || keys.has("ArrowUp");
       const hasDown = keys.has("KeyS") || keys.has("ArrowDown");
@@ -475,6 +493,21 @@ export default function SixRaceArena({
       };
     }
 
+    function readLocalControl(seat: number, now: number): RaceControl {
+      const existing = controls[seat];
+      if (
+        !hasKeyboardInput() &&
+        existing &&
+        existing.at !== lastKeyboardWriteAt &&
+        now - existing.at < 600
+      ) {
+        return existing;
+      }
+      const next = readKeyboardControl(seat, now);
+      lastKeyboardWriteAt = next.at;
+      return next;
+    }
+
     function animate() {
       if (disposed) return;
       animationFrame = requestAnimationFrame(animate);
@@ -494,8 +527,8 @@ export default function SixRaceArena({
       let countdownMs = Math.max(0, startAt - now);
 
       if (isGuest) {
-        // Guest reads keyboard for their own seat and sends controls to host
-        const localControl = readKeyboardControl(activeSeat, now);
+        // Guest uses personal phone gyro/wheel if active, otherwise keyboard
+        const localControl = readLocalControl(activeSeat, now);
         controls[activeSeat] = localControl;
         onLocalInputRef.current?.(localControl);
 
@@ -564,7 +597,7 @@ export default function SixRaceArena({
           if (goAt === 0) goAt = now;
 
           if (keyboardEnabled()) {
-            controls[0] = readKeyboardControl(0, now);
+            controls[0] = readLocalControl(0, now);
           }
 
           for (const entrant of entrants) {

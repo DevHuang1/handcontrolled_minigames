@@ -57,6 +57,8 @@ export function useSixOnlineRoom({
   playerName,
   carId,
   ready,
+  gyro = false,
+  gyroReady = false,
   config,
   onInput,
 }: {
@@ -66,6 +68,8 @@ export function useSixOnlineRoom({
   playerName: string;
   carId: RaceCarId;
   ready: boolean;
+  gyro?: boolean;
+  gyroReady?: boolean;
   config: SixOnlineConfig;
   onInput?: (seat: number, payload: Record<string, unknown>) => void;
 }) {
@@ -90,6 +94,8 @@ export function useSixOnlineRoom({
   const playerNameRef = useRef(playerName);
   const carIdRef = useRef(carId);
   const readyRef = useRef(ready);
+  const gyroRef = useRef(gyro);
+  const gyroReadyRef = useRef(gyroReady);
   const configRef = useRef(config);
   const seatRef = useRef<number | null>(null);
   const codeRef = useRef<string | null>(null);
@@ -106,6 +112,12 @@ export function useSixOnlineRoom({
   useEffect(() => {
     readyRef.current = ready;
   }, [ready]);
+  useEffect(() => {
+    gyroRef.current = gyro;
+  }, [gyro]);
+  useEffect(() => {
+    gyroReadyRef.current = gyroReady;
+  }, [gyroReady]);
   useEffect(() => {
     configRef.current = config;
     if (role === "host") setRoomConfig(config);
@@ -161,10 +173,16 @@ export function useSixOnlineRoom({
         }
         setSeats((prev) => {
           const prevSig = prev
-            .map((s) => `${s.seat}:${s.name}:${s.ready}:${s.carId ?? ""}:${s.kind}`)
+            .map(
+              (s) =>
+                `${s.seat}:${s.name}:${s.ready}:${s.gyro}:${s.gyroReady}:${s.carId ?? ""}:${s.kind}`,
+            )
             .join("|");
           const nextSig = active
-            .map((s) => `${s.seat}:${s.name}:${s.ready}:${s.carId ?? ""}:${s.kind}`)
+            .map(
+              (s) =>
+                `${s.seat}:${s.name}:${s.ready}:${s.gyro}:${s.gyroReady}:${s.carId ?? ""}:${s.kind}`,
+            )
             .join("|");
           return prevSig === nextSig ? prev : active;
         });
@@ -249,7 +267,9 @@ export function useSixOnlineRoom({
                 clientId: clientIdRef.current,
                 name: playerNameRef.current,
                 carId: carIdRef.current,
-                ready: true,
+                ready: readyRef.current,
+                gyro: gyroRef.current,
+                gyroReady: gyroReadyRef.current,
               },
               ...(snapToSend ? { snapshot: snapToSend } : {}),
             }),
@@ -307,6 +327,8 @@ export function useSixOnlineRoom({
                 seat: seatRef.current,
                 status: {
                   ready: readyRef.current,
+                  gyro: gyroRef.current,
+                  gyroReady: gyroReadyRef.current,
                   carId: carIdRef.current,
                   name: playerNameRef.current,
                 },
@@ -377,7 +399,9 @@ export function useSixOnlineRoom({
               clientId: clientIdRef.current,
               name: playerNameRef.current,
               carId: carIdRef.current,
-              ready: true,
+              ready: readyRef.current,
+              gyro: gyroRef.current,
+              gyroReady: gyroReadyRef.current,
             },
           }),
         });

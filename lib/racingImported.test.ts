@@ -106,4 +106,49 @@ describe("imported NFS sprint tracks", () => {
       expect(winner, `${def.id} six-car sprint did not finish`).not.toBeNull();
     }
   }, 60_000);
+
+  it("wraps multi-lap sprints cleanly onto the center straight of the start line", () => {
+    for (const def of Object.values(IMPORTED_RACE_TRACKS)) {
+      const track = RACE_TRACKS[def.id];
+      const finishAngle = track.finishAngle ?? Math.PI;
+      const startAngle = track.startAngle ?? 0;
+      const finishCenter = trackCenter(finishAngle, def.id);
+      const finishTan = trackTangent(finishAngle, def.id);
+      const finishNx = finishTan.z;
+      const finishNz = -finishTan.x;
+      const startCenter = trackCenter(startAngle, def.id);
+      const startTan = trackTangent(startAngle, def.id);
+      const expectedHeading = Math.atan2(startTan.x, startTan.z);
+
+      const car = createRaceCar("w", def.id);
+      // Cross the finish line from the far right edge at an angled heading
+      car.x = finishCenter.x + finishNx * (track.wallLimit * 0.9) + finishTan.x * 0.2;
+      car.z = finishCenter.z + finishNz * (track.wallLimit * 0.9) + finishTan.z * 0.2;
+      car.heading = Math.atan2(finishTan.x, finishTan.z) + 0.45;
+      car.angle = finishAngle;
+      car.prevAngle = finishAngle;
+      car.speed = 32;
+
+      stepRaceCar(
+        car,
+        { steer: 0, throttle: 1, brake: false, at: 0 },
+        1 / 60,
+        RACE_AI_MAX_SPEED,
+        def.id,
+        {},
+        3,
+      );
+
+      expect(car.laps).toBe(1);
+      expect(car.finished).toBe(false);
+      // Centered on the start line (lateral offset ~0) and facing straight down the road
+      const startNx = startTan.z;
+      const startNz = -startTan.x;
+      const wrappedLat =
+        (car.x - startCenter.x) * startNx + (car.z - startCenter.z) * startNz;
+      expect(Math.abs(wrappedLat)).toBeLessThan(0.1);
+      expect(car.heading).toBeCloseTo(expectedHeading, 4);
+      expect(car.speed).toBeGreaterThan(25);
+    }
+  });
 });

@@ -16,6 +16,18 @@ function makeRoomCode(): string {
   return Array.from(values, (value) => CODE_ALPHABET[value % CODE_ALPHABET.length]).join("");
 }
 
+export type LocalRaceWheelStatus = {
+  ready: boolean;
+  gyro: boolean;
+  gyroReady: boolean;
+};
+
+const EMPTY_STATUS: LocalRaceWheelStatus = {
+  ready: false,
+  gyro: false,
+  gyroReady: false,
+};
+
 /**
  * Host side of the same-origin practice relay. Solo racing does not need the
  * authoritative multiplayer WebSocket just to use a phone as a wheel.
@@ -29,6 +41,7 @@ export function useLocalRaceRelay({
 }) {
   const [code, setCode] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
+  const [status, setStatus] = useState<LocalRaceWheelStatus>(EMPTY_STATUS);
   const [error, setError] = useState<string | null>(null);
   const inputHandlerRef = useRef(onInput);
 
@@ -39,6 +52,7 @@ export function useLocalRaceRelay({
   useEffect(() => {
     if (!enabled) {
       setConnected(false);
+      setStatus(EMPTY_STATUS);
       return;
     }
     setCode((current) => current ?? makeRoomCode());
@@ -59,10 +73,32 @@ export function useLocalRaceRelay({
         brake?: boolean;
         boost?: boolean;
       } | null;
+      status?: {
+        ready?: boolean;
+        gyro?: boolean;
+        gyroReady?: boolean;
+      } | null;
     }) => {
       if (cancelled) return;
-      setConnected(Boolean(data.phoneConnected));
+      const isConnected = Boolean(data.phoneConnected);
+      setConnected(isConnected);
       setError(null);
+      if (!isConnected) {
+        setStatus((prev) =>
+          prev.ready || prev.gyro || prev.gyroReady ? EMPTY_STATUS : prev,
+        );
+      } else if (data.status) {
+        const nextReady = data.status.ready === true;
+        const nextGyro = data.status.gyro === true;
+        const nextGyroReady = data.status.gyroReady === true;
+        setStatus((prev) =>
+          prev.ready === nextReady &&
+          prev.gyro === nextGyro &&
+          prev.gyroReady === nextGyroReady
+            ? prev
+            : { ready: nextReady, gyro: nextGyro, gyroReady: nextGyroReady },
+        );
+      }
       if (data.input) {
         inputHandlerRef.current({
           t: "race-input",
@@ -89,11 +125,17 @@ export function useLocalRaceRelay({
             brake?: boolean;
             boost?: boolean;
           } | null;
+          status?: {
+            ready?: boolean;
+            gyro?: boolean;
+            gyroReady?: boolean;
+          } | null;
         };
         applyPayload(data);
       } catch {
         if (!cancelled) {
           setConnected(false);
+          setStatus(EMPTY_STATUS);
           setError("Could not reach the local phone-wheel relay.");
         }
       }
@@ -136,8 +178,9 @@ export function useLocalRaceRelay({
   const reset = useCallback(() => {
     setCode(enabled ? makeRoomCode() : null);
     setConnected(false);
+    setStatus(EMPTY_STATUS);
     setError(null);
   }, [enabled]);
 
-  return { code, connected, error, reset };
+  return { code, connected, status, error, reset };
 }

@@ -1095,16 +1095,16 @@ export function stepRaceCar(
         car.finished = true;
         car.finishAt = car.finishAt ?? performance.now();
       } else {
-        // Seamlessly reconnect back to the start line preserving speed, nitro,
-        // lane position, and heading relative to the road.
-        const startSample = sampleTrackAt(car.startAngle, trackId);
-        const clampedLat = clamp(lateral, -track.wallLimit, track.wallLimit);
-        const headingOffset = normalizeAngle(car.heading - finishSample.heading);
-        car.x = startSample.x + startSample.nx * clampedLat + startSample.tx * 0.5;
-        car.z = startSample.z + startSample.nz * clampedLat + startSample.tz * 0.5;
-        car.heading = normalizeAngle(startSample.heading + headingOffset);
-        car.angle = car.startAngle;
-        car.prevAngle = car.startAngle;
+        // Seamlessly reconnect back to the center of the start line facing
+        // straight down the road, preserving speed and nitro.
+        const loopStartAngle = track.startAngle ?? car.startAngle;
+        const startSample = sampleTrackAt(loopStartAngle, trackId);
+        car.x = startSample.x + startSample.tx * 0.5;
+        car.z = startSample.z + startSample.tz * 0.5;
+        car.heading = startSample.heading;
+        car.angle = loopStartAngle;
+        car.prevAngle = loopStartAngle;
+        car.startAngle = loopStartAngle;
         car.progress = car.laps;
       }
     } else if (car.angle > finishAngle) {

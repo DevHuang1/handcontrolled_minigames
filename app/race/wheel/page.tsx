@@ -477,6 +477,11 @@ export default function RaceWheelPage() {
             room: code,
             role: "phone",
             input: inputRef.current,
+            status: {
+              ready: readyRef.current,
+              gyro: gyroEnabled,
+              gyroReady,
+            },
           }),
           cache: "no-store",
         });
@@ -512,7 +517,7 @@ export default function RaceWheelPage() {
       notifyInputRef.current = () => {};
       window.clearTimeout(timer);
     };
-  }, [sixMode, localMode, code, localRetry]);
+  }, [sixMode, localMode, code, localRetry, ready, gyroEnabled, gyroReady]);
 
   // Six-player rooms: one shared code, and the relay assigns the phone a seat.
   useEffect(() => {

@@ -312,9 +312,9 @@ export async function POST(request: Request) {
         phoneSeenAt: now,
         input: existing?.input ?? { steer: 0, throttle: 0, brake: false, boost: false },
         inputAt: existing?.inputAt ?? now,
-        ready: hs.ready !== false,
-        gyro: false,
-        gyroReady: false,
+        ready: hs.ready === true,
+        gyro: hs.gyro === true,
+        gyroReady: hs.gyroReady === true,
         carId: typeof hs.carId === "string" ? hs.carId.slice(0, 40) : (existing?.carId ?? ""),
       });
     }

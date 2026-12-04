@@ -10,11 +10,18 @@ type RelayInput = {
   boost: boolean;
 };
 
+type RelayStatus = {
+  ready: boolean;
+  gyro: boolean;
+  gyroReady: boolean;
+};
+
 type RelayRoom = {
   hostSeenAt: number;
   phoneSeenAt: number;
   input: RelayInput;
   inputAt: number;
+  status: RelayStatus;
   updatedAt: number;
   listeners: Set<(payload: string) => void>;
 };
@@ -71,11 +78,13 @@ function ensureRoom(code: string, now: number): RelayRoom {
       phoneSeenAt: 0,
       input: { steer: 0, throttle: 0, brake: false, boost: false },
       inputAt: 0,
+      status: { ready: false, gyro: false, gyroReady: false },
       updatedAt: now,
       listeners: new Set(),
     };
     rooms.set(code, room);
   }
+  if (!room.status) room.status = { ready: false, gyro: false, gyroReady: false };
   if (!room.listeners) room.listeners = new Set();
   room.updatedAt = now;
   return room;
@@ -118,6 +127,7 @@ export async function GET(request: Request) {
   const phoneConnected = now - room.phoneSeenAt <= PHONE_TIMEOUT_MS;
   if (!phoneConnected) {
     room.input = { steer: 0, throttle: 0, brake: false, boost: false };
+    room.status = { ready: false, gyro: false, gyroReady: false };
   }
   if (url.searchParams.get("stream") === "1") {
     const encoder = new TextEncoder();
@@ -140,6 +150,7 @@ export async function GET(request: Request) {
             ok: true,
             phoneConnected,
             input: phoneConnected ? room.input : null,
+            status: phoneConnected ? room.status : null,
           }),
         );
         heartbeat = setInterval(() => {
@@ -152,6 +163,7 @@ export async function GET(request: Request) {
               ok: true,
               phoneConnected: connected,
               input: connected ? room.input : null,
+              status: connected ? room.status : null,
             }),
           );
         }, 1000);
@@ -175,6 +187,7 @@ export async function GET(request: Request) {
       ok: true,
       phoneConnected,
       input: phoneConnected ? room.input : null,
+      status: phoneConnected ? room.status : null,
     },
     { headers: NO_STORE },
   );
@@ -210,13 +223,24 @@ export async function POST(request: Request) {
     room.hostSeenAt = now;
   } else {
     room.phoneSeenAt = now;
-    room.input = sanitizeInput(value.input);
-    room.inputAt = now;
+    if (value.input && typeof value.input === "object") {
+      room.input = sanitizeInput(value.input);
+      room.inputAt = now;
+    }
+    if (value.status && typeof value.status === "object") {
+      const s = value.status as Record<string, unknown>;
+      room.status = {
+        ready: s.ready === true,
+        gyro: s.gyro === true,
+        gyroReady: s.gyroReady === true,
+      };
+    }
     if (room.listeners.size > 0) {
       const serialized = JSON.stringify({
         ok: true,
         phoneConnected: true,
         input: room.input,
+        status: room.status,
       });
       for (const notify of room.listeners) notify(serialized);
     }
