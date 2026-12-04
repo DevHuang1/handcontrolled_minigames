@@ -73,6 +73,7 @@ import {
   roomCodeFromSearch,
   type PlayerColor,
 } from "@/lib/multiplayer";
+import { isValidRaceRoomCode } from "@/lib/raceRooms";
 import type { ProvenancedMove } from "@/lib/provenance";
 import { provenanceSummary } from "@/lib/provenance";
 import { colorForProvenance } from "@/lib/provenanceColors";
@@ -225,6 +226,7 @@ export default function ChessPage() {
   const [multiplayerInviteCode, setMultiplayerInviteCode] = useState<
     string | null
   >(null);
+  const [sixInviteCode, setSixInviteCode] = useState<string | null>(null);
   const [arenaStream, setArenaStream] = useState<MediaStream | null>(null);
   const [multiplayerName, setMultiplayerName] = useState("");
   const [multiplayerResignedBy, setMultiplayerResignedBy] =
@@ -663,6 +665,14 @@ export default function ChessPage() {
         // Private mode — keep the defaults.
       }
       avatarStylesRestoredRef.current = true;
+      const rawSix = new URLSearchParams(window.location.search).get("six");
+      const sixCode = rawSix ? rawSix.trim().toUpperCase() : null;
+      if (sixCode && isValidRaceRoomCode(sixCode)) {
+        setWorkspaceTab("games");
+        setActiveGame("racing");
+        setSixInviteCode(sixCode);
+        return;
+      }
       const code = roomCodeFromSearch(window.location.search);
       if (code) {
         const targetGame = gameFromSearch(window.location.search);
@@ -1685,6 +1695,8 @@ export default function ChessPage() {
               onExit={() => setActiveGame(null)}
               initialInviteCode={multiplayerInviteCode}
               onInviteCodeConsumed={() => setMultiplayerInviteCode(null)}
+              initialSixCode={sixInviteCode}
+              onSixCodeConsumed={() => setSixInviteCode(null)}
             />
           </div>
         ) : (

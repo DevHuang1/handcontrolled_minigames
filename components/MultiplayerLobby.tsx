@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -64,19 +64,30 @@ export default function MultiplayerLobby({
   const [code, setCode] = useState("");
   const [copied, setCopied] = useState(false);
   const [inviteQr, setInviteQr] = useState<string | null>(null);
+  const autoJoinedCodeRef = useRef<string | null>(null);
 
-  // Sync the saved name / invite code when the dialog opens. Deferred one
-  // frame so the effect does not cascade state updates during the same
-  // render pass that opened the modal.
+  // Sync the saved name / invite code when the dialog opens, and auto-join
+  // immediately when arriving via a room invite link.
   useEffect(() => {
     if (!open) return;
+    const normalized = initialCode ? normalizeRoomCode(initialCode) : "";
     const frame = window.requestAnimationFrame(() => {
       if (defaultName) setName(defaultName);
-      if (initialCode) setCode(normalizeRoomCode(initialCode));
+      if (normalized) setCode(normalized);
       setCopied(false);
+      if (
+        normalized &&
+        isValidRoomCode(normalized) &&
+        !roomCode &&
+        phase === "idle" &&
+        autoJoinedCodeRef.current !== normalized
+      ) {
+        autoJoinedCodeRef.current = normalized;
+        onJoin(normalized, (defaultName || "Player").trim() || "Player");
+      }
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [open, defaultName, initialCode]);
+  }, [open, defaultName, initialCode, roomCode, phase, onJoin]);
 
   // Generate a scannable invite QR code for the active room so a friend can
   // scan directly from the host's screen and jump straight into this game.

@@ -245,10 +245,12 @@ function createRoadDirectionArrows(
   for (let angle = minAngle; angle <= maxAngle; angle += stepAngle) {
     const curv = Math.abs(trackCurvatureAt(angle, trackId));
     const aheadCurv = Math.abs(
-      trackCurvatureAt(Math.min(maxAngle, angle + stepAngle * 4), trackId),
+      trackCurvatureAt(Math.min(maxAngle, angle + stepAngle * 5), trackId),
     );
-    const inTurn = Math.max(curv, aheadCurv) > 0.007;
-    const spacing = inTurn ? 24 : 46;
+    const peakCurv = Math.max(curv, aheadCurv);
+    const sharpTurn = peakCurv > 0.0135;
+    const inTurn = peakCurv > 0.007;
+    const spacing = sharpTurn ? 12 : inTurn ? 22 : 44;
     if (metersSinceLast < spacing) {
       metersSinceLast += stepMeters;
       continue;
@@ -269,18 +271,18 @@ function createRoadDirectionArrows(
   const arrowTex = createRoadArrowTexture();
   if (arrowTex) disposables.push(arrowTex);
 
-  const width = Math.min(3.4, Math.max(2.1, trackMeta.halfWidth * 0.42));
-  const length = width * 1.38;
+  const width = Math.min(3.8, Math.max(2.4, trackMeta.halfWidth * 0.46));
+  const length = width * 1.42;
   const geo = new THREE.PlaneGeometry(width, length);
   // Lay flat on XZ facing +Y up, with canvas top pointing along +Z (forward)
   geo.rotateX(-Math.PI / 2);
   geo.rotateY(Math.PI);
 
   const mat = new THREE.MeshBasicMaterial({
-    color: 0xffffff,
+    color: importedMap ? 0x38bdf8 : 0xffffff,
     map: arrowTex,
     transparent: true,
-    opacity: importedMap ? 0.68 : 0.5,
+    opacity: importedMap ? 0.88 : 0.55,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -2,
@@ -314,6 +316,232 @@ function createRoadDirectionArrows(
 
   updateHeights();
   return { mesh, updateHeights };
+}
+
+/** High-visibility glowing directional chevron board texture pointing left or right. */
+function createDirectionalSignTexture(
+  direction: "left" | "right",
+  severe: boolean,
+): THREE.CanvasTexture | null {
+  if (typeof document === "undefined") return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 192;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+
+  ctx.fillStyle = "#050a18";
+  ctx.fillRect(0, 0, 512, 192);
+
+  // Glowing border frame
+  const primary = severe ? "#facc15" : "#22d3ee";
+  const accent = severe ? "#f97316" : "#38bdf8";
+  ctx.strokeStyle = primary;
+  ctx.lineWidth = 10;
+  ctx.strokeRect(8, 8, 496, 176);
+
+  // Triple large directional chevrons
+  for (let i = 0; i < 3; i += 1) {
+    const cx = 116 + i * 140;
+    ctx.beginPath();
+    if (direction === "left") {
+      ctx.moveTo(cx + 42, 28);
+      ctx.lineTo(cx - 26, 96);
+      ctx.lineTo(cx + 42, 164);
+      ctx.lineTo(cx + 2, 164);
+      ctx.lineTo(cx - 66, 96);
+      ctx.lineTo(cx + 2, 28);
+    } else {
+      ctx.moveTo(cx - 42, 28);
+      ctx.lineTo(cx + 26, 96);
+      ctx.lineTo(cx - 42, 164);
+      ctx.lineTo(cx - 2, 164);
+      ctx.lineTo(cx + 66, 96);
+      ctx.lineTo(cx - 2, 28);
+    }
+    ctx.closePath();
+    ctx.fillStyle = i === 1 ? "#ffffff" : i === 0 ? primary : accent;
+    ctx.fill();
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+/**
+ * High-visibility illuminated directional chevron boards and overhead turn
+ * banners for sharp corners on imported city/stadium sprints (such as the
+ * harsh left swirl before Cornerstone's finish line).
+ */
+function createImportedCornerArrows(
+  trackId: RaceTrackId,
+  disposables: THREE.Texture[],
+): { group: THREE.Group; updateHeights: () => void } | null {
+  const trackMeta = RACE_TRACKS[trackId];
+  if (!trackMeta.sprint) return null;
+  const startAngle = trackMeta.startAngle ?? 0;
+  const endAngle = trackMeta.finishAngle ?? Math.PI;
+  const span = Math.max(0.01, endAngle - startAngle);
+  const raceLength = Math.max(100, trackMeta.raceLength ?? trackMeta.totalLength);
+  const stepMeters = 5;
+  const stepAngle = (stepMeters / raceLength) * span;
+  const halfWidth = trackMeta.halfWidth;
+
+  type SignPlacement = {
+    angle: number;
+    x: number;
+    z: number;
+    yaw: number;
+    direction: "left" | "right";
+    severe: boolean;
+    overhead: boolean;
+  };
+  const placements: SignPlacement[] = [];
+  let metersSinceSide = 999;
+  let metersSinceOverhead = 999;
+
+  for (
+    let angle = startAngle + (25 / raceLength) * span;
+    angle <= endAngle - (12 / raceLength) * span;
+    angle += stepAngle
+  ) {
+    const curv = trackCurvatureAt(angle, trackId);
+    const aheadCurv = trackCurvatureAt(
+      Math.min(endAngle, angle + stepAngle * 4),
+      trackId,
+    );
+    const dominant =
+      Math.abs(aheadCurv) > Math.abs(curv) ? aheadCurv : curv;
+    const absCurv = Math.abs(dominant);
+    metersSinceSide += stepMeters;
+    metersSinceOverhead += stepMeters;
+    if (absCurv < 0.0115) continue;
+
+    const severe = absCurv > 0.016;
+    const direction: "left" | "right" = dominant > 0 ? "left" : "right";
+    const outsideSign = dominant > 0 ? -1 : 1;
+    const center = trackCenter(angle, trackId);
+    const tangent = trackTangent(angle, trackId);
+    const nx = tangent.z;
+    const nz = -tangent.x;
+
+    // Outer-wall glowing chevron boards facing oncoming drivers
+    const sideSpacing = severe ? 11 : 18;
+    if (metersSinceSide >= sideSpacing) {
+      metersSinceSide = 0;
+      const lat = outsideSign * (halfWidth + 1.15);
+      const bx = center.x + nx * lat;
+      const bz = center.z + nz * lat;
+      const faceX = -tangent.x * 0.78 - nx * outsideSign * 0.62;
+      const faceZ = -tangent.z * 0.78 - nz * outsideSign * 0.62;
+      placements.push({
+        angle,
+        x: bx,
+        z: bz,
+        yaw: Math.atan2(faceX, faceZ),
+        direction,
+        severe,
+        overhead: false,
+      });
+    }
+
+    // Overhead glowing directional banner at entry & apex of harsh turns/swirls
+    if (severe && metersSinceOverhead >= 26) {
+      metersSinceOverhead = 0;
+      placements.push({
+        angle,
+        x: center.x,
+        z: center.z,
+        yaw: Math.atan2(-tangent.x, -tangent.z),
+        direction,
+        severe: true,
+        overhead: true,
+      });
+    }
+  }
+
+  if (placements.length === 0) return null;
+
+  const group = new THREE.Group();
+  const texLeftStd = createDirectionalSignTexture("left", false);
+  const texRightStd = createDirectionalSignTexture("right", false);
+  const texLeftSev = createDirectionalSignTexture("left", true);
+  const texRightSev = createDirectionalSignTexture("right", true);
+  for (const t of [texLeftStd, texRightStd, texLeftSev, texRightSev]) {
+    if (t) disposables.push(t);
+  }
+
+  const matFor = (dir: "left" | "right", sev: boolean) =>
+    new THREE.MeshBasicMaterial({
+      map:
+        dir === "left"
+          ? sev
+            ? texLeftSev
+            : texLeftStd
+          : sev
+            ? texRightSev
+            : texRightStd,
+      side: THREE.DoubleSide,
+    });
+  const mats = {
+    leftStd: matFor("left", false),
+    rightStd: matFor("right", false),
+    leftSev: matFor("left", true),
+    rightSev: matFor("right", true),
+  };
+  const postMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    metalness: 0.7,
+    roughness: 0.35,
+  });
+
+  const sideBoardGeo = new THREE.PlaneGeometry(4.4, 1.75);
+  const overheadBoardGeo = new THREE.PlaneGeometry(5.6, 1.85);
+  const postGeo = new THREE.CylinderGeometry(0.11, 0.13, 2.6, 6);
+
+  const entries: { obj: THREE.Object3D; angle: number; yOffset: number }[] = [];
+
+  for (const p of placements) {
+    const holder = new THREE.Group();
+    const mat =
+      p.direction === "left"
+        ? p.severe
+          ? mats.leftSev
+          : mats.leftStd
+        : p.severe
+          ? mats.rightSev
+          : mats.rightStd;
+    if (p.overhead) {
+      const board = new THREE.Mesh(overheadBoardGeo, mat);
+      holder.add(board);
+      holder.position.set(p.x, 4.35, p.z);
+      holder.rotation.y = p.yaw;
+      group.add(holder);
+      entries.push({ obj: holder, angle: p.angle, yOffset: 4.35 });
+    } else {
+      const board = new THREE.Mesh(sideBoardGeo, mat);
+      board.position.y = 2.1;
+      const postL = new THREE.Mesh(postGeo, postMat);
+      postL.position.set(-1.3, 1.1, -0.06);
+      const postR = new THREE.Mesh(postGeo, postMat);
+      postR.position.set(1.3, 1.1, -0.06);
+      holder.add(board, postL, postR);
+      holder.position.set(p.x, 0, p.z);
+      holder.rotation.y = p.yaw;
+      group.add(holder);
+      entries.push({ obj: holder, angle: p.angle, yOffset: 0 });
+    }
+  }
+
+  const updateHeights = () => {
+    for (const e of entries) {
+      const y = getTrackRoadHeightAt(trackId, e.angle);
+      e.obj.position.y = y + e.yOffset;
+    }
+  };
+  updateHeights();
+  return { group, updateHeights };
 }
 
 /** Procedural lit window-grid facade texture for Midnight Neon skyscrapers. */
@@ -2319,6 +2547,10 @@ export function buildRacingWorld({
   let finishLineGroup: THREE.Group | null = null;
   const roadArrows = createRoadDirectionArrows(trackId, importedMap, disposables);
   if (roadArrows) scene.add(roadArrows.mesh);
+  const cornerArrows = importedMap
+    ? createImportedCornerArrows(trackId, disposables)
+    : null;
+  if (cornerArrows) scene.add(cornerArrows.group);
 
   const syncImportedMapGround = (root: THREE.Group) => {
     root.updateMatrixWorld(true);
@@ -2335,6 +2567,7 @@ export function buildRacingWorld({
         getTrackRoadHeightAt(trackId, finishLineAngle) + 0.055;
     }
     roadArrows?.updateHeights();
+    cornerArrows?.updateHeights();
   };
 
   if (trackMeta.mapUrl) {

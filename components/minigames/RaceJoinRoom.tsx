@@ -50,8 +50,28 @@ export default function RaceJoinRoom({
     initialCode ? inferRaceRoomKind(normalizeRaceRoomCode(initialCode)) : "two",
   );
   const kindTouchedRef = useRef(false);
+  const autoJoinedRef = useRef<string | null>(null);
   const [sixQr, setSixQr] = useState<string | null>(null);
   const [sixQrError, setSixQrError] = useState<string | null>(null);
+
+  // When arriving via an invite link, join the room automatically instead of
+  // stopping on the manual join form.
+  useEffect(() => {
+    const clean = normalizeRaceRoomCode(initialCode ?? "");
+    if (!clean || autoJoinedRef.current === clean) return;
+    const inferred = inferRaceRoomKind(clean);
+    if (inferred === "two" && isValidTwoPlayerCode(clean) && phase === "idle") {
+      autoJoinedRef.current = clean;
+      onJoinTwoPlayer(clean, (defaultName || "Player").trim() || "Player");
+    } else if (
+      inferred === "six" &&
+      isValidRaceRoomCode(clean) &&
+      onJoinSixOnline
+    ) {
+      autoJoinedRef.current = clean;
+      onJoinSixOnline(clean, (defaultName || "Player").trim() || "Player");
+    }
+  }, [defaultName, initialCode, onJoinSixOnline, onJoinTwoPlayer, phase]);
 
   const wheelUrl =
     kind === "six" && isValidRaceRoomCode(code) && hostOrigin

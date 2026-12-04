@@ -704,10 +704,10 @@ export default function BadmintonArena({
       if (lastHitter === hitterColor) return;
       if (side === 1 && currentShuttle.vz <= 0) return;
       if (side === -1 && currentShuttle.vz >= 0) return;
-      if (Math.abs(currentShuttle.z - plane) > 0.38) return;
+      if (Math.abs(currentShuttle.z - plane) > 0.46) return;
       if (
-        Math.abs(currentShuttle.x - racket.x) > BAD_RACKET_HALF + 0.08 ||
-        Math.abs(currentShuttle.y - racket.y) > BAD_RACKET_HALF + 0.08
+        Math.abs(currentShuttle.x - racket.x) > BAD_RACKET_HALF + 0.14 ||
+        Math.abs(currentShuttle.y - racket.y) > BAD_RACKET_HALF + 0.14
       ) {
         return;
       }
@@ -735,48 +735,57 @@ export default function BadmintonArena({
       } else {
         const queuedSmash = isLocalHitter && nowMs < smashQueuedUntil;
         const queuedDrop = isLocalHitter && nowMs < dropQueuedUntil;
-        const rawPush = clamp((vel.z ?? 0) * 0.48, 0, 1.9);
-        const smashBoost = queuedSmash ? Math.max(rawPush, 1.55) : rawPush;
+        const rawPush = clamp((vel.z ?? 0) * 0.6, 0, 2.0);
+        const smashBoost = queuedSmash ? Math.max(rawPush, 1.7) : rawPush;
         isDrop = queuedDrop && !queuedSmash;
-        isSmash = !isDrop && (smashBoost > 0.85 || (currentShuttle.y >= 1.92 && smashBoost > 0.35));
+        isSmash = !isDrop && (smashBoost > 0.9 || (currentShuttle.y >= 1.85 && smashBoost > 0.4));
 
+        // Compute crisp, net-clearing shuttlecock velocities with authentic
+        // aerodynamic drag compensation so smashes fire steeply, drops kiss
+        // the tape, and low digs lift cleanly into deep clears.
+        const distToNet = Math.max(0.5, Math.abs(currentShuttle.z));
+        let vzMag: number;
+        let vy: number;
         if (isDrop) {
-          // Delicate drop shot that just clears the net and falls short
-          currentShuttle.vz = -side * clamp(3.35 + Math.abs(vel.x) * 0.08, 3.1, 4.1);
-          currentShuttle.vy = clamp(
-            2.65 + Math.max(0, 1.5 - currentShuttle.y) * 1.15,
-            2.1,
-            3.6,
-          );
-          const lateral =
-            currentShuttle.vx * 0.25 +
-            (currentShuttle.x - racket.x) * 1.7 +
-            vel.x * 0.42;
-          currentShuttle.vx = clamp(lateral, -BAD_MAX_VX * 0.82, BAD_MAX_VX * 0.82);
+          vzMag = 4.25;
+          const tNet = distToNet / (vzMag * 0.86);
+          const neededVy = (BAD_NET_HEIGHT + 0.18 - currentShuttle.y) / tNet + 0.5 * BAD_GRAVITY * tNet;
+          vy = clamp(Math.max(2.3, neededVy), 2.1, 4.4);
+        } else if (isSmash && currentShuttle.y >= 1.58) {
+          vzMag = clamp(7.8 + smashBoost * 0.9, 7.6, 9.8);
+          const tNet = distToNet / (vzMag * 0.85);
+          const neededVy = (BAD_NET_HEIGHT + 0.12 - currentShuttle.y) / tNet + 0.5 * BAD_GRAVITY * tNet;
+          vy = clamp(neededVy, -0.4, 2.4);
         } else {
-          currentShuttle.vz =
-            -side *
-            clamp(
-              Math.abs(currentShuttle.vz) * 1.05 + 0.45 + smashBoost,
-              4.3,
-              8.6,
-            );
-          const liftFloor = clamp(
-            2.15 + Math.max(0, 1.5 - currentShuttle.y) * 1.35 - smashBoost * 0.9,
-            isSmash ? 0.65 : 1.05,
-            3.6,
+          // Crisp drive or high defensive clear depending on contact height
+          const lowDig = currentShuttle.y < 1.35;
+          vzMag = lowDig
+            ? 6.1
+            : clamp(6.2 + smashBoost * 0.85, 5.8, 8.2);
+          const tNet = distToNet / (vzMag * 0.86);
+          const clearance = lowDig ? 0.55 : 0.24;
+          const neededVy =
+            (BAD_NET_HEIGHT + clearance - currentShuttle.y) / tNet +
+            0.5 * BAD_GRAVITY * tNet;
+          vy = clamp(
+            Math.max(neededVy, lowDig ? 4.4 : 2.35 + clamp(vel.y * 0.25, -0.5, 0.9)),
+            1.35,
+            6.2,
           );
-          currentShuttle.vy = clamp(
-            Math.max(liftFloor, 1.5 + vel.y * 0.35 - smashBoost * 0.22),
-            isSmash ? 0.65 : 1.05,
-            4.6,
-          );
-          const lateral =
-            currentShuttle.vx * 0.35 +
-            (currentShuttle.x - racket.x) * 2.1 +
-            vel.x * 0.58;
-          currentShuttle.vx = clamp(lateral, -BAD_MAX_VX, BAD_MAX_VX);
         }
+        currentShuttle.vz = -side * vzMag;
+        currentShuttle.vy = vy;
+
+        const clampedSwipe = clamp(vel.x, -4.5, 4.5);
+        const rawVx =
+          currentShuttle.vx * 0.22 +
+          (currentShuttle.x - racket.x) * 2.0 +
+          clampedSwipe * 0.52;
+        const estFlight = Math.max(0.45, (distToNet + 2.2) / (vzMag * 0.72));
+        const maxVx = (BAD_COURT_HALF_WIDTH - 0.18 - currentShuttle.x) / estFlight;
+        const minVx = (-BAD_COURT_HALF_WIDTH + 0.18 - currentShuttle.x) / estFlight;
+        currentShuttle.vx = clamp(clamp(rawVx, minVx, maxVx), -BAD_MAX_VX, BAD_MAX_VX);
+
         smashQueuedUntil = 0;
         dropQueuedUntil = 0;
       }
@@ -956,32 +965,32 @@ export default function BadmintonArena({
       let ty = localRacketPos.y;
       if (frame.active) {
         tx = clamp(
-          frame.ndcX * localSign * BAD_RACKET_MAX_X,
+          frame.ndcX * 1.48 * localSign * BAD_RACKET_MAX_X,
           -BAD_RACKET_MAX_X,
           BAD_RACKET_MAX_X,
         );
-        ty = clamp(1.62 + frame.ndcY * 1.05, BAD_RACKET_MIN_Y, BAD_RACKET_MAX_Y);
-        const targetDepthZ = clamp((frame.depth - 0.5) * 0.62, -0.28, 0.34);
+        ty = clamp(1.68 + frame.ndcY * 1.45, BAD_RACKET_MIN_Y, BAD_RACKET_MAX_Y);
+        const targetDepthZ = clamp((frame.depth - 0.45) * 0.85, -0.32, 0.42);
         localDepthZ +=
-          (targetDepthZ - localDepthZ) * (1 - Math.exp(-16 * dt));
-        localVel.z = frame.depthVelocity;
+          (targetDepthZ - localDepthZ) * (1 - Math.exp(-28 * dt));
+        localVel.z = frame.depthVelocity * 1.35;
       } else if (manual) {
         tx = clamp(
-          manual.x * localSign * BAD_RACKET_MAX_X,
+          manual.x * 1.2 * localSign * BAD_RACKET_MAX_X,
           -BAD_RACKET_MAX_X,
           BAD_RACKET_MAX_X,
         );
-        ty = clamp(1.62 + manual.y * 1.05, BAD_RACKET_MIN_Y, BAD_RACKET_MAX_Y);
-        const lungeTarget = now < smashQueuedUntil ? 0.24 : 0;
-        localDepthZ += (lungeTarget - localDepthZ) * (1 - Math.exp(-18 * dt));
-        localVel.z = now < smashQueuedUntil ? 3.2 : 0;
+        ty = clamp(1.68 + manual.y * 1.25, BAD_RACKET_MIN_Y, BAD_RACKET_MAX_Y);
+        const lungeTarget = now < smashQueuedUntil ? 0.28 : 0;
+        localDepthZ += (lungeTarget - localDepthZ) * (1 - Math.exp(-28 * dt));
+        localVel.z = now < smashQueuedUntil ? 3.6 : 0;
       }
-      // Snappy racket tracking
-      const follow = 1 - Math.exp(-26 * dt);
+      // Ultra-snappy racket tracking
+      const follow = 1 - Math.exp(-44 * dt);
       localRacketPos.x += (tx - localRacketPos.x) * follow;
       localRacketPos.y += (ty - localRacketPos.y) * follow;
-      localVel.x = (localRacketPos.x - previousLocal.x) / Math.max(0.016, dt);
-      localVel.y = (localRacketPos.y - previousLocal.y) / Math.max(0.016, dt);
+      localVel.x = (localRacketPos.x - previousLocal.x) / Math.max(0.012, dt);
+      localVel.y = (localRacketPos.y - previousLocal.y) / Math.max(0.012, dt);
       previousLocal = { ...localRacketPos };
 
       if (role === "practice") {

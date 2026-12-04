@@ -32,8 +32,8 @@ export const BAD_RACKET_MIN_Y = 0.7;
 export const BAD_RACKET_MAX_Y = 2.65;
 export const BAD_SHUTTLE_FLOOR = 0.12;
 export const BAD_GRAVITY = 7.2;
-export const BAD_DRAG = 0.085;
-export const BAD_MAX_VX = 4.8;
+export const BAD_DRAG = 0.095;
+export const BAD_MAX_VX = 5.2;
 
 export type BadShuttleState = {
   x: number;

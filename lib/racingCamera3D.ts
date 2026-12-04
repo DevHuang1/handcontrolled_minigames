@@ -15,8 +15,9 @@ export function resolveRaceCameraObstruction({
   mapRoot,
   raycaster,
   direction,
-  minDistance = 2.8,
+  minDistance = 2.6,
   clearance = 0.7,
+  maxCameraY,
 }: {
   desired: THREE.Vector3;
   anchor: THREE.Vector3;
@@ -25,7 +26,11 @@ export function resolveRaceCameraObstruction({
   direction: THREE.Vector3;
   minDistance?: number;
   clearance?: number;
+  maxCameraY?: number;
 }): void {
+  if (maxCameraY !== undefined && Number.isFinite(maxCameraY)) {
+    desired.y = Math.min(desired.y, maxCameraY);
+  }
   if (!mapRoot) return;
   direction.subVectors(desired, anchor);
   const distance = direction.length();
@@ -37,7 +42,11 @@ export function resolveRaceCameraObstruction({
   if (!hits.length) return;
   const safeDistance = Math.max(minDistance, hits[0].distance - clearance);
   desired.copy(anchor).addScaledVector(direction, safeDistance);
-  desired.y = Math.max(desired.y, anchor.y + 1.05);
+  const floorY = anchor.y + 0.35;
+  desired.y =
+    maxCameraY !== undefined && Number.isFinite(maxCameraY)
+      ? Math.min(maxCameraY, Math.max(desired.y, floorY))
+      : Math.max(desired.y, floorY);
 }
 
 /**

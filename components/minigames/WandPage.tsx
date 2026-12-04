@@ -12,19 +12,21 @@ import {
   ALL_SPELLS,
   DEFAULT_WAND_LOADOUT,
   GLYPH_SLOTS,
-  SPELL_COOLDOWNS_MS,
   SPELL_META,
   WAND_LOADOUT_PRESETS,
   WAND_LOADOUT_STORAGE_KEY,
+  WAND_MANA_PER_TURN,
+  WAND_MAX_HEALTH,
+  WAND_MAX_MANA,
   applySpell,
   chooseWandAiSpell,
-  emptySpellCooldowns,
   initialWandState,
   isSpell,
   loadoutSpells,
   parseSpellLoadout,
   parseWandEvent,
   parseWandState,
+  passTurn,
   type Spell,
   type SpellCategory,
   type SpellLoadout,
@@ -39,15 +41,6 @@ type WandPageProps = {
   initialInviteCode?: string | null;
   onInviteCodeConsumed?: () => void;
 };
-
-type CooldownMap = Record<WandColor, Record<Spell, number>>;
-
-function emptyCooldowns(): CooldownMap {
-  return {
-    w: emptySpellCooldowns(),
-    b: emptySpellCooldowns(),
-  };
-}
 
 function loadStoredLoadout(): SpellLoadout {
   if (typeof window === "undefined") return { ...DEFAULT_WAND_LOADOUT };
@@ -97,12 +90,11 @@ export default function WandPage({
   const [event, setEvent] = useState<WandEvent | null>(null);
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [status, setStatus] = useState(
-    "Choose your 6-spell loadout, then start a duel or practice.",
+    "Choose your 6-spell Mana deck, then enter a turn-based duel.",
   );
   const stateRef = useRef(duel);
   const modeRef = useRef(mode);
   const eventIdRef = useRef(0);
-  const lastCastRef = useRef<CooldownMap>(emptyCooldowns());
   useEffect(() => {
     stateRef.current = duel;
   }, [duel]);
@@ -144,7 +136,6 @@ export default function WandPage({
     setLoadout((prev) => {
       if (prev[selectedSlot] === spell) return prev;
       const next: SpellLoadout = { ...prev };
-      // If already equipped in another glyph slot, swap cleanly so all 6 remain unique
       const existingSlot = GLYPH_SLOTS.find((g) => prev[g] === spell);
       if (existingSlot) {
         next[existingSlot] = prev[selectedSlot];
@@ -161,7 +152,7 @@ export default function WandPage({
   }
 
   function hostBroadcast(next: WandState, nextEvent: WandEvent | null): void {
-    if (mode !== "online" || color !== "w") return;
+    if (modeRef.current !== "online" || color !== "w") return;
     sendRelay({ t: "wand-state", state: next });
     if (nextEvent) sendRelay({ t: "wand-event", event: nextEvent });
   }
@@ -169,18 +160,13 @@ export default function WandPage({
   function hostSpell(by: WandColor, spell: Spell): boolean {
     const now = Date.now();
     if (stateRef.current.winner) return false;
-    const cooldown = SPELL_COOLDOWNS_MS[spell];
-    if (now < lastCastRef.current[by][spell] + cooldown) {
-      hostBroadcast(stateRef.current, null);
-      return false;
-    }
-    lastCastRef.current[by][spell] = now;
     const result = applySpell(
       stateRef.current,
       by,
       spell,
       now,
       ++eventIdRef.current,
+      { freeCast: modeRef.current === "dummy" },
     );
     if (result.event) {
       applyNext(result.state, result.event);
@@ -188,6 +174,18 @@ export default function WandPage({
       return true;
     }
     hostBroadcast(stateRef.current, null);
+    return false;
+  }
+
+  function hostPassTurn(by: WandColor): boolean {
+    const now = Date.now();
+    if (stateRef.current.winner || modeRef.current === "dummy") return false;
+    const result = passTurn(stateRef.current, by, now, ++eventIdRef.current);
+    if (result.event) {
+      applyNext(result.state, result.event);
+      hostBroadcast(result.state, result.event);
+      return true;
+    }
     return false;
   }
 
@@ -206,7 +204,7 @@ export default function WandPage({
     setPendingInviteCode(null);
     onInviteCodeConsumed?.();
     setMode("online");
-    setStatus("Duel connected. Draw a glyph to cast.");
+    setStatus("Duel connected. White goes first.");
   }
 
   function handleRelay(
@@ -230,8 +228,11 @@ export default function WandPage({
       }
       return;
     }
+    if (payload.t === "wand-pass" && from === "b" && color === "w") {
+      hostPassTurn("b");
+      return;
+    }
     if (payload.t === "wand-rematch" && from === "b" && color === "w") {
-      lastCastRef.current = emptyCooldowns();
       setEvent(null);
       const next = initialWandState();
       applyNext(next, null);
@@ -244,64 +245,51 @@ export default function WandPage({
     sendRelay({ t: "wand-state", state: duel });
   }, [mode, color, peerConnected, duel, sendRelay]);
 
-  // Practice vs AI: AI rotates through the 4 curated preset loadouts across matches
+  // Practice vs AI: AI takes its turn cleanly after a brief cinematic beat
   const aiPreset =
     WAND_LOADOUT_PRESETS[practiceMatchId % WAND_LOADOUT_PRESETS.length];
 
   useEffect(() => {
-    if (mode !== "practice") return;
+    if (mode !== "practice" || duel.winner || duel.turn !== "b") return;
     const aiSpells = loadoutSpells(aiPreset.loadout);
-    let lastAiCastAt = Date.now() - 800;
-    const timer = window.setInterval(() => {
+    const timer = window.setTimeout(() => {
       const current = stateRef.current;
-      if (current.winner) return;
+      if (current.winner || current.turn !== "b") return;
+      const choice = chooseWandAiSpell(current, "b", {
+        allowedSpells: aiSpells,
+      });
+      if (!choice) return;
       const now = Date.now();
-      const castGap = 1050 + Math.random() * 450;
-      if (now - lastAiCastAt < castGap) return;
-      const spell = chooseWandAiSpell(
-        current,
-        "b",
-        lastCastRef.current.b,
-        now,
-        {
-          playerLastCastAt: lastCastRef.current.w,
-          allowedSpells: aiSpells,
-        },
-      );
-      if (!spell) return;
-      lastAiCastAt = now;
-      lastCastRef.current.b[spell] = now;
-      const result = applySpell(
-        current,
-        "b",
-        spell,
-        now,
-        ++eventIdRef.current,
-      );
+      const result =
+        choice === "meditate"
+          ? passTurn(current, "b", now, ++eventIdRef.current)
+          : applySpell(current, "b", choice, now, ++eventIdRef.current);
       if (result.event) {
         stateRef.current = result.state;
         setDuel(result.state);
         setEvent(result.event);
       }
-    }, 300);
-    return () => window.clearInterval(timer);
-  }, [mode, practiceMatchId, aiPreset]);
+    }, 1050);
+    return () => window.clearTimeout(timer);
+  }, [mode, duel.turn, duel.turnNumber, duel.winner, aiPreset]);
 
   function startPractice(): void {
-    lastCastRef.current = emptyCooldowns();
     setEvent(null);
     setDuel(initialWandState());
     setPracticeMatchId((id) => id + 1);
     setMode("practice");
-    setStatus("Practice vs AI — draw glyphs to defeat the rival sorcerer.");
+    setStatus("Turn-based duel vs AI — manage your Mana and draw glyphs.");
   }
 
   function startDummy(): void {
-    lastCastRef.current = emptyCooldowns();
     setEvent(null);
-    setDuel(initialWandState());
+    const dummyState = {
+      ...initialWandState(),
+      mana: { w: WAND_MAX_MANA, b: WAND_MAX_MANA },
+    };
+    setDuel(dummyState);
     setMode("dummy");
-    setStatus("Training dummy — test your spell loadout and glyph shapes.");
+    setStatus("Training dummy — unlimited Mana to practice glyphs & combos.");
   }
 
   function startOnline(): void {
@@ -317,7 +305,7 @@ export default function WandPage({
     setEvent(null);
     setDuel(initialWandState());
     setMode("menu");
-    setStatus("Choose your 6-spell loadout, then start a duel or practice.");
+    setStatus("Choose your 6-spell Mana deck, then enter a turn-based duel.");
   }
 
   function closeLobby(): void {
@@ -328,7 +316,7 @@ export default function WandPage({
     setMode("menu");
     setEvent(null);
     setDuel(initialWandState());
-    setStatus("Choose your 6-spell loadout, then start a duel or practice.");
+    setStatus("Choose your 6-spell Mana deck, then enter a turn-based duel.");
   }
 
   function handleCast(spell: Spell): void {
@@ -345,11 +333,28 @@ export default function WandPage({
     }
   }
 
+  function handlePassTurn(): void {
+    if (mode === "practice") {
+      hostPassTurn("w");
+      return;
+    }
+    if (mode !== "online" || !color || duel.winner) return;
+    if (color === "w") {
+      hostPassTurn("w");
+    } else {
+      sendRelay({ t: "wand-pass" });
+      setStatus("Meditating…");
+    }
+  }
+
   function handleRematch(): void {
-    lastCastRef.current = emptyCooldowns();
     setEvent(null);
     if (mode === "practice" || mode === "dummy") {
-      setDuel(initialWandState());
+      const next =
+        mode === "dummy"
+          ? { ...initialWandState(), mana: { w: WAND_MAX_MANA, b: WAND_MAX_MANA } }
+          : initialWandState();
+      setDuel(next);
       if (mode === "practice") setPracticeMatchId((id) => id + 1);
       setStatus(mode === "practice" ? "New duel vs AI." : "Practice reset.");
       return;
@@ -387,23 +392,29 @@ export default function WandPage({
     : null;
   const canCast =
     !duel.winner &&
-    (solo || (online && peerConnected && Boolean(color)));
+    (mode === "dummy" ||
+      (mode === "practice" && duel.turn === "w") ||
+      (online && peerConnected && Boolean(color) && duel.turn === color));
   const statusMessage =
     mode === "dummy"
-      ? "Training dummy — draw with your index finger or mouse."
+      ? "Training dummy — unlimited Mana"
       : mode === "practice"
         ? duel.winner
           ? duel.winner === myColor
             ? "You win the duel."
             : "Rival sorcerer wins the duel."
-          : `Duel vs AI (${aiPreset.name})`
+          : duel.turn === "w"
+            ? `Your turn vs AI (${aiPreset.name})`
+            : `AI (${aiPreset.name}) is casting…`
         : online && !peerConnected
           ? "Waiting for your opponent…"
           : duel.winner
             ? duel.winner === myColor
               ? "You win the duel."
               : "You lost the duel."
-            : "Draw a glyph to cast.";
+            : duel.turn === myColor
+              ? "Your turn — draw a glyph or tap a spell."
+              : "Opponent's turn…";
 
   if (showArena && myColor) {
     return (
@@ -413,9 +424,11 @@ export default function WandPage({
           state={duel}
           playerColor={myColor}
           canCast={canCast}
+          isTrainingDummy={mode === "dummy"}
           event={event}
           loadout={loadout}
           onCast={handleCast}
+          onPassTurn={handlePassTurn}
           onExit={handleExit}
           onChangeSpells={returnToSpellbook}
           onRematch={handleRematch}
@@ -475,7 +488,7 @@ export default function WandPage({
             ← All Games
           </Button>
           <Badge variant="accent" className="font-mono text-[10px]">
-            12-Spell 3D Wand Duel
+            Turn-Based · {WAND_MAX_HEALTH} HP · {WAND_MAX_MANA} Mana
           </Badge>
         </div>
 
@@ -484,11 +497,13 @@ export default function WandPage({
             <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
               <div>
                 <h1 className="font-mono text-2xl font-bold text-amber-400">
-                  🪄 Wand Duel
+                  🪄 Wand Duel · Turn-Based
                 </h1>
                 <p className="mt-1 text-sm text-zinc-300">
-                  Equip 6 spells from the 12-spell grimoire into your drawable
-                  glyph slots before entering the Arcane Sanctum.
+                  Both duelists start with {WAND_MAX_HEALTH} HP and regenerate +
+                  {WAND_MANA_PER_TURN} Mana each turn (max {WAND_MAX_MANA}).
+                  Build a balanced 6-spell Mana deck before entering the Arcane
+                  Sanctum.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -544,7 +559,7 @@ export default function WandPage({
                       <GlyphIcon kind={glyphId} color={meta.color} />
                       <div className="min-w-0">
                         <div className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">
-                          {GLYPH_NAMES[glyphId]}
+                          {GLYPH_NAMES[glyphId]} · {meta.manaCost}💎
                         </div>
                         <div className="truncate font-mono text-xs font-semibold text-zinc-100">
                           {meta.emoji} {meta.label}
@@ -566,7 +581,7 @@ export default function WandPage({
                   </span>
                 </span>
                 <span className="font-mono text-[10px] text-zinc-500">
-                  12 spells available
+                  12 balanced spells · 2–6 Mana
                 </span>
               </div>
 

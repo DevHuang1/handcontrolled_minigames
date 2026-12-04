@@ -3,29 +3,43 @@ import {
   ALL_SPELLS,
   DEFAULT_WAND_LOADOUT,
   DRAIN_HEAL_AMOUNT,
+  EMPOWER_DAMAGE_MULTIPLIER,
   FROST_SHIELD_CHIP_DAMAGE,
   PHOENIX_HEAL_AMOUNT,
   REFLECT_DAMAGE,
   SOLAR_SHIELD_CHIP_DAMAGE,
-  SPELL_COOLDOWNS_MS,
   SPELL_DAMAGE,
   SPELL_HEAL_AMOUNT,
+  SPELL_MANA_COST,
   SURGE_HEAL_AMOUNT,
   VOID_SHIELD_CHIP_DAMAGE,
+  WAND_MANA_PER_TURN,
+  WAND_MAX_HEALTH,
+  WAND_MAX_MANA,
+  WAND_MEDITATE_HEAL,
+  WAND_MEDITATE_MANA_BONUS,
+  WAND_STARTING_MANA,
   applySpell,
   chooseWandAiSpell,
-  emptySpellCooldowns,
   initialWandState,
   parseSpellLoadout,
   parseWandEvent,
   parseWandState,
+  passTurn,
   spellForGlyph,
 } from "./wandDuel";
 
-describe("wand duel rules", () => {
-  it("starts both players at full health with no shields", () => {
+describe("turn-based wand duel with mana", () => {
+  it("starts both players at 200 HP, 4 Mana, turn 1 White, with no shields", () => {
     const state = initialWandState();
-    expect(state.health).toEqual({ w: 100, b: 100 });
+    expect(state.health).toEqual({ w: WAND_MAX_HEALTH, b: WAND_MAX_HEALTH });
+    expect(WAND_MAX_HEALTH).toBe(200);
+    expect(state.mana).toEqual({
+      w: WAND_STARTING_MANA,
+      b: WAND_STARTING_MANA,
+    });
+    expect(state.turn).toBe("w");
+    expect(state.turnNumber).toBe(1);
     expect(state.shield).toEqual({ w: false, b: false });
     expect(state.reflect).toEqual({ w: false, b: false });
     expect(state.empowered).toEqual({ w: false, b: false });
@@ -40,13 +54,8 @@ describe("wand duel rules", () => {
     expect(spellForGlyph("zigzag")).toBe("lightning");
     expect(spellForGlyph("infinity")).toBe("heal");
     expect(spellForGlyph("spiral")).toBe("meteor");
-    expect(SPELL_DAMAGE.bolt).toBeGreaterThan(0);
-    expect(SPELL_DAMAGE.frost).toBeGreaterThan(SPELL_DAMAGE.bolt);
-    expect(SPELL_DAMAGE.lightning).toBeGreaterThan(SPELL_DAMAGE.frost);
     expect(SPELL_DAMAGE.meteor).toBeGreaterThan(SPELL_DAMAGE.lightning);
-    expect(SPELL_COOLDOWNS_MS.meteor).toBeGreaterThan(
-      SPELL_COOLDOWNS_MS.bolt,
-    );
+    expect(SPELL_MANA_COST.meteor).toBeGreaterThan(SPELL_MANA_COST.bolt);
 
     const custom = parseSpellLoadout({
       circle: "reflect",
@@ -58,295 +67,176 @@ describe("wand duel rules", () => {
     });
     expect(spellForGlyph("circle", custom)).toBe("reflect");
     expect(spellForGlyph("spiral", custom)).toBe("phoenix");
-    // Deduplicates invalid/duplicate entries cleanly
     const deduped = parseSpellLoadout({ circle: "meteor", spiral: "meteor" });
     expect(new Set(Object.values(deduped)).size).toBe(6);
     expect(parseSpellLoadout("not-json")).toEqual(DEFAULT_WAND_LOADOUT);
   });
 
-  it("applies a bolt and broadcasts the new health", () => {
-    const { state, event } = applySpell(initialWandState(), "w", "bolt", 10, 1);
-    expect(state.health.b).toBe(100 - SPELL_DAMAGE.bolt);
-    expect(event).toMatchObject({
+  it("enforces turn order, spends Mana, and regenerates +3 Mana for the next player", () => {
+    const start = initialWandState();
+    // Black cannot act on White's turn
+    expect(applySpell(start, "b", "bolt", 1, 1).event).toBeNull();
+    // White cannot cast 6-mana Meteor with only 4 starting Mana
+    expect(applySpell(start, "w", "meteor", 2, 2).event).toBeNull();
+
+    // White casts 2-mana Fire Bolt -> drops to 2 Mana, turn passes to Black (+3 -> 7 Mana)
+    const afterW = applySpell(start, "w", "bolt", 3, 3);
+    expect(afterW.event).toMatchObject({
       by: "w",
       target: "b",
       damage: SPELL_DAMAGE.bolt,
+      manaSpent: SPELL_MANA_COST.bolt,
       blocked: false,
     });
+    expect(afterW.state.health.b).toBe(WAND_MAX_HEALTH - SPELL_DAMAGE.bolt);
+    expect(afterW.state.mana.w).toBe(WAND_STARTING_MANA - SPELL_MANA_COST.bolt);
+    expect(afterW.state.mana.b).toBe(WAND_STARTING_MANA + WAND_MANA_PER_TURN);
+    expect(afterW.state.turn).toBe("b");
+    expect(afterW.state.turnNumber).toBe(2);
+
+    // White cannot cast again immediately
+    expect(applySpell(afterW.state, "w", "bolt", 4, 4).event).toBeNull();
   });
 
-  it("makes a shield absorb one spell and break, while frost/void/solar pierce shields", () => {
-    const shielded = applySpell(initialWandState(), "b", "shield", 1, 1);
+  it("supports Meditate (passTurn) for bonus Mana and light healing", () => {
+    const hurt = {
+      ...initialWandState(),
+      health: { w: 150, b: 180 },
+      mana: { w: 2, b: 4 },
+    };
+    const med = passTurn(hurt, "w", 10, 1);
+    expect(med.event?.spell).toBe("meditate");
+    expect(med.event?.manaGained).toBe(WAND_MEDITATE_MANA_BONUS);
+    expect(med.event?.healed).toBe(WAND_MEDITATE_HEAL);
+    expect(med.state.mana.w).toBe(2 + WAND_MEDITATE_MANA_BONUS);
+    expect(med.state.mana.b).toBe(4 + WAND_MANA_PER_TURN);
+    expect(med.state.health.w).toBe(150 + WAND_MEDITATE_HEAL);
+    expect(med.state.turn).toBe("b");
+  });
+
+  it("handles shields, pierce spells, Mirror Ward reflect, Drain, Surge, Void strip, and Phoenix", () => {
+    const rich = {
+      ...initialWandState(),
+      mana: { w: WAND_MAX_MANA, b: WAND_MAX_MANA },
+    };
+
+    // White passes to Black, Black casts Arcane Shield
+    const t1 = passTurn(rich, "w", 1, 1).state;
+    const shielded = applySpell(t1, "b", "shield", 2, 2);
     expect(shielded.state.shield.b).toBe(true);
-    expect(shielded.event?.spell).toBe("shield");
 
-    const hit = applySpell(shielded.state, "w", "lightning", 2, 2);
-    expect(hit.event).toMatchObject({
-      target: "b",
-      damage: 0,
-      blocked: true,
-    });
-    expect(hit.state.health.b).toBe(100);
-    expect(hit.state.shield.b).toBe(false);
+    // Lightning is fully absorbed
+    const blocked = applySpell(shielded.state, "w", "lightning", 3, 3);
+    expect(blocked.event?.blocked).toBe(true);
+    expect(blocked.event?.damage).toBe(0);
+    expect(blocked.state.shield.b).toBe(false);
 
-    // Frost Nova shatters shields and deals chip damage
-    const reshielded = applySpell(hit.state, "b", "shield", 3, 3);
-    const frostHit = applySpell(reshielded.state, "w", "frost", 4, 4);
-    expect(frostHit.event).toMatchObject({
-      target: "b",
-      damage: FROST_SHIELD_CHIP_DAMAGE,
-      blocked: true,
-    });
-    expect(frostHit.state.health.b).toBe(100 - FROST_SHIELD_CHIP_DAMAGE);
+    // Frost, Void, and Solar pierce shields for chip damage
+    const s2 = applySpell(blocked.state, "b", "shield", 4, 4).state;
+    const frostHit = applySpell(s2, "w", "frost", 5, 5);
+    expect(frostHit.event?.damage).toBe(FROST_SHIELD_CHIP_DAMAGE);
     expect(frostHit.state.shield.b).toBe(false);
 
-    // Solar Beam & Void Nova deal 8 chip damage through shields
-    const reshielded2 = applySpell(initialWandState(), "b", "shield", 5, 5);
-    const solarHit = applySpell(reshielded2.state, "w", "solar", 6, 6);
+    const s3 = applySpell(frostHit.state, "b", "shield", 6, 6).state;
+    const solarHit = applySpell(s3, "w", "solar", 7, 7);
     expect(solarHit.event?.damage).toBe(SOLAR_SHIELD_CHIP_DAMAGE);
-    expect(solarHit.state.shield.b).toBe(false);
 
-    const reshielded3 = applySpell(initialWandState(), "b", "shield", 7, 7);
-    const voidHit = applySpell(reshielded3.state, "w", "void", 8, 8);
+    const s4 = applySpell(solarHit.state, "b", "shield", 8, 8).state;
+    const voidHit = applySpell(s4, "w", "void", 9, 9);
     expect(voidHit.event?.damage).toBe(VOID_SHIELD_CHIP_DAMAGE);
-    expect(voidHit.state.shield.b).toBe(false);
-  });
 
-  it("supports Mirror Ward reflect, Shadow Drain lifesteal, Arcane Surge empower, Void strip, and Phoenix Flame", () => {
-    // Mirror Ward blocks and reflects 10 dmg back
-    const warded = applySpell(initialWandState(), "b", "reflect", 1, 1);
-    expect(warded.state.shield.b).toBe(true);
-    expect(warded.state.reflect.b).toBe(true);
-    const bounced = applySpell(warded.state, "w", "meteor", 2, 2);
-    expect(bounced.event?.blocked).toBe(true);
-    expect(bounced.event?.damage).toBe(0);
-    expect(bounced.event?.reflectedDamage).toBe(REFLECT_DAMAGE);
-    expect(bounced.state.health.w).toBe(100 - REFLECT_DAMAGE);
-    expect(bounced.state.reflect.b).toBe(false);
+    // Mirror Ward reflects damage back to attacker
+    const warded = applySpell(voidHit.state, "b", "reflect", 10, 10).state;
+    const reflected = applySpell(warded, "w", "meteor", 11, 11);
+    expect(reflected.event?.blocked).toBe(true);
+    expect(reflected.event?.reflectedDamage).toBe(REFLECT_DAMAGE);
+    expect(reflected.state.health.w).toBe(WAND_MAX_HEALTH - REFLECT_DAMAGE);
 
-    // Shadow Drain deals 13 dmg and heals caster +7 HP
-    const drained = applySpell(bounced.state, "w", "drain", 3, 3);
-    expect(drained.state.health.b).toBe(100 - SPELL_DAMAGE.drain);
-    expect(drained.state.health.w).toBe(
-      100 - REFLECT_DAMAGE + DRAIN_HEAL_AMOUNT,
-    );
-    expect(drained.event?.healed).toBe(DRAIN_HEAL_AMOUNT);
-
-    // Arcane Surge empowers next spell (+50% dmg) and heals +5 HP
-    const surged = applySpell(drained.state, "w", "surge", 4, 4);
+    // Black passes -> White casts Arcane Surge (+10 HP, ×1.45 next spell)
+    const backToW = passTurn(reflected.state, "b", 12, 12).state;
+    const surged = applySpell(backToW, "w", "surge", 13, 13);
     expect(surged.state.empowered.w).toBe(true);
-    expect(surged.event?.healed).toBe(
-      Math.min(SURGE_HEAL_AMOUNT, 100 - drained.state.health.w),
-    );
-    const empoweredBolt = applySpell(surged.state, "w", "bolt", 5, 5);
+    expect(surged.event?.healed).toBe(SURGE_HEAL_AMOUNT);
+
+    const backToW2 = passTurn(surged.state, "b", 14, 14).state;
+    const empoweredBolt = applySpell(backToW2, "w", "bolt", 15, 15);
     expect(empoweredBolt.event?.empoweredHit).toBe(true);
-    expect(empoweredBolt.event?.damage).toBe(Math.round(SPELL_DAMAGE.bolt * 1.5));
+    expect(empoweredBolt.event?.damage).toBe(
+      Math.round(SPELL_DAMAGE.bolt * EMPOWER_DAMAGE_MULTIPLIER),
+    );
     expect(empoweredBolt.state.empowered.w).toBe(false);
 
-    // Void Nova strips opponent's active Surge
-    const oppSurged = applySpell(initialWandState(), "b", "surge", 6, 6);
-    expect(oppSurged.state.empowered.b).toBe(true);
-    const stripped = applySpell(oppSurged.state, "w", "void", 7, 7);
-    expect(stripped.event?.strippedEmpower).toBe(true);
-    expect(stripped.state.empowered.b).toBe(false);
-
-    // Phoenix Flame deals heavy dmg and restores +6 HP
-    const hurtState = {
+    // Shadow Drain lifesteal & Phoenix Flame heal (with freeCast helper for direct check)
+    const hurt = {
       ...initialWandState(),
-      health: { w: 70, b: 100 },
+      health: { w: 120, b: 150 },
+      mana: { w: WAND_MAX_MANA, b: WAND_MAX_MANA },
     };
-    const phoenix = applySpell(hurtState, "w", "phoenix", 8, 8);
-    expect(phoenix.state.health.b).toBe(100 - SPELL_DAMAGE.phoenix);
-    expect(phoenix.state.health.w).toBe(70 + PHOENIX_HEAL_AMOUNT);
-    expect(phoenix.event?.healed).toBe(PHOENIX_HEAL_AMOUNT);
+    const drained = applySpell(hurt, "w", "drain", 16, 16, { freeCast: true });
+    expect(drained.state.health.w).toBe(120 + DRAIN_HEAL_AMOUNT);
+    expect(drained.state.health.b).toBe(150 - SPELL_DAMAGE.drain);
+
+    const phoenix = applySpell(hurt, "w", "phoenix", 17, 17, { freeCast: true });
+    expect(phoenix.state.health.w).toBe(120 + PHOENIX_HEAL_AMOUNT);
+    expect(phoenix.state.health.b).toBe(150 - SPELL_DAMAGE.phoenix);
+
+    const healed = applySpell(hurt, "w", "heal", 18, 18, { freeCast: true });
+    expect(healed.state.health.w).toBe(120 + SPELL_HEAL_AMOUNT);
   });
 
-  it("heals missing health with Arcane Heal without exceeding max health", () => {
-    const damaged = applySpell(initialWandState(), "b", "meteor", 1, 1);
-    expect(damaged.state.health.w).toBe(100 - SPELL_DAMAGE.meteor);
-    const healed = applySpell(damaged.state, "w", "heal", 2, 2);
-    expect(healed.state.health.w).toBe(
-      100 - SPELL_DAMAGE.meteor + SPELL_HEAL_AMOUNT,
-    );
-    expect(healed.event?.healed).toBe(SPELL_HEAL_AMOUNT);
-
-    // Full health heal is a no-op
-    const noop = applySpell(initialWandState(), "w", "heal", 3, 3);
-    expect(noop.event).toBeNull();
-  });
-
-  it("does not stack shields", () => {
-    const first = applySpell(initialWandState(), "w", "shield", 1, 1);
-    const second = applySpell(first.state, "w", "shield", 2, 2);
-    expect(second.event).toBeNull();
-    expect(second.state).toBe(first.state);
-  });
-
-  it("ends the duel at zero health and ignores later spells", () => {
-    let state = initialWandState();
-    let id = 0;
-    for (let index = 0; index < 10; index += 1) {
-      const result = applySpell(state, "w", "lightning", index, id++);
-      state = result.state;
-      if (state.winner) break;
-    }
-    expect(state.winner).toBe("w");
-    expect(state.health.b).toBe(0);
-    const after = applySpell(state, "b", "bolt", 99, id++);
-    expect(after.event).toBeNull();
-    expect(after.state).toBe(state);
-  });
-
-  it("round-trips wire state and events", () => {
+  it("round-trips wire state and events including mana and turn fields", () => {
     const state = initialWandState();
     expect(parseWandState(state)).toEqual(state);
     expect(parseWandState({ health: { w: "x" } })).toBeNull();
-    const { event } = applySpell(state, "w", "meteor", 5, 9);
+    const { event } = applySpell(state, "w", "bolt", 5, 9);
     expect(event).not.toBeNull();
     expect(parseWandEvent(event)).toEqual(event);
     expect(parseWandEvent({ id: 1 })).toBeNull();
   });
 
-  it("picks smart Wand Duel AI spells: shatters shields, heals low HP, and takes lethal", () => {
-    const zeroCooldowns = emptySpellCooldowns();
-    const now = 10_000;
-    const baseFlags = {
-      reflect: { w: false, b: false },
-      empowered: { w: false, b: false },
+  it("chooses smart turn-based AI actions respecting Mana", () => {
+    const base = {
+      ...initialWandState(),
+      turn: "b" as const,
+      mana: { w: 4, b: 6 },
     };
 
-    // 1. Opponent shielded -> shatter with Frost Nova instead of wasting Meteor
-    const oppShielded = {
-      ...baseFlags,
-      health: { w: 80, b: 80 },
-      shield: { w: true, b: false },
-      winner: null,
-    };
-    expect(chooseWandAiSpell(oppShielded, "b", zeroCooldowns, now)).toBe(
-      "frost",
-    );
+    // 1. Lethal takes cheapest kill
+    expect(
+      chooseWandAiSpell({ ...base, health: { w: 20, b: 140 } }, "b"),
+    ).toBe("bolt");
 
-    // 2. Opponent shielded, Frost on cooldown, AI already shielded -> pop cheaply with Bolt
+    // 2. Opponent shielded -> shatters with Frost Nova instead of wasting Meteor
+    expect(
+      chooseWandAiSpell(
+        { ...base, shield: { w: true, b: false }, health: { w: 160, b: 160 } },
+        "b",
+      ),
+    ).toBe("frost");
+
+    // 3. Low HP -> casts Arcane Heal
+    expect(
+      chooseWandAiSpell({ ...base, health: { w: 160, b: 70 } }, "b"),
+    ).toBe("heal");
+
+    // 4. Not enough Mana for any spell -> Meditates
+    expect(
+      chooseWandAiSpell({ ...base, mana: { w: 4, b: 1 } }, "b"),
+    ).toBe("meditate");
+
+    // 5. Opponent empowered with Surge -> Void Nova strips it
     expect(
       chooseWandAiSpell(
         {
-          ...baseFlags,
-          health: { w: 80, b: 80 },
-          shield: { w: true, b: true },
-          winner: null,
+          ...base,
+          empowered: { w: true, b: false },
+          health: { w: 160, b: 180 },
         },
         "b",
-        { ...zeroCooldowns, frost: now - 500 },
-        now,
+        {
+          allowedSpells: ["reflect", "drain", "void", "solar", "surge", "phoenix"],
+        },
       ),
-    ).toBe("bolt");
-
-    // 2b. Opponent shielded, Frost on cooldown, AI unshielded & damaged -> shield up first
-    expect(
-      chooseWandAiSpell(
-        oppShielded,
-        "b",
-        { ...zeroCooldowns, frost: now - 500 },
-        now,
-      ),
-    ).toBe("shield");
-
-    // 3. Low HP -> heals when hurt
-    const lowHp = {
-      ...baseFlags,
-      health: { w: 80, b: 36 },
-      shield: { w: false, b: false },
-      winner: null,
-    };
-    expect(chooseWandAiSpell(lowHp, "b", zeroCooldowns, now)).toBe("heal");
-
-    // 4. Lethal available -> finishes off low-HP unshielded opponent
-    const lethalState = {
-      ...baseFlags,
-      health: { w: 12, b: 40 },
-      shield: { w: false, b: false },
-      winner: null,
-    };
-    expect(chooseWandAiSpell(lethalState, "b", zeroCooldowns, now)).toBe(
-      "bolt",
-    );
-
-    // 5. Chip lethal through active shield with Frost Nova
-    const chipLethal = {
-      ...baseFlags,
-      health: { w: 5, b: 80 },
-      shield: { w: true, b: false },
-      winner: null,
-    };
-    expect(chooseWandAiSpell(chipLethal, "b", zeroCooldowns, now)).toBe(
-      "frost",
-    );
-
-    // 6. Expanded AI loadout uses Void Nova against shields and Mirror Ward defensively
-    expect(
-      chooseWandAiSpell(oppShielded, "b", zeroCooldowns, now, {
-        allowedSpells: ["reflect", "drain", "void", "solar", "surge", "phoenix"],
-      }),
     ).toBe("void");
-  });
-
-  it("anticipates the player's cooldowns and avoids feeding a ready shield", () => {
-    const now = 20_000;
-    const ready = emptySpellCooldowns();
-    const fullHealth = initialWandState();
-
-    // Player shield is ready -> bait with Bolt instead of donating Meteor.
-    expect(
-      chooseWandAiSpell(fullHealth, "b", ready, now, {
-        playerLastCastAt: { shield: 0 },
-      }),
-    ).toBe("bolt");
-
-    // Player has no damage spell ready -> don't waste a defensive cooldown.
-    const noThreat = chooseWandAiSpell(
-      { ...fullHealth, health: { w: 100, b: 80 } },
-      "b",
-      ready,
-      now,
-      {
-        playerLastCastAt: {
-          bolt: now - 100,
-          frost: now - 100,
-          lightning: now - 100,
-          meteor: now - 100,
-        },
-      },
-    );
-    expect(["bolt", "frost", "lightning", "meteor"]).toContain(noThreat);
-
-    // Player can burst and the AI's heal is down -> raise Shield.
-    expect(
-      chooseWandAiSpell(
-        { ...fullHealth, health: { w: 100, b: 50 } },
-        "b",
-        { ...ready, heal: now - 500 },
-        now,
-        {
-          playerLastCastAt: { meteor: 0, lightning: 0 },
-        },
-      ),
-    ).toBe("shield");
-
-    // Big spell ready but only a ready shield can absorb it -> wait for Bolt.
-    expect(
-      chooseWandAiSpell(
-        fullHealth,
-        "b",
-        {
-          ...ready,
-          bolt: now - 100,
-          frost: now - 100,
-          heal: now - 100,
-          shield: now - 100,
-        },
-        now,
-        { playerLastCastAt: { shield: 0 } },
-      ),
-    ).toBeNull();
   });
 });

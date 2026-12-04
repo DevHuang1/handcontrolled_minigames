@@ -826,27 +826,26 @@ export default function PingPongArena({
       const frame = hand.frameRef.current;
       if (frame.active) {
         const target = clamp(
-          frame.ndcX * localSign * PONG_PADDLE_MAX_X,
+          frame.ndcX * 1.48 * localSign * PONG_PADDLE_MAX_X,
           -PONG_PADDLE_MAX_X,
           PONG_PADDLE_MAX_X,
         );
-        const follow = 1 - Math.exp(-26 * dt);
+        const follow = 1 - Math.exp(-44 * dt);
         localX += (target - localX) * follow;
-        const targetDepthZ = clamp((frame.depth - 0.5) * 0.52, -0.24, 0.28);
+        const targetDepthZ = clamp((frame.depth - 0.45) * 0.78, -0.28, 0.36);
         localDepthZ +=
-          (targetDepthZ - localDepthZ) * (1 - Math.exp(-16 * dt));
-        localDepthVel = frame.depthVelocity;
+          (targetDepthZ - localDepthZ) * (1 - Math.exp(-28 * dt));
+        localDepthVel = frame.depthVelocity * 1.35;
       } else if (manualX !== null) {
         const target = clamp(
-          manualX * localSign * PONG_PADDLE_MAX_X,
+          manualX * 1.15 * localSign * PONG_PADDLE_MAX_X,
           -PONG_PADDLE_MAX_X,
           PONG_PADDLE_MAX_X,
         );
-        // Snappy mouse response matching hand tracking
-        localX += (target - localX) * (1 - Math.exp(-26 * dt));
-        const lungeTarget = now < smashQueuedUntil ? 0.22 : 0;
-        localDepthZ += (lungeTarget - localDepthZ) * (1 - Math.exp(-18 * dt));
-        localDepthVel = now < smashQueuedUntil ? 3.5 : 0;
+        localX += (target - localX) * (1 - Math.exp(-44 * dt));
+        const lungeTarget = now < smashQueuedUntil ? 0.26 : 0;
+        localDepthZ += (lungeTarget - localDepthZ) * (1 - Math.exp(-28 * dt));
+        localDepthVel = now < smashQueuedUntil ? 3.8 : 0;
       }
       localVelocity = (localX - previousLocal) / Math.max(0.016, dt);
       previousLocal = localX;

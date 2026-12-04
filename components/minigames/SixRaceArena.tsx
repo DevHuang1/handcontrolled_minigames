@@ -24,6 +24,7 @@ import {
   resolveRaceCameraObstruction,
 } from "@/lib/racingCamera3D";
 import {
+  getTrackCeilingHeightAt,
   getTrackRoadHeightAt,
   getTrackRoadPoseAt,
   hasTrackRoadHeightProfile,
@@ -391,8 +392,24 @@ export default function SixRaceArena({
     ): boolean {
       const forwardX = Math.sin(car.heading);
       const forwardZ = Math.cos(car.heading);
-      const chase = (sprint ? 8.2 : 11.6) - (boosting ? 0.75 : 0);
-      const height = sprint ? 2.35 : 5.3;
+      const carCeiling = sprint ? getTrackCeilingHeightAt(trackId, car.angle) : null;
+      const backCeiling = sprint
+        ? getTrackCeilingHeightAt(trackId, car.angle - 0.018)
+        : null;
+      const ceilingY =
+        carCeiling !== null && backCeiling !== null
+          ? Math.min(carCeiling, backCeiling)
+          : (carCeiling ?? backCeiling);
+      const maxCameraY =
+        ceilingY !== null ? Math.max(groundY + 1.35, ceilingY - 0.55) : undefined;
+      const baseChase = (sprint ? 8.2 : 11.6) - (boosting ? 0.75 : 0);
+      const baseHeight = sprint ? 2.35 : 5.3;
+      const underLowDeck =
+        maxCameraY !== undefined && groundY + baseHeight > maxCameraY;
+      const chase = underLowDeck ? Math.min(baseChase, 6.0) : baseChase;
+      const height = underLowDeck
+        ? Math.max(1.35, maxCameraY - groundY)
+        : baseHeight;
       const lookAhead = sprint ? 6.4 : 7.4;
       const inIntro = !winner && countdownMsNow > 0;
       if (inIntro) {
@@ -418,9 +435,12 @@ export default function SixRaceArena({
         );
         cameraLookAt.set(
           car.x + forwardX * lookAhead,
-          groundY + 1.15,
+          groundY + (underLowDeck ? 0.95 : 1.15),
           car.z + forwardZ * lookAhead,
         );
+      }
+      if (maxCameraY !== undefined) {
+        cameraDesired.y = Math.min(cameraDesired.y, maxCameraY);
       }
       cameraAnchor.set(car.x, groundY + 1.05, car.z);
       if (checkObstruction) {
@@ -430,6 +450,7 @@ export default function SixRaceArena({
           mapRoot: trackMeta.mapUrl ? world.getMapRoot() : null,
           raycaster: cameraRaycaster,
           direction: cameraDirection,
+          maxCameraY,
         });
       }
       if (!initialized || position.distanceToSquared(cameraDesired) > 45 * 45) {

@@ -33,6 +33,7 @@ import {
   resolveRaceCameraObstruction,
 } from "@/lib/racingCamera3D";
 import {
+  getTrackCeilingHeightAt,
   getTrackRoadHeightAt,
   getTrackRoadPoseAt,
   hasTrackRoadHeightProfile,
@@ -483,11 +484,28 @@ export default function RacingArena({
     ): boolean {
       const forwardX = Math.sin(car.heading);
       const forwardZ = Math.cos(car.heading);
-      // Imported city sprints put low rail bridges across the road, so keep the
-      // chase camera below the deck. The old 4.4-height camera sat exactly in
-      // the trusses and let them eat the whole screen.
-      const chase = (trackMeta.sprint ? 8.2 : 11.6) - (boosting ? 0.85 : 0);
-      const height = trackMeta.sprint ? 2.35 : 5.3;
+      // Imported city sprints put low rail bridges and tunnels across the road,
+      // so check the baked overhead ceiling height and duck underneath cleanly.
+      const carCeiling = trackMeta.sprint
+        ? getTrackCeilingHeightAt(effectiveTrackId, car.angle)
+        : null;
+      const backCeiling = trackMeta.sprint
+        ? getTrackCeilingHeightAt(effectiveTrackId, car.angle - 0.018)
+        : null;
+      const ceilingY =
+        carCeiling !== null && backCeiling !== null
+          ? Math.min(carCeiling, backCeiling)
+          : (carCeiling ?? backCeiling);
+      const maxCameraY =
+        ceilingY !== null ? Math.max(groundY + 1.35, ceilingY - 0.55) : undefined;
+      const baseChase = (trackMeta.sprint ? 8.2 : 11.6) - (boosting ? 0.85 : 0);
+      const baseHeight = trackMeta.sprint ? 2.35 : 5.3;
+      const underLowDeck =
+        maxCameraY !== undefined && groundY + baseHeight > maxCameraY;
+      const chase = underLowDeck ? Math.min(baseChase, 6.0) : baseChase;
+      const height = underLowDeck
+        ? Math.max(1.35, maxCameraY - groundY)
+        : baseHeight;
       const lookAhead = trackMeta.sprint ? 6.4 : 7.4;
       const inIntro = !winner && countdownMs > 0;
       if (inIntro) {
@@ -513,9 +531,12 @@ export default function RacingArena({
         );
         cameraLookAt.set(
           car.x + forwardX * lookAhead,
-          groundY + 1.15,
+          groundY + (underLowDeck ? 0.95 : 1.15),
           car.z + forwardZ * lookAhead,
         );
+      }
+      if (maxCameraY !== undefined) {
+        cameraDesired.y = Math.min(cameraDesired.y, maxCameraY);
       }
       cameraAnchor.set(car.x, groundY + 1.05, car.z);
       if (checkObstruction) {
@@ -525,6 +546,7 @@ export default function RacingArena({
           mapRoot: trackMeta.mapUrl ? world.getMapRoot() : null,
           raycaster: cameraRaycaster,
           direction: cameraDirection,
+          maxCameraY,
         });
       }
       if (!initialized || position.distanceToSquared(cameraDesired) > 45 * 45) {

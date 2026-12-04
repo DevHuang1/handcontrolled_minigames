@@ -405,10 +405,10 @@ export function stepPongRally(
     const paddleX = paddles[color];
     if (
       movingToward &&
-      Math.abs(ball.z - zPlane) <= 0.22 &&
-      Math.abs(ball.x - paddleX) <= PONG_PADDLE_HALF_WIDTH + 0.14 &&
-      ball.y >= PONG_PADDLE_MIN_Y &&
-      ball.y <= PONG_PADDLE_MAX_Y
+      Math.abs(ball.z - zPlane) <= 0.28 &&
+      Math.abs(ball.x - paddleX) <= PONG_PADDLE_HALF_WIDTH + 0.18 &&
+      ball.y >= PONG_PADDLE_MIN_Y - 0.06 &&
+      ball.y <= PONG_PADDLE_MAX_Y + 0.08
     ) {
       ball.z = zPlane - Math.sign(ball.vz) * 0.1;
       if (aiColor === color) {
@@ -427,35 +427,61 @@ export function stepPongRally(
         ball.vy = aiShot.vy;
         ball.vz = aiShot.vz;
       } else {
-        const boost = clamp(pushBoost[color], 0, 1.45);
+        const boost = clamp(pushBoost[color], 0, 1.5);
         const targetSign = color === "w" ? -1 : 1;
+        const isSmash = boost > 0.95;
         const speedZ = clamp(
-          Math.abs(ball.vz) * 1.02 + boost,
-          4.6,
-          PONG_MAX_VZ,
+          Math.abs(ball.vz) * 1.04 + 0.45 + boost * 1.25,
+          5.2,
+          isSmash ? PONG_MAX_VZ + 1.0 : PONG_MAX_VZ,
         );
         ball.vz = targetSign * speedZ;
-        ball.vx = clamp(
-          ball.vx * 0.4 + (ball.x - paddleX) * 2.5 + paddleVelX[color] * 2.8,
-          -PONG_MAX_VX,
-          PONG_MAX_VX,
-        );
-        // Compute a natural net-clearing arc for human hits (since hand input
-        // controls X and push depth, not paddle tilt), while heavy forward
-        // smashes drive flatter and deeper.
+
+        // Land cleanly on the opponent's half: deeper on smashes, sharper on angle shots
         const targetZ =
           targetSign *
-          clamp(1.45 + boost * 0.52, 1.45, PONG_TABLE_HALF_LENGTH - 0.1);
+          clamp(1.38 + boost * 0.56, 1.38, PONG_TABLE_HALF_LENGTH - 0.18);
         const zDist = Math.abs(targetZ - ball.z);
-        const flightTime = zDist / Math.max(1, speedZ);
+        let flightTime = Math.max(0.22, zDist / Math.max(1, speedZ));
+
+        // Guarantee net clearance so clean human drives & smashes don't clip the tape
+        const netClearY =
+          PONG_TABLE_Y + PONG_NET_HEIGHT + (isSmash ? 0.075 : 0.12);
+        const zToNet = Math.abs(ball.z);
+        const netFrac = clamp(zToNet / Math.max(0.1, zDist), 0.1, 0.9);
+        const linearAtNet =
+          ball.y + netFrac * (PONG_TABLE_SURFACE_Y - ball.y);
+        const neededArc = netClearY - linearAtNet;
+        if (neededArc > 0) {
+          const denom = 0.5 * PONG_GRAVITY * netFrac * (1 - netFrac);
+          const minFlightTime = Math.sqrt(neededArc / Math.max(0.05, denom));
+          if (flightTime < minFlightTime) {
+            flightTime = minFlightTime;
+            ball.vz = targetSign * clamp(zDist / flightTime, 4.6, PONG_MAX_VZ + 1.0);
+          }
+        }
+
+        const actualTime = zDist / Math.max(1, Math.abs(ball.vz));
         const arcVy =
-          (PONG_TABLE_SURFACE_Y - ball.y) / flightTime +
-          0.5 * PONG_GRAVITY * flightTime;
-        const smashDip = Math.max(0, boost - 0.55) * 0.55;
-        ball.vy = clamp(
-          Math.max(arcVy - smashDip, ball.vy + 0.55 - boost * 0.15),
-          1.15,
-          3.9,
+          (PONG_TABLE_SURFACE_Y - ball.y) / actualTime +
+          0.5 * PONG_GRAVITY * actualTime;
+        ball.vy = clamp(arcVy, 0.85, 4.2);
+
+        // Aimed crosscourt angle from paddle offset + controlled swipe velocity
+        // (keeps fast lateral chases from launching the ball wildly out of bounds)
+        const clampedSwipe = clamp(paddleVelX[color], -4.5, 4.5);
+        const rawVx =
+          ball.vx * 0.25 +
+          (ball.x - paddleX) * 2.1 +
+          clampedSwipe * 0.68;
+        const maxInBoundsVx =
+          (PONG_TABLE_HALF_WIDTH - 0.16 - ball.x) / Math.max(0.24, actualTime);
+        const minInBoundsVx =
+          (-PONG_TABLE_HALF_WIDTH + 0.16 - ball.x) / Math.max(0.24, actualTime);
+        ball.vx = clamp(
+          clamp(rawVx, minInBoundsVx, maxInBoundsVx),
+          -PONG_MAX_VX,
+          PONG_MAX_VX,
         );
       }
       ctx.lastHitter = color;

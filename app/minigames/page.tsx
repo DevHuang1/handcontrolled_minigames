@@ -6,6 +6,7 @@ import SoundToggleButton from "@/components/SoundToggleButton";
 import { playUiBack, playUiClick, playUiConfirm, playUiHover } from "@/lib/audio";
 import { dynamicWithRetry } from "@/lib/dynamicWithRetry";
 import { gameFromSearch, roomCodeFromSearch } from "@/lib/multiplayer";
+import { isValidRaceRoomCode } from "@/lib/raceRooms";
 
 const CheckersPage = dynamicWithRetry(
   () => import("@/components/minigames/CheckersPage"),
@@ -139,13 +140,25 @@ export default function MinigamesPage() {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [inviteCode, setInviteCode] = useState<string | null>(null);
+  const [sixInviteCode, setSixInviteCode] = useState<string | null>(null);
   const current = GAMES[selected];
 
   // Invite links generated inside a minigame look like
-  // /minigames?game=racing&mp=ABC234. Launch that game with the code ready so
-  // the guest lands on the room join screen instead of the library.
+  // /minigames?game=racing&mp=ABC234 or /minigames?game=racing&six=AB234.
+  // Launch that game directly into the room instead of the library dashboard.
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
+      const params = new URLSearchParams(window.location.search);
+      const rawSix = params.get("six");
+      const sixCode = rawSix ? rawSix.trim().toUpperCase() : null;
+      if (sixCode && isValidRaceRoomCode(sixCode)) {
+        const racingIdx = GAMES.findIndex((gameEntry) => gameEntry.id === "racing");
+        if (racingIdx >= 0) setSelected(racingIdx);
+        setSixInviteCode(sixCode);
+        setGame("racing");
+        setLibraryOpen(false);
+        return;
+      }
       const code = roomCodeFromSearch(window.location.search);
       if (!code) return;
       const target = gameFromSearch(window.location.search);
@@ -164,6 +177,7 @@ export default function MinigamesPage() {
     setGame(null);
     setLibraryOpen(false);
     setInviteCode(null);
+    setSixInviteCode(null);
   }
 
   function openLibrary(): void {
@@ -245,7 +259,12 @@ export default function MinigamesPage() {
     ) : game === "badminton" ? (
       <BadmintonPage onExit={exitGame} {...inviteProps} />
     ) : game === "racing" ? (
-      <RacingPage onExit={exitGame} {...inviteProps} />
+      <RacingPage
+        onExit={exitGame}
+        {...inviteProps}
+        initialSixCode={sixInviteCode}
+        onSixCodeConsumed={() => setSixInviteCode(null)}
+      />
     ) : null;
 
   return (

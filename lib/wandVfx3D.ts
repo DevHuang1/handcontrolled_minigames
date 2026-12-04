@@ -98,12 +98,14 @@ export type WandVfxController = {
     playerEmpowered: boolean,
     opponentEmpowered: boolean,
   ) => void;
+  setActiveTurn: (side: "player" | "opponent" | null) => void;
   setCastingCircle: (
     visible: boolean,
     worldPos: THREE.Vector3,
     colorHex: number,
   ) => void;
   emitWandSpark: (worldPos: THREE.Vector3, colorHex: number) => void;
+  spawnVictoryFireworks: (worldPos: THREE.Vector3, colorHex: number) => void;
   spawnSpell: (opts: {
     event: WandEvent;
     casterLocal: boolean;
@@ -146,8 +148,8 @@ export function createWandVfx(scene: THREE.Scene): WandVfxController {
     shakeTrauma = Math.min(1, shakeTrauma + amount);
   }
 
-  // --- 1. Pooled Additive Particle System (260 sprites) ---
-  const MAX_PARTICLES = 260;
+  // --- 1. Pooled Additive Particle System (420 sprites) ---
+  const MAX_PARTICLES = 420;
   const particles: Particle[] = [];
   let particleCursor = 0;
   const pPos = new Float32Array(MAX_PARTICLES * 3);
@@ -475,6 +477,70 @@ export function createWandVfx(scene: THREE.Scene): WandVfxController {
   const castInner = new THREE.Mesh(castInnerGeo, castCircleMat);
   castCircleGroup.add(castOuter, castInner);
   root.add(castCircleGroup);
+
+  // --- 5b. 3D Active Turn Floor Halo & Volumetric Spotlight ---
+  const turnHaloGroup = new THREE.Group();
+  turnHaloGroup.visible = false;
+  const turnRingOuterGeo = new THREE.RingGeometry(1.18, 1.38, 48);
+  const turnRingInnerGeo = new THREE.TorusGeometry(1.06, 0.022, 8, 40);
+  const turnBeamGeo = new THREE.CylinderGeometry(1.05, 1.32, 3.8, 28, 1, true);
+  ownedGeos.push(turnRingOuterGeo, turnRingInnerGeo, turnBeamGeo);
+  const turnRingMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.72,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const turnBeamMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.09,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  ownedMats.push(turnRingMat, turnBeamMat);
+  const turnRingOuter = new THREE.Mesh(turnRingOuterGeo, turnRingMat);
+  turnRingOuter.rotation.x = -Math.PI / 2;
+  turnRingOuter.position.y = 0.05;
+  const turnRingInner = new THREE.Mesh(turnRingInnerGeo, turnRingMat);
+  turnRingInner.rotation.x = Math.PI / 2;
+  turnRingInner.position.y = 0.08;
+  const turnBeam = new THREE.Mesh(turnBeamGeo, turnBeamMat);
+  turnBeam.position.y = 1.92;
+  turnHaloGroup.add(turnRingOuter, turnRingInner, turnBeam);
+  root.add(turnHaloGroup);
+
+  function setActiveTurn(side: "player" | "opponent" | null) {
+    if (!side) {
+      turnHaloGroup.visible = false;
+      return;
+    }
+    turnHaloGroup.visible = true;
+    turnHaloGroup.position.set(0, 0, side === "player" ? 4.7 : -4.7);
+    const hex = side === "player" ? 0x38bdf8 : 0xe879f9;
+    turnRingMat.color.setHex(hex);
+    turnBeamMat.color.setHex(hex);
+  }
+
+  function spawnVictoryFireworks(worldPos: THREE.Vector3, colorHex: number) {
+    const palette = [colorHex, 0xfbbf24, 0x38bdf8, 0x34d399, 0xe879f9];
+    for (let i = 0; i < 3; i += 1) {
+      const burstPos = worldPos
+        .clone()
+        .add(new THREE.Vector3((i - 1) * 1.4, 2.2 + i * 0.45, (i % 2) * 0.5));
+      spawnBurst(burstPos, palette[i % palette.length], 28, {
+        speed: 4.5,
+        upBias: 1.6,
+        life: 1.05,
+        gravity: -2.4,
+      });
+      spawnShockwave(burstPos, palette[(i + 1) % palette.length], 3.4, 0.55, true);
+    }
+    addShake(0.25);
+  }
 
   // --- 6. Active Projectiles, Beams, Soul Wisps, Rising Auras, Molten Crater ---
   const projectiles: ActiveProjectile[] = [];
@@ -1017,6 +1083,38 @@ export function createWandVfx(scene: THREE.Scene): WandVfxController {
     const nowMs = performance.now();
     const spell = event.spell;
 
+    if (spell === "meditate") {
+      spawnRisingAura(casterBody, 0x38bdf8, 0x818cf8, nowMs);
+      spawnBurst(casterBody, 0x38bdf8, 34, {
+        speed: 1.9,
+        upBias: 3.1,
+        life: 0.9,
+        gravity: 0.35,
+      });
+      spawnBurst(casterTip, 0x60a5fa, 18, {
+        speed: 1.6,
+        upBias: 1.5,
+        life: 0.65,
+        gravity: 0.1,
+      });
+      spawnShockwave(
+        new THREE.Vector3(casterBody.x, 0.08, casterBody.z),
+        0x38bdf8,
+        4.4,
+        0.58,
+        false,
+      );
+      spellLight.position.copy(casterBody);
+      spellLight.color.setHex(0x38bdf8);
+      spellLightIntensity = 18;
+      return;
+    }
+
+    if (event.empoweredHit) {
+      spawnShockwave(casterTip, 0x2dd4bf, 2.8, 0.36, true);
+      spawnBurst(casterTip, 0x2dd4bf, 18, { speed: 2.8, life: 0.45 });
+    }
+
     if (spell === "shield") {
       spawnBurst(casterBody, 0x38bdf8, 28, { speed: 2.8, upBias: 1.4, life: 0.65 });
       spawnShockwave(new THREE.Vector3(casterBody.x, 0.08, casterBody.z), 0x38bdf8, 3.8, 0.48, false);
@@ -1162,6 +1260,15 @@ export function createWandVfx(scene: THREE.Scene): WandVfxController {
           { speed: 0.4, upBias: 1.6, life: 0.45, gravity: 0.2 },
         );
       }
+    }
+
+    // Animate 3D Active Turn Halo
+    if (turnHaloGroup.visible) {
+      turnRingInner.rotation.z += dt * 1.4;
+      turnRingOuter.rotation.z -= dt * 0.8;
+      const pulse = 1 + Math.sin(nowSec * 3.8) * 0.04;
+      turnRingOuter.scale.setScalar(pulse);
+      turnBeamMat.opacity = 0.07 + Math.sin(nowSec * 3.2) * 0.025;
     }
 
     // Animate live 3D casting circle
@@ -1405,8 +1512,10 @@ export function createWandVfx(scene: THREE.Scene): WandVfxController {
 
   return {
     updateShields,
+    setActiveTurn,
     setCastingCircle,
     emitWandSpark,
+    spawnVictoryFireworks,
     spawnSpell,
     getCameraShakeOffset,
     update,

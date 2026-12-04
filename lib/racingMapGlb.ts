@@ -75,6 +75,8 @@ export type TrackRoadHeightProfile = {
   grid: number[];
   /** Centerline height slice for fast 1D fallback. */
   heights: number[];
+  /** Lowest overhead bridge/tunnel ceiling height per sample (Infinity if open sky). */
+  ceilings: number[];
 };
 
 const ROAD_PROFILE_SAMPLES = 320;
@@ -203,7 +205,9 @@ export function sampleRoadHeightProfile(
   // banked roads, crowned asphalt, and raised shoulders are captured accurately.
   const halfWidth = track.halfWidth;
   const grid = new Array<number>(ROAD_PROFILE_SAMPLES * ROAD_LATERAL_SAMPLES);
+  const ceilings = new Array<number>(ROAD_PROFILE_SAMPLES).fill(Infinity);
   const centerSlot = Math.floor(ROAD_LATERAL_SAMPLES / 2);
+  const up = new THREE.Vector3(0, 1, 0);
 
   for (let index = 0; index < ROAD_PROFILE_SAMPLES; index += 1) {
     const fraction = index / (ROAD_PROFILE_SAMPLES - 1);
@@ -215,6 +219,36 @@ export function sampleRoadHeightProfile(
     const centerY = heights[index];
     const rowOffset = index * ROAD_LATERAL_SAMPLES;
     grid[rowOffset + centerSlot] = centerY;
+
+    // Detect low tunnels, overpasses, and elevated L-train bridge girders (e.g.
+    // Chicago's green steel rail decks) by raycasting both upward from car roof
+    // height and downward from above so single-sided decks are caught too.
+    let minCeiling = Infinity;
+    for (const latOff of [-2.4, 0, 2.4]) {
+      const sx = center.x + nx * latOff;
+      const sz = center.z + nz * latOff;
+      origin.set(sx, centerY + 1.15, sz);
+      raycaster.far = 7.0;
+      raycaster.set(origin, up);
+      const upHits = raycaster.intersectObjects(allMeshes, false);
+      if (upHits.length > 0) {
+        const hitY = upHits[0].point.y;
+        if (hitY > centerY + 1.25 && hitY < minCeiling) {
+          minCeiling = hitY;
+        }
+      }
+      origin.set(sx, centerY + 8.0, sz);
+      raycaster.far = 6.7;
+      raycaster.set(origin, down);
+      const downHits = raycaster.intersectObjects(allMeshes, false);
+      for (const hit of downHits) {
+        const hitY = hit.point.y;
+        if (hitY > centerY + 1.35 && hitY < minCeiling) {
+          minCeiling = hitY;
+        }
+      }
+    }
+    ceilings[index] = minCeiling;
 
     for (let li = 0; li < ROAD_LATERAL_SAMPLES; li += 1) {
       if (li === centerSlot) continue;
@@ -252,6 +286,20 @@ export function sampleRoadHeightProfile(
     }
   }
 
+  // Expand low-ceiling zones by ±3 samples so the chase camera ducks smoothly
+  // before entering a tunnel or elevated bridge truss.
+  const smoothedCeilings = ceilings.slice();
+  for (let i = 0; i < ROAD_PROFILE_SAMPLES; i += 1) {
+    let lowest = ceilings[i];
+    for (let d = -3; d <= 3; d += 1) {
+      const j = i + d;
+      if (j >= 0 && j < ROAD_PROFILE_SAMPLES && ceilings[j] < lowest) {
+        lowest = ceilings[j];
+      }
+    }
+    smoothedCeilings[i] = lowest;
+  }
+
   return {
     startAngle,
     finishAngle,
@@ -260,6 +308,7 @@ export function sampleRoadHeightProfile(
     lateralSamples: ROAD_LATERAL_SAMPLES,
     grid,
     heights,
+    ceilings: smoothedCeilings,
   };
 }
 
@@ -275,6 +324,21 @@ function ensureRoadHeightProfile(
 /** True once an imported map's 3D road surface profile has been baked. */
 export function hasTrackRoadHeightProfile(trackId: RaceTrackId): boolean {
   return roadHeightProfiles.has(trackId);
+}
+
+/** Lowest overhead bridge or tunnel ceiling height at `angle`, or null if open sky. */
+export function getTrackCeilingHeightAt(
+  trackId: RaceTrackId,
+  angle: number,
+): number | null {
+  const profile = roadHeightProfiles.get(trackId);
+  if (!profile) return null;
+  const span = profile.finishAngle - profile.startAngle;
+  if (!(span > 0)) return null;
+  const sFrac = Math.max(0, Math.min(1, (angle - profile.startAngle) / span));
+  const idx = Math.round(sFrac * (profile.lengthSamples - 1));
+  const ceiling = profile.ceilings[idx];
+  return Number.isFinite(ceiling) ? ceiling : null;
 }
 
 function sampleProfileGrid(

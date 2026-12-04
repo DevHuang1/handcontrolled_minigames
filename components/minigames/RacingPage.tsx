@@ -63,6 +63,8 @@ type RacingPageProps = {
   onExit: () => void;
   initialInviteCode?: string | null;
   onInviteCodeConsumed?: () => void;
+  initialSixCode?: string | null;
+  onSixCodeConsumed?: () => void;
 };
 
 type Screen =
@@ -923,6 +925,8 @@ export default function RacingPage({
   onExit,
   initialInviteCode = null,
   onInviteCodeConsumed,
+  initialSixCode = null,
+  onSixCodeConsumed,
 }: RacingPageProps) {
   const { isMobile, needsPrompt: needsMobilePrompt, setMobileMode } =
     useMobileMode();
@@ -934,7 +938,7 @@ export default function RacingPage({
   );
   const [mobileReady, setMobileReady] = useState(false);
   const [screen, setScreen] = useState<Screen>(
-    initialInviteCode ? "join" : "garage",
+    initialSixCode ? "six" : initialInviteCode ? "join" : "garage",
   );
   const [selectedTrack, setSelectedTrack] =
     useState<RaceTrackId>(DEFAULT_RACE_TRACK);
@@ -959,8 +963,12 @@ export default function RacingPage({
   const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(
     initialInviteCode,
   );
-  const [sixInitialMode, setSixInitialMode] = useState<SixRoomMode>("online-host");
-  const [sixOnlineCode, setSixOnlineCode] = useState<string | null>(null);
+  const [sixInitialMode, setSixInitialMode] = useState<SixRoomMode>(
+    initialSixCode ? "online-join" : "online-host",
+  );
+  const [sixOnlineCode, setSixOnlineCode] = useState<string | null>(
+    initialSixCode ? initialSixCode.trim().toUpperCase() : null,
+  );
   const [sixPlayerName, setSixPlayerName] = useState<string>("");
   const [defaultName] = useState(() => storedMultiplayerName());
   const [snapshot, setSnapshot] = useState<RaceSnapshot | null>(null);
@@ -1728,16 +1736,21 @@ export default function RacingPage({
   }
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const sixCode = new URLSearchParams(window.location.search).get("six");
+    const codeFromProp = initialSixCode?.trim().toUpperCase() ?? null;
+    const codeFromUrl =
+      typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search).get("six")?.trim().toUpperCase() ?? null
+        : null;
+    const sixCode = codeFromProp || codeFromUrl;
     if (!sixCode) return;
     const frame = window.requestAnimationFrame(() => {
       setSixInitialMode("online-join");
-      setSixOnlineCode(sixCode.trim().toUpperCase());
+      setSixOnlineCode(sixCode);
       setScreen("six");
+      onSixCodeConsumed?.();
     });
     return () => window.cancelAnimationFrame(frame);
-  }, []);
+  }, [initialSixCode, onSixCodeConsumed]);
 
   function startSix(): void {
     setSixInitialMode("online-host");

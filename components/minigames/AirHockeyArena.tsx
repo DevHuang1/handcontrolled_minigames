@@ -416,7 +416,7 @@ export default function AirHockeyArena({
       let dx = puckState.x - mx;
       let dz = puckState.z - mz;
       let dist = Math.hypot(dx, dz);
-      const minDist = AIR_MALLET_RADIUS + AIR_PUCK_RADIUS + 0.06;
+      const minDist = AIR_MALLET_RADIUS + AIR_PUCK_RADIUS + 0.02;
       if (dist >= minDist) return;
       if (dist < 0.0001) {
         dx = 0;
@@ -426,17 +426,34 @@ export default function AirHockeyArena({
       const nx = dx / dist;
       const nz = dz / dist;
       const overlap = minDist - dist;
-      puckState.x += nx * overlap;
-      puckState.z += nz * overlap;
-      const approach = puckState.vx * nx + puckState.vz * nz;
-      const speed = Math.min(
-        8.4,
-        2.8 + Math.hypot(velX, velZ) * 0.46,
-      );
-      if (approach < 0.4) {
-        puckState.vx = nx * speed + velX * 0.4;
-        puckState.vz = nz * speed + velZ * 0.4;
-        playAirHockeyHit(speed / 8.4);
+      puckState.x += nx * (overlap + 0.005);
+      puckState.z += nz * (overlap + 0.005);
+
+      // True 2D elastic collision using relative velocity (puck - mallet)
+      const relVx = puckState.vx - velX;
+      const relVz = puckState.vz - velZ;
+      const relVn = relVx * nx + relVz * nz;
+      if (relVn < 0) {
+        const restitution = 0.92;
+        const j = -(1 + restitution) * relVn;
+        puckState.vx += j * nx + velX * 0.22;
+        puckState.vz += j * nz + velZ * 0.22;
+
+        // Guarantee a crisp minimum pop on light touches & cap extreme slap-shots
+        const postSpeed = Math.hypot(puckState.vx, puckState.vz);
+        const malletSpeed = Math.hypot(velX, velZ);
+        const minPop = Math.min(4.2, 2.2 + malletSpeed * 0.35);
+        const maxSpeed = 13.5;
+        if (postSpeed > 0.001 && postSpeed < minPop) {
+          const scale = minPop / postSpeed;
+          puckState.vx *= scale;
+          puckState.vz *= scale;
+        } else if (postSpeed > maxSpeed) {
+          const scale = maxSpeed / postSpeed;
+          puckState.vx *= scale;
+          puckState.vz *= scale;
+        }
+        playAirHockeyHit(clamp(postSpeed / maxSpeed, 0.12, 1));
       }
     }
 
@@ -450,16 +467,17 @@ export default function AirHockeyArena({
         if (performance.now() < serveAt) return;
         phase = "rally";
         const dir = serverRef.current === "w" ? 1 : -1;
-        puckState.vx = (Math.random() - 0.5) * 0.4;
-        puckState.vz = dir * 1.25;
+        puckState.vx = (Math.random() - 0.5) * 0.6;
+        puckState.vz = dir * 1.85;
         playAirHockeyServe();
       }
 
       puckState.x += puckState.vx * dt;
       puckState.z += puckState.vz * dt;
-      puckState.vx *= Math.pow(0.986, dt * 60);
-      puckState.vz *= Math.pow(0.986, dt * 60);
-      if (Math.hypot(puckState.vx, puckState.vz) < 0.015) {
+      // Low air-cushion friction so pucks glide fast across the table
+      puckState.vx *= Math.pow(0.996, dt * 60);
+      puckState.vz *= Math.pow(0.996, dt * 60);
+      if (Math.hypot(puckState.vx, puckState.vz) < 0.02) {
         puckState.vx = 0;
         puckState.vz = 0;
       }
@@ -467,14 +485,14 @@ export default function AirHockeyArena({
       const sideLimit = AIR_TABLE_HALF_WIDTH - AIR_PUCK_RADIUS;
       if (puckState.x > sideLimit) {
         puckState.x = sideLimit;
-        const impact = Math.abs(puckState.vx) / 7;
-        puckState.vx = -Math.abs(puckState.vx) * 0.88;
-        if (impact > 0.06) playAirHockeyWall(impact);
+        const impact = Math.abs(puckState.vx) / 10;
+        puckState.vx = -Math.abs(puckState.vx) * 0.93;
+        if (impact > 0.05) playAirHockeyWall(clamp(impact, 0.1, 1));
       } else if (puckState.x < -sideLimit) {
         puckState.x = -sideLimit;
-        const impact = Math.abs(puckState.vx) / 7;
-        puckState.vx = Math.abs(puckState.vx) * 0.88;
-        if (impact > 0.06) playAirHockeyWall(impact);
+        const impact = Math.abs(puckState.vx) / 10;
+        puckState.vx = Math.abs(puckState.vx) * 0.93;
+        if (impact > 0.05) playAirHockeyWall(clamp(impact, 0.1, 1));
       }
 
       const backLimit = AIR_TABLE_HALF_LENGTH - AIR_PUCK_RADIUS;
@@ -485,9 +503,9 @@ export default function AirHockeyArena({
           return;
         }
         puckState.z = Math.sign(puckState.z) * backLimit;
-        const impact = Math.abs(puckState.vz) / 7;
-        puckState.vz = -puckState.vz * 0.88;
-        if (impact > 0.06) playAirHockeyWall(impact);
+        const impact = Math.abs(puckState.vz) / 10;
+        puckState.vz = -puckState.vz * 0.93;
+        if (impact > 0.05) playAirHockeyWall(clamp(impact, 0.1, 1));
       }
 
       collideMallet(
@@ -512,15 +530,27 @@ export default function AirHockeyArena({
       puck.position.set(puckState.x, tableY + 0.07, puckState.z);
     }
 
+    const raycaster = new THREE.Raycaster();
+    const pointerNdcVec = new THREE.Vector2();
+    const tablePlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -(tableY + 0.08));
+    const tableHit = new THREE.Vector3();
+
     function pointerToTable(event: PointerEvent) {
       const rect = renderer.domElement.getBoundingClientRect();
-      const nx = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-      const ny = -((event.clientY - rect.top) / rect.height) * 2 + 1;
-      return { x: nx, y: ny };
+      pointerNdcVec.set(
+        ((event.clientX - rect.left) / rect.width) * 2 - 1,
+        -((event.clientY - rect.top) / rect.height) * 2 + 1,
+      );
+      raycaster.setFromCamera(pointerNdcVec, camera);
+      if (raycaster.ray.intersectPlane(tablePlane, tableHit)) {
+        return { x: tableHit.x, y: tableHit.z };
+      }
+      return null;
     }
 
     renderer.domElement.addEventListener("pointermove", (event) => {
-      manual = pointerToTable(event);
+      const pt = pointerToTable(event);
+      if (pt) manual = pt;
     });
 
     let animationFrame = 0;
@@ -542,32 +572,34 @@ export default function AirHockeyArena({
       let targetZ = localPos.z;
       if (frame.active) {
         targetX = clamp(
-          frame.ndcX * localSign * AIR_MALLET_MAX_X,
+          frame.ndcX * 1.48 * localSign * AIR_MALLET_MAX_X,
           -AIR_MALLET_MAX_X,
           AIR_MALLET_MAX_X,
         );
-        // Blend real tilt-compensated hand push/pull depth (primary) with
-        // gentle vertical screen Y assist so pushing toward the camera drives
-        // the mallet forward toward the center line.
-        const yDepth = clamp((1 - frame.ndcY) / 2, 0, 1);
-        const depth = clamp((1 - frame.depth) * 0.72 + yDepth * 0.28, 0, 1);
+        // Responsive hand push/pull depth + vertical screen Y assist
+        const yDepth = clamp((1 - frame.ndcY * 1.35) / 2, 0, 1);
+        const pushDepth = clamp(0.5 - (frame.depth - 0.5) * 1.55, 0, 1);
+        const depth = clamp(pushDepth * 0.65 + yDepth * 0.35, 0, 1);
         targetZ =
           localSign * (AIR_MALLET_MIN_Z + depth * (AIR_MALLET_MAX_Z - AIR_MALLET_MIN_Z));
       } else if (manual) {
         targetX = clamp(
-          manual.x * localSign * AIR_MALLET_MAX_X,
+          manual.x * 1.1,
           -AIR_MALLET_MAX_X,
           AIR_MALLET_MAX_X,
         );
-        const depth = clamp((1 - manual.y) / 2, 0, 1);
-        targetZ =
-          localSign * (AIR_MALLET_MIN_Z + depth * (AIR_MALLET_MAX_Z - AIR_MALLET_MIN_Z));
+        const clampedAbsZ = clamp(
+          manual.y * localSign,
+          AIR_MALLET_MIN_Z,
+          AIR_MALLET_MAX_Z,
+        );
+        targetZ = localSign * clampedAbsZ;
       }
-      const follow = 1 - Math.exp(-16 * dt);
+      const follow = 1 - Math.exp(-44 * dt);
       localPos.x += (targetX - localPos.x) * follow;
       localPos.z += (targetZ - localPos.z) * follow;
-      localVel.x = (localPos.x - previousLocal.x) / Math.max(0.016, dt);
-      localVel.z = (localPos.z - previousLocal.z) / Math.max(0.016, dt);
+      localVel.x = clamp((localPos.x - previousLocal.x) / Math.max(0.008, dt), -18, 18);
+      localVel.z = clamp((localPos.z - previousLocal.z) / Math.max(0.008, dt), -18, 18);
       previousLocal = { ...localPos };
 
       if (role === "practice") {

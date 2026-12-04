@@ -27,9 +27,13 @@ import {
 import {
   DEFAULT_WAND_LOADOUT,
   GLYPH_SLOTS,
-  SPELL_COOLDOWNS_MS,
+  SPELL_MANA_COST,
   SPELL_META,
-  emptySpellCooldowns,
+  WAND_MANA_PER_TURN,
+  WAND_MAX_HEALTH,
+  WAND_MAX_MANA,
+  WAND_MEDITATE_HEAL,
+  WAND_MEDITATE_MANA_BONUS,
   spellForGlyph,
   type Spell,
   type SpellLoadout,
@@ -60,9 +64,11 @@ type WandArenaProps = {
   state: WandState;
   playerColor: WandColor;
   canCast: boolean;
+  isTrainingDummy?: boolean;
   event: WandEvent | null;
   loadout?: SpellLoadout;
   onCast: (spell: Spell) => void;
+  onPassTurn?: () => void;
   onExit: () => void;
   onChangeSpells?: () => void;
   onRematch: () => void;
@@ -121,13 +127,50 @@ function hexStringToNumber(hex: string): number {
   return parseInt(hex.replace("#", ""), 16);
 }
 
+function ManaPips({
+  current,
+  max,
+  align = "left",
+}: {
+  current: number;
+  max: number;
+  align?: "left" | "right";
+}) {
+  return (
+    <div
+      className={`mt-1 flex items-center gap-0.5 ${
+        align === "right" ? "justify-end" : "justify-start"
+      }`}
+    >
+      {Array.from({ length: max }, (_, idx) => {
+        const filled = idx < current;
+        return (
+          <span
+            key={idx}
+            className={`h-2 w-2.5 rounded-sm transition-all duration-300 ${
+              filled
+                ? "bg-gradient-to-t from-blue-500 to-cyan-300 shadow-[0_0_8px_rgba(56,189,248,0.75)]"
+                : "bg-zinc-800/90"
+            }`}
+          />
+        );
+      })}
+      <span className="ml-1.5 font-mono text-[10px] font-bold text-cyan-300">
+        {current}/{max} 💎
+      </span>
+    </div>
+  );
+}
+
 export default function WandArena({
   state,
   playerColor,
   canCast,
+  isTrainingDummy = false,
   event,
   loadout = DEFAULT_WAND_LOADOUT,
   onCast,
+  onPassTurn,
   onExit,
   onChangeSpells,
   onRematch,
@@ -140,19 +183,17 @@ export default function WandArena({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const stateRef = useRef(state);
   const canCastRef = useRef(canCast);
+  const isDummyRef = useRef(isTrainingDummy);
   const onCastRef = useRef(onCast);
   const playerColorRef = useRef(playerColor);
   const loadoutRef = useRef<SpellLoadout>(loadout);
   const triggerEventRef = useRef<(event: WandEvent) => void>(() => {});
   const castSpellRef = useRef<(glyph: GlyphKind) => void>(() => {});
-  const cooldownsRef = useRef<Record<Spell, number>>(emptySpellCooldowns());
+  const victoryBurstRef = useRef<(winner: WandColor) => void>(() => {});
   const popupIdRef = useRef(0);
-  const [cooldowns, setCooldowns] =
-    useState<Record<Spell, number>>(emptySpellCooldowns);
-  const [clock, setClock] = useState(0);
   const [popups, setPopups] = useState<CombatPopup[]>([]);
   const [feedback, setFeedback] = useState(
-    "Point your index finger (or drag mouse) to draw any of your 6 equipped glyphs.",
+    "Your turn — draw a glyph (or tap a spell) to cast, or Meditate for bonus Mana.",
   );
 
   function pushPopup(side: "player" | "opponent", text: string, color: string) {
@@ -160,7 +201,7 @@ export default function WandArena({
     setPopups((prev) => [...prev.slice(-4), { id, side, text, color }]);
     window.setTimeout(() => {
       setPopups((prev) => prev.filter((item) => item.id !== id));
-    }, 1150);
+    }, 1250);
   }
 
   const prevWinnerRef = useRef(state.winner);
@@ -168,6 +209,7 @@ export default function WandArena({
     if (state.winner && state.winner !== prevWinnerRef.current) {
       if (state.winner === playerColor) playGameWinSound();
       else playGameLoseSound();
+      victoryBurstRef.current(state.winner);
     }
     prevWinnerRef.current = state.winner;
     stateRef.current = state;
@@ -175,6 +217,9 @@ export default function WandArena({
   useEffect(() => {
     canCastRef.current = canCast;
   }, [canCast]);
+  useEffect(() => {
+    isDummyRef.current = isTrainingDummy;
+  }, [isTrainingDummy]);
   useEffect(() => {
     onCastRef.current = onCast;
   }, [onCast]);
@@ -187,10 +232,6 @@ export default function WandArena({
   useEffect(() => {
     if (event) triggerEventRef.current(event);
   }, [event]);
-  useEffect(() => {
-    const timer = window.setInterval(() => setClock(Date.now()), 250);
-    return () => window.clearInterval(timer);
-  }, []);
 
   const hand = useHandTracker({
     videoRef,
@@ -208,9 +249,10 @@ export default function WandArena({
 
     const scene = new THREE.Scene();
 
-    const baseCameraPos = new THREE.Vector3(0, 7.5, 15.2);
+    // Wider 46-degree cinematic framing showing both duelists, turn halos, and high meteor arcs
+    const baseCameraPos = new THREE.Vector3(0, 7.6, 15.6);
     const cameraLookAt = new THREE.Vector3(0, 1.35, 0);
-    const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 100);
+    const camera = new THREE.PerspectiveCamera(46, width / height, 0.1, 120);
     camera.position.copy(baseCameraPos);
     camera.lookAt(cameraLookAt);
 
@@ -230,8 +272,10 @@ export default function WandArena({
     }
     renderer.setPixelRatio(quality.pixelRatio);
     renderer.setSize(width, height);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.1;
     renderer.shadowMap.enabled = quality.shadows;
-    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     host.appendChild(renderer.domElement);
 
     const arenaEnv = createArenaEnvironment(scene, "wand", {
@@ -241,8 +285,8 @@ export default function WandArena({
     const sanctum = createWandSanctum(scene);
     const vfx = createWandVfx(scene);
 
-    scene.add(new THREE.AmbientLight(0x9fb4ff, 0.45));
-    const key = new THREE.DirectionalLight(0xe0ebff, 2.3);
+    scene.add(new THREE.AmbientLight(0x9fb4ff, 0.5));
+    const key = new THREE.DirectionalLight(0xe0ebff, 2.45);
     key.position.set(5, 11, 7);
     key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
@@ -252,10 +296,10 @@ export default function WandArena({
     key.shadow.camera.bottom = -9;
     scene.add(key);
 
-    const purpleLight = new THREE.PointLight(0xa855f7, 28, 26, 2);
+    const purpleLight = new THREE.PointLight(0xa855f7, 32, 28, 1.8);
     purpleLight.position.set(-5.5, 4.5, -4.5);
     scene.add(purpleLight);
-    const cyanLight = new THREE.PointLight(0x22d3ee, 22, 24, 2);
+    const cyanLight = new THREE.PointLight(0x22d3ee, 26, 26, 1.8);
     cyanLight.position.set(5.5, 4.5, 4.5);
     scene.add(cyanLight);
 
@@ -290,9 +334,14 @@ export default function WandArena({
       opponentDuelist.wand.tip.getWorldPosition(opponentTip);
     }
 
+    victoryBurstRef.current = (winColor: WandColor) => {
+      const isLocalWin = winColor === playerColorRef.current;
+      const pos = isLocalWin ? playerBodyPos : opponentBodyPos;
+      vfx.spawnVictoryFireworks(pos, isLocalWin ? 0x38bdf8 : 0xe879f9);
+    };
+
     function triggerEvent(next: WandEvent) {
       refreshTips();
-      playWandCast(next.spell);
       const casterLocal = next.by === playerColorRef.current;
       const casterSide: "player" | "opponent" = casterLocal
         ? "player"
@@ -300,20 +349,50 @@ export default function WandArena({
       const targetSide: "player" | "opponent" = casterLocal
         ? "opponent"
         : "player";
-      const meta = SPELL_META[next.spell];
-      const spellHex = hexStringToNumber(meta.color);
-
-      castPose = { rig: casterSide, startedAt: performance.now() };
-      if (casterLocal) {
-        playerDuelist.wand.setSpellTint(spellHex, 2.2);
-      } else {
-        opponentDuelist.wand.setSpellTint(spellHex, 2.2);
-      }
 
       const casterTip = casterLocal ? playerTip : opponentTip;
       const targetTip = casterLocal ? opponentTip : playerTip;
       const casterBody = casterLocal ? playerBodyPos : opponentBodyPos;
       const targetBody = casterLocal ? opponentBodyPos : playerBodyPos;
+
+      if (next.spell === "meditate") {
+        playWandCast("heal");
+        castPose = { rig: casterSide, startedAt: performance.now() };
+        if (casterLocal) playerDuelist.wand.setSpellTint(0x38bdf8, 2.2);
+        else opponentDuelist.wand.setSpellTint(0x38bdf8, 2.2);
+        const parts: string[] = [];
+        if (next.manaGained && next.manaGained > 0) {
+          parts.push(`+${next.manaGained} 💎`);
+        }
+        if (next.healed && next.healed > 0) {
+          parts.push(`+${next.healed} HP`);
+        }
+        pushPopup(
+          casterSide,
+          `🧘 ${parts.join(" · ") || "MEDITATE"}`,
+          "#38bdf8",
+        );
+        vfx.spawnSpell({
+          event: next,
+          casterLocal,
+          casterTip,
+          targetTip,
+          casterBody,
+          targetBody,
+        });
+        return;
+      }
+
+      playWandCast(next.spell);
+      const meta = SPELL_META[next.spell];
+      const spellHex = hexStringToNumber(meta.color);
+
+      castPose = { rig: casterSide, startedAt: performance.now() };
+      if (casterLocal) {
+        playerDuelist.wand.setSpellTint(spellHex, 2.35);
+      } else {
+        opponentDuelist.wand.setSpellTint(spellHex, 2.35);
+      }
 
       // Self-cast popups immediately
       if (next.spell === "shield") {
@@ -325,11 +404,12 @@ export default function WandArena({
       } else if (next.spell === "surge") {
         pushPopup(
           casterSide,
-          next.healed ? `⚡ ×1.5 · +${next.healed} HP` : "⚡ SURGE ×1.5",
+          next.healed ? `⚡ ×1.45 · +${next.healed} HP` : "⚡ SURGE ×1.45",
           "#2dd4bf",
         );
       }
 
+      const spellForAudio = next.spell;
       vfx.spawnSpell({
         event: next,
         casterLocal,
@@ -338,7 +418,7 @@ export default function WandArena({
         casterBody,
         targetBody,
         onImpact: () => {
-          playWandImpact(next.spell, next.blocked);
+          playWandImpact(spellForAudio, next.blocked);
           if (next.damage > 0) {
             recoilPose = { rig: targetSide, startedAt: performance.now() };
             const label = next.empoweredHit
@@ -438,35 +518,43 @@ export default function WandArena({
         );
         return;
       }
-      const spell = spellForGlyph(match.glyph, loadoutRef.current);
-      setFeedback(
-        `Recognised ${SPELL_META[spell].emoji} ${SPELL_META[spell].label} (${Math.round(match.score * 100)}%).`,
-      );
       castGlyph(match.glyph);
     }
 
     function castGlyph(glyph: GlyphKind) {
       const spell = spellForGlyph(glyph, loadoutRef.current);
-      const now = Date.now();
-      const until = cooldownsRef.current[spell];
-      if (!canCastRef.current || stateRef.current.winner) {
+      const st = stateRef.current;
+      const me = playerColorRef.current;
+      if (!canCastRef.current || st.winner) {
         playWandFizzle();
-        setFeedback("The duel is not active.");
+        setFeedback(st.winner ? "The duel is over." : "Wait for your turn!");
         return;
       }
-      if (now < until) {
+      if (!isDummyRef.current && st.turn !== me) {
+        playWandFizzle();
+        setFeedback("Wait for your opponent's turn to finish.");
+        return;
+      }
+      const cost = SPELL_MANA_COST[spell];
+      const myManaNow = st.mana[me];
+      if (!isDummyRef.current && myManaNow < cost) {
         playWandFizzle();
         setFeedback(
-          `${SPELL_META[spell].label} cooling down (${Math.ceil((until - now) / 1000)}s).`,
+          `Need ${cost} 💎 for ${SPELL_META[spell].label} (you have ${myManaNow} 💎) — cast a cheaper spell or Meditate.`,
         );
         return;
       }
-      cooldownsRef.current = {
-        ...cooldownsRef.current,
-        [spell]: now + SPELL_COOLDOWNS_MS[spell],
-      };
-      setCooldowns({ ...cooldownsRef.current });
-      setFeedback(`Cast ${SPELL_META[spell].emoji} ${SPELL_META[spell].label}!`);
+      if ((spell === "shield" || spell === "reflect") && st.shield[me]) {
+        playWandFizzle();
+        setFeedback("Your barrier is already active.");
+        return;
+      }
+      if (spell === "heal" && st.health[me] >= WAND_MAX_HEALTH) {
+        playWandFizzle();
+        setFeedback("Already at full health.");
+        return;
+      }
+      setFeedback(`Cast ${SPELL_META[spell].emoji} ${SPELL_META[spell].label} (-${cost} 💎)!`);
       onCastRef.current(spell);
     }
     castSpellRef.current = castGlyph;
@@ -528,7 +616,7 @@ export default function WandArena({
       opponentDuelist.update(dt, nowSec);
       vfx.update(dt, now, nowSec);
 
-      // Sync shield / mirror ward / empower aura visuals
+      // Sync shields, empower auras, and 3D Active Turn Spotlight
       if (stateRef.current !== lastState) {
         lastState = stateRef.current;
         const me = playerColorRef.current;
@@ -540,6 +628,13 @@ export default function WandArena({
           stateRef.current.reflect?.[opp] ?? false,
           stateRef.current.empowered?.[me] ?? false,
           stateRef.current.empowered?.[opp] ?? false,
+        );
+        vfx.setActiveTurn(
+          stateRef.current.winner
+            ? null
+            : stateRef.current.turn === me
+              ? "player"
+              : "opponent",
         );
       }
 
@@ -643,9 +738,9 @@ export default function WandArena({
         const activeHex = previewSpell
           ? hexStringToNumber(SPELL_META[previewSpell].color)
           : 0xa78bfa;
-        playerDuelist.wand.setSpellTint(activeHex, 1.85);
+        playerDuelist.wand.setSpellTint(activeHex, 1.95);
         vfx.setCastingCircle(true, playerTip, activeHex);
-        if (now - lastSparkAt > 45) {
+        if (now - lastSparkAt > 40) {
           lastSparkAt = now;
           vfx.emitWandSpark(playerTip, activeHex);
         }
@@ -761,13 +856,11 @@ export default function WandArena({
           }
           ctx.stroke();
 
-          // Crisp white arcane core
           ctx.shadowBlur = 0;
           ctx.strokeStyle = "rgba(255,255,255,0.9)";
           ctx.lineWidth = 2.2;
           ctx.stroke();
 
-          // Trailing sparkle stars along the stroke
           ctx.fillStyle = "#ffffff";
           for (let i = 0; i < stroke.length; i += 6) {
             const pt = stroke[i];
@@ -777,10 +870,13 @@ export default function WandArena({
             ctx.fill();
           }
 
-          // Live spell recognition badge above the stroke
           if (previewSpell) {
             const meta = SPELL_META[previewSpell];
-            const label = `${meta.emoji} ${meta.label} · release to cast`;
+            const myManaNow = stateRef.current.mana[playerColorRef.current];
+            const canAfford = isDummyRef.current || myManaNow >= meta.manaCost;
+            const label = canAfford
+              ? `${meta.emoji} ${meta.label} (${meta.manaCost} 💎) · release to cast`
+              : `${meta.emoji} ${meta.label} — need ${meta.manaCost} 💎`;
             let minY = Infinity;
             let avgX = 0;
             for (const pt of stroke) {
@@ -795,14 +891,14 @@ export default function WandArena({
               16,
               Math.min(w - textW - 28, avgX - textW / 2 - 10),
             );
-            ctx.fillStyle = "rgba(9, 12, 20, 0.88)";
-            ctx.strokeStyle = meta.color;
+            ctx.fillStyle = "rgba(9, 12, 20, 0.9)";
+            ctx.strokeStyle = canAfford ? meta.color : "#fb7185";
             ctx.lineWidth = 1.5;
             ctx.beginPath();
             ctx.roundRect(pillX, pillY - 14, textW + 20, 24, 12);
             ctx.fill();
             ctx.stroke();
-            ctx.fillStyle = "#f8fafc";
+            ctx.fillStyle = canAfford ? "#f8fafc" : "#fda4af";
             ctx.fillText(label, pillX + 10, pillY + 2);
           }
           ctx.restore();
@@ -817,7 +913,7 @@ export default function WandArena({
         if (elapsed >= 1) {
           castPose = null;
         } else {
-          const lean = Math.sin(elapsed * Math.PI) * 0.22;
+          const lean = Math.sin(elapsed * Math.PI) * 0.24;
           if (castPose.rig === "player") playerLean += lean;
           else opponentLean += lean;
         }
@@ -827,7 +923,7 @@ export default function WandArena({
         if (elapsed >= 1) {
           recoilPose = null;
         } else {
-          const knock = -Math.sin(elapsed * Math.PI) * 0.26;
+          const knock = -Math.sin(elapsed * Math.PI) * 0.28;
           if (recoilPose.rig === "player") playerLean += knock;
           else opponentLean += knock;
         }
@@ -837,7 +933,14 @@ export default function WandArena({
       opponentDuelist.idle.torso.rotation.x = opponentLean;
       opponentDuelist.idle.head.rotation.x = opponentLean * 0.4;
 
-      // Apply smooth camera trauma shake
+      // Subtle cinematic camera shift toward active turn + smooth trauma shake
+      const turnTargetZ =
+        stateRef.current.winner !== null
+          ? 0
+          : stateRef.current.turn === playerColorRef.current
+            ? 0.45
+            : -0.45;
+      cameraLookAt.z += (turnTargetZ - cameraLookAt.z) * (1 - Math.exp(-3.5 * dt));
       vfx.getCameraShakeOffset(shakeOffset);
       camera.position.copy(baseCameraPos).add(shakeOffset);
       camera.lookAt(cameraLookAt);
@@ -890,14 +993,20 @@ export default function WandArena({
   }, [playerColor]);
 
   const myHealth = state.health[playerColor];
+  const myMana = state.mana[playerColor];
   const otherColor: WandColor = playerColor === "w" ? "b" : "w";
   const opponentHealth = state.health[otherColor];
+  const opponentMana = state.mana[otherColor];
   const myShield = state.shield[playerColor];
   const myReflect = state.reflect?.[playerColor] ?? false;
   const myEmpowered = state.empowered?.[playerColor] ?? false;
   const opponentShieldActive = state.shield[otherColor];
   const opponentReflectActive = state.reflect?.[otherColor] ?? false;
   const opponentEmpoweredActive = state.empowered?.[otherColor] ?? false;
+  const isMyTurn = isTrainingDummy || (canCast && state.turn === playerColor && !state.winner);
+  const myHpPct = Math.max(0, Math.min(100, (myHealth / WAND_MAX_HEALTH) * 100));
+  const oppHpPct = Math.max(0, Math.min(100, (opponentHealth / WAND_MAX_HEALTH) * 100));
+
   const winnerLabel =
     state.winner === null
       ? null
@@ -928,29 +1037,49 @@ export default function WandArena({
         <SoundToggleButton />
       </div>
 
-      {/* Top Health & Status HUD */}
-      <div className="pointer-events-none absolute left-1/2 top-4 z-20 w-[min(70vw,36rem)] -translate-x-1/2">
-        <div className="sentio-card rounded-xl border border-zinc-700/60 bg-zinc-950/75 p-3 backdrop-blur-md">
+      {/* Top Health, Mana & Turn HUD */}
+      <div className="pointer-events-none absolute left-1/2 top-4 z-20 w-[min(72vw,40rem)] -translate-x-1/2">
+        <div className="sentio-card rounded-xl border border-zinc-700/60 bg-zinc-950/80 p-3 backdrop-blur-md">
           <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.16em] text-zinc-400">
-            <span>You</span>
-            <Badge variant="accent" className="font-mono text-[9px]">
-              Arcane Sanctum
+            <span className={isMyTurn ? "font-bold text-cyan-300" : ""}>You</span>
+            <Badge
+              variant={
+                state.winner
+                  ? "warning"
+                  : isMyTurn
+                    ? "success"
+                    : "info"
+              }
+              className="font-mono text-[10px]"
+            >
+              {state.winner
+                ? "Duel Complete"
+                : isTrainingDummy
+                  ? "Free Practice · Unlimited Mana"
+                  : isMyTurn
+                    ? `Turn ${state.turnNumber} · Your Turn`
+                    : `Turn ${state.turnNumber} · ${opponentName}'s Turn`}
             </Badge>
-            <span>{opponentName}</span>
+            <span className={!isMyTurn && !state.winner ? "font-bold text-fuchsia-300" : ""}>
+              {opponentName}
+            </span>
           </div>
-          <div className="mt-1.5 grid grid-cols-2 gap-3">
+
+          <div className="mt-2 grid grid-cols-2 gap-4">
             <div>
               <div className="h-2.5 overflow-hidden rounded-full bg-zinc-800">
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-300"
-                  style={{ width: `${myHealth}%` }}
+                  style={{ width: `${myHpPct}%` }}
                 />
               </div>
               <div
                 aria-label={`Your health ${myHealth}`}
-                className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-zinc-300"
+                className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-zinc-200"
               >
-                <span>{myHealth} HP</span>
+                <span className="font-semibold">
+                  {myHealth}/{WAND_MAX_HEALTH} HP
+                </span>
                 {myShield && (
                   <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-[9px] text-cyan-300">
                     {myReflect ? "🪞 Mirror" : "🛡️ Shield"}
@@ -958,25 +1087,27 @@ export default function WandArena({
                 )}
                 {myEmpowered && (
                   <span className="rounded bg-teal-500/20 px-1.5 py-0.5 text-[9px] text-teal-300">
-                    ⚡ ×1.5
+                    ⚡ ×1.45
                   </span>
                 )}
               </div>
+              <ManaPips current={myMana} max={WAND_MAX_MANA} align="left" />
             </div>
+
             <div className="text-right">
               <div className="h-2.5 overflow-hidden rounded-full bg-zinc-800">
                 <div
                   className="ml-auto h-full rounded-full bg-gradient-to-l from-fuchsia-400 to-rose-400 transition-all duration-300"
-                  style={{ width: `${opponentHealth}%` }}
+                  style={{ width: `${oppHpPct}%` }}
                 />
               </div>
               <div
                 aria-label={`Opponent health ${opponentHealth}`}
-                className="mt-1 flex flex-wrap items-center justify-end gap-1.5 font-mono text-[10px] text-zinc-300"
+                className="mt-1 flex flex-wrap items-center justify-end gap-1.5 font-mono text-[10px] text-zinc-200"
               >
                 {opponentEmpoweredActive && (
                   <span className="rounded bg-teal-500/20 px-1.5 py-0.5 text-[9px] text-teal-300">
-                    ⚡ ×1.5
+                    ⚡ ×1.45
                   </span>
                 )}
                 {opponentShieldActive && (
@@ -984,8 +1115,11 @@ export default function WandArena({
                     {opponentReflectActive ? "🪞 Mirror" : "🛡️ Shield"}
                   </span>
                 )}
-                <span>{opponentHealth} HP</span>
+                <span className="font-semibold">
+                  {opponentHealth}/{WAND_MAX_HEALTH} HP
+                </span>
               </div>
+              <ManaPips current={opponentMana} max={WAND_MAX_MANA} align="right" />
             </div>
           </div>
         </div>
@@ -998,9 +1132,9 @@ export default function WandArena({
             key={popup.id}
             style={{
               color: popup.color,
-              top: popup.side === "opponent" ? `${28 + (idx % 3) * 4}%` : `${58 + (idx % 3) * 4}%`,
+              top: popup.side === "opponent" ? `${28 + (idx % 3) * 4}%` : `${56 + (idx % 3) * 4}%`,
             }}
-            className="absolute left-1/2 -translate-x-1/2 animate-bounce rounded-full border border-white/15 bg-black/70 px-3 py-1 font-mono text-sm font-bold tracking-wide shadow-lg backdrop-blur-sm"
+            className="absolute left-1/2 -translate-x-1/2 animate-bounce rounded-full border border-white/15 bg-black/75 px-3.5 py-1 font-mono text-sm font-bold tracking-wide shadow-lg backdrop-blur-sm"
           >
             {popup.text}
           </div>
@@ -1034,59 +1168,88 @@ export default function WandArena({
       )}
 
       {winnerLabel && (
-        <div className="pointer-events-none absolute left-1/2 top-28 z-30 -translate-x-1/2 rounded-full border border-amber-400/60 bg-black/80 px-6 py-2 text-lg font-semibold text-amber-200 shadow-2xl backdrop-blur-md">
+        <div className="pointer-events-none absolute left-1/2 top-32 z-30 -translate-x-1/2 rounded-full border border-amber-400/60 bg-black/80 px-6 py-2 text-lg font-semibold text-amber-200 shadow-2xl backdrop-blur-md">
           {winnerLabel}
         </div>
       )}
 
-      {/* Equipped 6-Spell Deck Bar */}
-      <div className="sentio-card absolute bottom-4 left-4 z-20 max-w-[min(88vw,58rem)] rounded-xl border border-zinc-700/60 bg-zinc-950/80 p-3 backdrop-blur-md">
-        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-6">
-          {GLYPH_SLOTS.map((glyphId) => {
-            const spell = loadout[glyphId];
-            const meta = SPELL_META[spell];
-            const until = cooldowns[spell];
-            const remainingMs = clock === 0 ? 0 : Math.max(0, until - clock);
-            const remaining = Math.ceil(remainingMs / 1000);
-            const totalCd = SPELL_COOLDOWNS_MS[spell];
-            const cdPct = remainingMs > 0 ? Math.min(100, (remainingMs / totalCd) * 100) : 0;
+      {/* Equipped 6-Spell Mana Deck Bar + Meditate Button */}
+      <div className="sentio-card absolute bottom-4 left-4 z-20 max-w-[min(92vw,64rem)] rounded-xl border border-zinc-700/60 bg-zinc-950/85 p-3 backdrop-blur-md">
+        <div className="flex flex-col gap-2 lg:flex-row lg:items-stretch">
+          <div className="grid flex-1 grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-6">
+            {GLYPH_SLOTS.map((glyphId) => {
+              const spell = loadout[glyphId];
+              const meta = SPELL_META[spell];
+              const cost = SPELL_MANA_COST[spell];
+              const affordable = isTrainingDummy || myMana >= cost;
+              const disabled = !isMyTurn || !affordable;
 
-            return (
-              <button
-                key={glyphId}
-                type="button"
-                title={`${GLYPH_LABELS[glyphId]} → ${meta.label}: ${meta.blurb}`}
-                onClick={() => castSpellRef.current(glyphId)}
-                className={`relative flex items-center gap-2 overflow-hidden rounded-lg border px-2.5 py-2 text-left transition hover:border-violet-400/70 hover:bg-violet-500/10 ${
-                  remaining > 0
-                    ? "border-zinc-800 bg-zinc-950/60 opacity-60"
-                    : "border-zinc-700/70 bg-zinc-900/75"
-                }`}
-              >
-                {cdPct > 0 && (
-                  <div
-                    className="pointer-events-none absolute bottom-0 left-0 h-0.5 bg-violet-400/80 transition-all"
-                    style={{ width: `${cdPct}%` }}
-                  />
-                )}
-                <GlyphIcon kind={glyphId} color={meta.color} />
-                <div className="min-w-0">
-                  <div className="truncate font-mono text-[11px] font-semibold text-zinc-100">
-                    {meta.emoji} {meta.label}
+              return (
+                <button
+                  key={glyphId}
+                  type="button"
+                  disabled={disabled}
+                  title={`${GLYPH_LABELS[glyphId]} → ${meta.label} (${cost} Mana): ${meta.blurb}`}
+                  onClick={() => castSpellRef.current(glyphId)}
+                  className={`relative flex items-center gap-2 overflow-hidden rounded-lg border px-2.5 py-2 text-left transition ${
+                    disabled
+                      ? "cursor-not-allowed border-zinc-800 bg-zinc-950/60 opacity-45"
+                      : "border-zinc-700/80 bg-zinc-900/80 hover:border-cyan-400/70 hover:bg-cyan-500/10"
+                  }`}
+                >
+                  <GlyphIcon kind={glyphId} color={meta.color} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="truncate font-mono text-[11px] font-semibold text-zinc-100">
+                        {meta.emoji} {meta.label}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 flex items-center justify-between gap-1 font-mono text-[10px]">
+                      <span className="truncate text-zinc-400">
+                        {GLYPH_LABELS[glyphId]}
+                      </span>
+                      <span
+                        className={`shrink-0 rounded px-1 py-0.2 font-bold ${
+                          affordable
+                            ? "bg-cyan-500/20 text-cyan-200"
+                            : "bg-rose-500/20 text-rose-300"
+                        }`}
+                      >
+                        {cost}💎
+                      </span>
+                    </div>
                   </div>
-                  <div className="truncate text-[10px] text-zinc-400">
-                    {remaining > 0 ? `${remaining}s CD` : GLYPH_LABELS[glyphId]}
-                  </div>
-                </div>
-              </button>
-            );
-          })}
+                </button>
+              );
+            })}
+          </div>
+
+          {!isTrainingDummy && onPassTurn && (
+            <button
+              type="button"
+              disabled={!isMyTurn}
+              onClick={onPassTurn}
+              className={`flex shrink-0 flex-col items-center justify-center rounded-lg border px-3.5 py-2 font-mono transition ${
+                isMyTurn
+                  ? "border-cyan-400/50 bg-cyan-500/15 text-cyan-100 hover:bg-cyan-500/25"
+                  : "cursor-not-allowed border-zinc-800 bg-zinc-950/60 text-zinc-500 opacity-45"
+              }`}
+            >
+              <span className="text-xs font-bold">🧘 Meditate</span>
+              <span className="text-[9px] text-cyan-300/90">
+                +{WAND_MEDITATE_MANA_BONUS}💎 · +{WAND_MEDITATE_HEAL} HP
+              </span>
+            </button>
+          )}
         </div>
-        <div className="mt-2 font-mono text-[11px] text-amber-300/90">
-          {feedback}
-        </div>
-        <div className="mt-0.5 text-[10px] text-zinc-400">
-          {statusMessage} · draw a glyph or tap a spell card
+
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="font-mono text-[11px] text-amber-300/90">
+            {feedback}
+          </div>
+          <div className="font-mono text-[10px] text-zinc-400">
+            {statusMessage} · +{WAND_MANA_PER_TURN}💎 each turn
+          </div>
         </div>
       </div>
 
@@ -1095,7 +1258,7 @@ export default function WandArena({
           {playerColor === "w" ? "Archmage (White)" : "Sorcerer (Black)"} · ✦
         </div>
         <div className="text-[10px] text-zinc-500">
-          Custom 6-Spell Grimoire Active
+          Turn-Based · {WAND_MAX_HEALTH} HP · Mana Duel
         </div>
       </div>
     </div>
