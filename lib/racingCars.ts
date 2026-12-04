@@ -240,7 +240,8 @@ export const RACE_CARS: Record<RaceCarId, RaceCarSpec> = {
     tagline: "A gigantic Soviet dump truck with unstoppable straight-line presence",
     bodyStyle: "rally",
     modelUrl: "/models/cars/kraz_250_dump_truck.glb",
-    modelYawOffset: 0,
+    // The dump bed runs toward +Z, so the cab/front faces -Z.
+    modelYawOffset: Math.PI,
     targetLength: 5.9,
     primaryHex: 0x6b7f3a,
     rivalHex: 0xf59e0b,
