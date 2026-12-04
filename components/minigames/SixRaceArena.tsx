@@ -9,6 +9,7 @@ import NitroHud from "@/components/minigames/NitroHud";
 import RaceMiniMap from "@/components/minigames/RaceMiniMap";
 import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
 import { buildRacingWorld } from "@/lib/racingScene3D";
+import { resolveRaceCameraObstruction } from "@/lib/racingCamera3D";
 import { getTrackRoadHeightAt } from "@/lib/racingMapGlb";
 import { createRaceNitroPickupField } from "@/lib/racingNitro3D";
 import { createRaceCarMesh, type RaceCarWheelRig } from "@/lib/racingCarMesh3D";
@@ -192,6 +193,11 @@ export default function SixRaceArena({
     );
     const cameraPositions = cameras.map(() => new THREE.Vector3());
     const cameraInit = cameras.map(() => false);
+    const cameraDesired = new THREE.Vector3();
+    const cameraAnchor = new THREE.Vector3();
+    const cameraDirection = new THREE.Vector3();
+    const cameraRaycaster = new THREE.Raycaster();
+    let lastCameraObstructionAt = 0;
 
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
@@ -257,6 +263,7 @@ export default function SixRaceArena({
       initialized: boolean,
       dt: number,
       groundY: number,
+      checkObstruction: boolean,
     ): boolean {
       const forwardX = Math.sin(car.heading);
       const forwardZ = Math.cos(car.heading);
@@ -268,13 +275,24 @@ export default function SixRaceArena({
       const desiredX = car.x - forwardX * chase;
       const desiredY = groundY + height;
       const desiredZ = car.z - forwardZ * chase;
+      cameraDesired.set(desiredX, desiredY, desiredZ);
+      cameraAnchor.set(car.x, groundY + 1.05, car.z);
+      if (checkObstruction) {
+        resolveRaceCameraObstruction({
+          desired: cameraDesired,
+          anchor: cameraAnchor,
+          mapRoot: trackMeta.mapUrl ? world.getMapRoot() : null,
+          raycaster: cameraRaycaster,
+          direction: cameraDirection,
+        });
+      }
       if (!initialized) {
-        position.set(desiredX, desiredY, desiredZ);
+        position.copy(cameraDesired);
       } else {
         const follow = 1 - Math.exp(-7.5 * dt);
-        position.x += (desiredX - position.x) * follow;
-        position.y += (desiredY - position.y) * follow;
-        position.z += (desiredZ - position.z) * follow;
+        position.x += (cameraDesired.x - position.x) * follow;
+        position.y += (cameraDesired.y - position.y) * follow;
+        position.z += (cameraDesired.z - position.z) * follow;
       }
       camera.position.copy(position);
       camera.lookAt(
@@ -394,6 +412,8 @@ export default function SixRaceArena({
       const cellW = Math.floor(viewportW / 3);
       const cellH = Math.floor(viewportH / 2);
       renderer.setScissorTest(true);
+      const checkCameraObstruction = now - lastCameraObstructionAt > 90;
+      if (checkCameraObstruction) lastCameraObstructionAt = now;
       for (const entrant of entrants) {
         const seat = entrant.seat;
         const col = seat % 3;
@@ -410,6 +430,7 @@ export default function SixRaceArena({
           cameraInit[seat],
           dt,
           carHeights[seat],
+          checkCameraObstruction,
         );
         renderer.setViewport(x, y, cellW, cellH);
         renderer.setScissor(x, y, cellW, cellH);

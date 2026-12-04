@@ -19,6 +19,7 @@ import {
   playRaceWallScrape,
 } from "@/lib/audio";
 import { buildRacingWorld } from "@/lib/racingScene3D";
+import { resolveRaceCameraObstruction } from "@/lib/racingCamera3D";
 import { getTrackRoadHeightAt } from "@/lib/racingMapGlb";
 import { createRaceNitroPickupField } from "@/lib/racingNitro3D";
 import { upgradeCarMeshWithGlb } from "@/lib/racingCarGlb";
@@ -379,6 +380,11 @@ export default function RacingArena({
     let cameraBInit = false;
     const cameraWPos = new THREE.Vector3();
     const cameraBPos = new THREE.Vector3();
+    const cameraDesired = new THREE.Vector3();
+    const cameraAnchor = new THREE.Vector3();
+    const cameraDirection = new THREE.Vector3();
+    const cameraRaycaster = new THREE.Raycaster();
+    let lastCameraObstructionAt = 0;
     let carYW = 0;
     let carYB = 0;
     let carYInit = false;
@@ -403,6 +409,7 @@ export default function RacingArena({
       initialized: boolean,
       dt: number,
       groundY: number,
+      checkObstruction: boolean,
     ): boolean {
       const forwardX = Math.sin(car.heading);
       const forwardZ = Math.cos(car.heading);
@@ -415,13 +422,24 @@ export default function RacingArena({
       const desiredX = car.x - forwardX * chase;
       const desiredY = groundY + height;
       const desiredZ = car.z - forwardZ * chase;
+      cameraDesired.set(desiredX, desiredY, desiredZ);
+      cameraAnchor.set(car.x, groundY + 1.05, car.z);
+      if (checkObstruction) {
+        resolveRaceCameraObstruction({
+          desired: cameraDesired,
+          anchor: cameraAnchor,
+          mapRoot: trackMeta.mapUrl ? world.getMapRoot() : null,
+          raycaster: cameraRaycaster,
+          direction: cameraDirection,
+        });
+      }
       if (!initialized) {
-        position.set(desiredX, desiredY, desiredZ);
+        position.copy(cameraDesired);
       } else {
         const follow = 1 - Math.exp(-7.5 * dt);
-        position.x += (desiredX - position.x) * follow;
-        position.y += (desiredY - position.y) * follow;
-        position.z += (desiredZ - position.z) * follow;
+        position.x += (cameraDesired.x - position.x) * follow;
+        position.y += (cameraDesired.y - position.y) * follow;
+        position.z += (cameraDesired.z - position.z) * follow;
       }
       camera.position.copy(position);
       camera.lookAt(
@@ -743,6 +761,8 @@ export default function RacingArena({
 
       const targetColor =
         mode === "split" ? "w" : playerColor;
+      const checkCameraObstruction = now - lastCameraObstructionAt > 90;
+      if (checkCameraObstruction) lastCameraObstructionAt = now;
       if (splitting) {
         cameraWInit = updateCamera(
           cameraW,
@@ -751,6 +771,7 @@ export default function RacingArena({
           cameraWInit,
           cameraDt,
           carYW,
+          checkCameraObstruction,
         );
         cameraBInit = updateCamera(
           cameraB,
@@ -759,6 +780,7 @@ export default function RacingArena({
           cameraBInit,
           cameraDt,
           carYB,
+          checkCameraObstruction,
         );
       } else {
         const car = cars[targetColor];
@@ -770,6 +792,7 @@ export default function RacingArena({
           cameraWInit,
           cameraDt,
           targetColor === "w" ? carYW : carYB,
+          checkCameraObstruction,
         );
       }
 

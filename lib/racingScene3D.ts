@@ -2057,7 +2057,11 @@ export function buildRacingWorld({
   scene: THREE.Scene;
   trackId: RaceTrackId;
   envId: RaceEnvId;
-}): { disposeTextures: () => void; dispose: () => void } {
+}): {
+  disposeTextures: () => void;
+  dispose: () => void;
+  getMapRoot: () => THREE.Group | null;
+} {
   const trackMeta = RACE_TRACKS[trackId];
   const theme = resolveRaceEnv(trackMeta.envId ?? envId);
   const disposables: THREE.Texture[] = [];
@@ -2486,5 +2490,6 @@ export function buildRacingWorld({
         mapRoot = null;
       }
     },
+    getMapRoot: () => mapRoot,
   };
 }
