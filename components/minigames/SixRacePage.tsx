@@ -87,7 +87,6 @@ export default function SixRacePage({
 
   const [hostOrigin, setHostOrigin] = useState("");
   const [qr, setQr] = useState<string | null>(null);
-  const [roomUrl, setRoomUrl] = useState("");
   const [copied, setCopied] = useState(false);
   const [qrError, setQrError] = useState<string | null>(null);
   const [localStarted, setLocalStarted] = useState(false);
@@ -196,27 +195,34 @@ export default function SixRacePage({
     };
   }, []);
 
+  const effectiveOrigin =
+    hostOrigin || (typeof window !== "undefined" ? window.location.origin : "");
+  const roomUrl = useMemo(() => {
+    if (!effectiveOrigin || !activeCode || isOnlineJoin) return "";
+    return isLocal
+      ? `${effectiveOrigin}/race/wheel?room=${activeCode}&local=1&six=1`
+      : `${effectiveOrigin}/minigames?game=racing&six=${activeCode}`;
+  }, [activeCode, effectiveOrigin, isLocal, isOnlineJoin]);
+
   useEffect(() => {
     let cancelled = false;
-    if (!hostOrigin || !activeCode || isOnlineJoin) {
-      setQr(null);
-      setRoomUrl("");
-      return;
+    if (!roomUrl) {
+      const clearFrame = window.requestAnimationFrame(() => {
+        setQr(null);
+      });
+      return () => window.cancelAnimationFrame(clearFrame);
     }
-    const url = isLocal
-      ? `${hostOrigin}/race/wheel?room=${activeCode}&local=1&six=1`
-      : `${hostOrigin}/minigames?game=racing&six=${activeCode}`;
     const frame = window.requestAnimationFrame(() => {
       setQr(null);
-      setRoomUrl(url);
       setCopied(false);
       setQrError(null);
     });
-    createQrDataUrl(url)
+    createQrDataUrl(roomUrl)
       .then((value) => {
         if (!cancelled) {
           window.cancelAnimationFrame(frame);
           setQr(value);
+          setQrError(null);
         }
       })
       .catch(() => {
@@ -229,25 +235,33 @@ export default function SixRacePage({
       cancelled = true;
       window.cancelAnimationFrame(frame);
     };
-  }, [hostOrigin, activeCode, isLocal, isOnlineJoin]);
+  }, [roomUrl]);
 
   async function copyRoomLink(): Promise<void> {
     if (!roomUrl) return;
+    playUiClick();
     try {
-      await navigator.clipboard.writeText(roomUrl);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
-      return;
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(roomUrl);
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1600);
+        return;
+      }
     } catch {
-      // LAN HTTP pages may not expose the async clipboard API.
+      // LAN HTTP pages or mobile Safari may block the async clipboard API.
     }
     try {
       const textarea = document.createElement("textarea");
       textarea.value = roomUrl;
+      textarea.setAttribute("readonly", "");
       textarea.style.position = "fixed";
+      textarea.style.top = "0";
+      textarea.style.left = "0";
       textarea.style.opacity = "0";
       document.body.appendChild(textarea);
+      textarea.focus();
       textarea.select();
+      textarea.setSelectionRange(0, roomUrl.length);
       const okay = document.execCommand("copy");
       textarea.remove();
       if (okay) {
