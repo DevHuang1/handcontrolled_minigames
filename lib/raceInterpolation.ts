@@ -110,6 +110,7 @@ function interpolateCar(
     z: z + Math.cos(heading) * speed * extrapolateSeconds,
     heading,
     speed,
+    nitro: lerp(from.nitro ?? 0, to.nitro ?? 0, t),
     angle: lerp(from.angle, to.angle, t),
     laps: nearest.laps,
     progress: lerp(from.progress, to.progress, t),

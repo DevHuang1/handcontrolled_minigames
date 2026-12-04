@@ -112,10 +112,10 @@ const RACE_MODE_TILES = [
 type RaceModeId = (typeof RACE_MODE_TILES)[number]["id"];
 
 const RACE_MODE_NOTES: Record<RaceModeId, string> = {
-  split: "Two phones on the same screen. P1 drives W/S/A/D, P2 uses the arrow keys if no phone is connected.",
-  online: "Two devices, one host-owned race. Both drivers scan a personal wheel and ready up before the start.",
-  six: "One host screen, up to six phones. Pick a car, calibrate gyro, and the host starts when everyone is ready.",
-  practice: "Solo against the AI. Scan a phone wheel or use the keyboard to learn the racing line.",
+  split: "Two phones on the same screen. P1 drives W/S/A/D, P2 uses the arrow keys if no phone is connected. Build nitro by driving and grabbing N2O pickups, then hold Shift/Space (or R2 on the phone).",
+  online: "Two devices, one host-owned race. Both drivers scan a personal wheel and ready up before the start. Every car has the same balanced race spec and the same nitro rules.",
+  six: "One host screen, up to six phones. Pick a car, calibrate gyro, and the host starts when everyone is ready. Empty seats race as AI and also hunt N2O pickups.",
+  practice: "Solo against the AI. Scan a phone wheel or use the keyboard to learn the racing line, then spend the nitro tank on the straights.",
 };
 
 function clamp(value: number, min: number, max: number): number {
@@ -301,9 +301,16 @@ function RaceWheelCard({
           <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/40">
             Car
           </span>
-          <span className="font-mono text-[9px] uppercase tracking-[0.14em] text-white/30">
-            {carSpec ? carSpec.classLabel : "Choosing…"}
-          </span>
+          <div className="flex items-center gap-1.5">
+            {carSpec && (
+              <span className="rounded-full border border-emerald-300/25 bg-emerald-400/10 px-1.5 py-0.5 font-mono text-[8px] uppercase tracking-[0.12em] text-emerald-200/90">
+                Balanced
+              </span>
+            )}
+            <span className="font-mono text-[9px] uppercase tracking-[0.14em] text-white/30">
+              {carSpec ? carSpec.classLabel : "Choosing…"}
+            </span>
+          </div>
         </div>
         <div className="flex items-center gap-2.5 rounded-xl border border-white/10 bg-black/25 p-2.5">
           {carSpec ? (
@@ -1262,6 +1269,8 @@ export default function RacingPage({
           "ArrowLeft",
           "ArrowRight",
           "Space",
+          "ShiftLeft",
+          "ShiftRight",
         ].includes(event.code)
       ) {
         event.preventDefault();
@@ -1285,12 +1294,14 @@ export default function RacingPage({
         down: string[],
         left: string[],
         right: string[],
+        nitro: string[],
       ) => {
         const hasUp = up.some((key) => keys.has(key));
         const hasDown = down.some((key) => keys.has(key));
         const hasLeft = left.some((key) => keys.has(key));
         const hasRight = right.some((key) => keys.has(key));
-        const hasAny = hasUp || hasDown || hasLeft || hasRight;
+        const wantsBoost = nitro.some((key) => keys.has(key));
+        const hasAny = hasUp || hasDown || hasLeft || hasRight || wantsBoost;
         const relayDriven =
           screenRef.current === "split" ||
           screenRef.current === "practice" ||
@@ -1309,18 +1320,27 @@ export default function RacingPage({
           steer,
           throttle: hasUp ? 1 : 0,
           brake: hasDown,
+          boost: wantsBoost,
           at: now,
         };
       };
 
       if (screenRef.current === "split") {
-        update("w", ["KeyW"], ["KeyS"], ["KeyA"], ["KeyD"]);
+        update(
+          "w",
+          ["KeyW"],
+          ["KeyS"],
+          ["KeyA"],
+          ["KeyD"],
+          ["ShiftLeft", "Space"],
+        );
         update(
           "b",
           ["ArrowUp"],
           ["ArrowDown"],
           ["ArrowLeft"],
           ["ArrowRight"],
+          ["ShiftRight"],
         );
       } else if (screenRef.current === "practice") {
         update(
@@ -1329,6 +1349,7 @@ export default function RacingPage({
           ["KeyS", "ArrowDown"],
           ["KeyA", "ArrowLeft"],
           ["KeyD", "ArrowRight"],
+          ["ShiftLeft", "ShiftRight", "Space"],
         );
       } else {
         const local =
@@ -1339,6 +1360,7 @@ export default function RacingPage({
           ["KeyS", "ArrowDown"],
           ["KeyA", "ArrowLeft"],
           ["KeyD", "ArrowRight"],
+          ["ShiftLeft", "ShiftRight", "Space"],
         );
         if (screenRef.current === "online" && color === "b" && peerConnected) {
           const control = controlsRef.current[local];
@@ -1348,6 +1370,7 @@ export default function RacingPage({
             steer: control.steer,
             throttle: control.throttle,
             brake: control.brake,
+            boost: control.boost === true,
           });
         }
       }
@@ -2476,8 +2499,13 @@ export default function RacingPage({
                 Controls
               </div>
               <p className="mt-1.5">
-                W / ↑ accelerate · S / ↓ brake · A D / ← → steer. On the phone
-                wheel, drag the rim and hold GAS/BRAKE.
+                W / ↑ accelerate · S / ↓ brake · A D / ← → steer · Shift /
+                Space nitro. On the phone wheel, drag the rim, hold GAS/BRAKE,
+                and tap R2 for nitro.
+              </p>
+              <p className="mt-2 text-emerald-300/80">
+                All cars share one balanced race spec, so online results come
+                down to the driver.
               </p>
             </div>
           </aside>

@@ -7,6 +7,7 @@ type RelayInput = {
   steer: number;
   throttle: number;
   brake: boolean;
+  boost: boolean;
 };
 
 type RelayRoom = {
@@ -46,6 +47,7 @@ function sanitizeInput(raw: unknown): RelayInput {
     steer: Number.isFinite(steer) ? clamp(steer, -1, 1) : 0,
     throttle: Number.isFinite(throttle) ? clamp(throttle, 0, 1) : 0,
     brake: value.brake === true,
+    boost: value.boost === true,
   };
 }
 
@@ -66,7 +68,7 @@ function ensureRoom(code: string, now: number): RelayRoom {
     room = {
       hostSeenAt: 0,
       phoneSeenAt: 0,
-      input: { steer: 0, throttle: 0, brake: false },
+      input: { steer: 0, throttle: 0, brake: false, boost: false },
       inputAt: 0,
       updatedAt: now,
     };
@@ -111,7 +113,9 @@ export async function GET(request: Request) {
 
   room.hostSeenAt = now;
   const phoneConnected = now - room.phoneSeenAt <= PHONE_TIMEOUT_MS;
-  if (!phoneConnected) room.input = { steer: 0, throttle: 0, brake: false };
+  if (!phoneConnected) {
+    room.input = { steer: 0, throttle: 0, brake: false, boost: false };
+  }
   return NextResponse.json(
     {
       ok: true,

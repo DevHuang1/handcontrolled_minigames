@@ -39,6 +39,8 @@ export type RaceControl = {
   steer: number;
   throttle: number;
   brake: boolean;
+  /** Hold the nitro trigger to spend the boost tank. */
+  boost?: boolean;
   /** performance.now() of the last update, used to ignore stale inputs. */
   at: number;
 };
@@ -48,6 +50,8 @@ export type RaceCarState = {
   z: number;
   heading: number;
   speed: number;
+  /** Nitrogen boost tank, 0..RACE_NITRO_MAX. */
+  nitro: number;
   /** Unwrapped track angle in radians. */
   angle: number;
   prevAngle: number;
@@ -63,11 +67,29 @@ export type RaceCarSnapshot = {
   z: number;
   heading: number;
   speed: number;
+  /** Optional for backwards compatibility with older relay hosts. */
+  nitro?: number;
   angle: number;
   laps: number;
   progress: number;
   finished: boolean;
   finishAt: number | null;
+};
+
+export type RaceNitroPickupSnapshot = {
+  id: number;
+  active: boolean;
+};
+
+export type RaceNitroPickup = {
+  id: number;
+  x: number;
+  z: number;
+  angle: number;
+  /** Lateral placement relative to the track centerline. */
+  offset: number;
+  /** Host timestamp when this pickup becomes available again. */
+  respawnAt: number;
 };
 
 export type RaceSnapshot = {
@@ -81,6 +103,7 @@ export type RaceSnapshot = {
   carW?: RaceCarId;
   carB?: RaceCarId;
   targetLaps?: number;
+  nitroPickups?: RaceNitroPickupSnapshot[];
 };
 
 export const RACE_LAPS = 10;
@@ -92,6 +115,20 @@ export const RACE_ACCEL = 26;
 export const RACE_BRAKE = 46;
 export const RACE_DRAG = 0.48;
 export const RACE_STEER_RATE = 1.9;
+
+// Nitrogen boost: drivers fill the tank by driving cleanly and by collecting
+// the blue N2O pickups on the racing line. A full tank is worth about three
+// seconds of boost, and the pickups respawn for the next lap.
+export const RACE_NITRO_MAX = 100;
+export const RACE_NITRO_START = 35;
+export const RACE_NITRO_BOOST_DRAIN = 30;
+export const RACE_NITRO_REGEN_IDLE = 0.6;
+export const RACE_NITRO_REGEN_DRIVE = 2.8;
+export const RACE_NITRO_BOOST_SPEED_MUL = 1.32;
+export const RACE_NITRO_BOOST_ACCEL = 30;
+export const RACE_NITRO_PICKUP_AMOUNT = 32;
+export const RACE_NITRO_PICKUP_RADIUS = 2.75;
+export const RACE_NITRO_PICKUP_RESPAWN_MS = 6500;
 
 export const RACE_TRACK_RX = 285;
 export const RACE_TRACK_RZ = 195;
@@ -804,6 +841,7 @@ export function createRaceCar(
     z,
     heading: sample.heading,
     speed: 0,
+    nitro: RACE_NITRO_START,
     angle: startAngle,
     prevAngle: startAngle,
     startAngle,
@@ -831,8 +869,75 @@ export function resetRaceCar(
   Object.assign(car, createRaceCar(color, trackId));
 }
 
+/**
+ * Deterministic N2O pickup layout for a circuit. Hosts and guests generate the
+ * same world positions; only the active/respawn state travels over the relay.
+ */
+export function createRaceNitroPickups(
+  trackId: RaceTrackId = DEFAULT_RACE_TRACK,
+  respawnAt = 0,
+): RaceNitroPickup[] {
+  const track = getCompiledTrack(trackId);
+  const start = track.startAngle ?? RACE_START_ANGLE;
+  const end = track.sprint
+    ? track.finishAngle ?? start + Math.PI
+    : start + TWO_PI;
+  const span = Math.max(0.2, end - start);
+  const raceLength = track.raceLength ?? track.totalLength;
+  const count = clamp(Math.round(raceLength / 210), 6, 12);
+  const lateralPattern = [0, 0.42, -0.42, 0.24, -0.24, 0.58, -0.58];
+  const pickups: RaceNitroPickup[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const fraction = (index + 0.5) / count;
+    const angle = start + span * fraction;
+    const sample = sampleTrackAt(angle, trackId);
+    const offset = lateralPattern[index % lateralPattern.length] * track.wallLimit;
+    pickups.push({
+      id: index,
+      x: sample.x + sample.nx * offset,
+      z: sample.z + sample.nz * offset,
+      angle,
+      offset,
+      respawnAt,
+    });
+  }
+  return pickups;
+}
+
+/** Collects any available N2O pickups touched by the given cars. */
+export function stepRaceNitroPickups(
+  pickups: RaceNitroPickup[],
+  cars: readonly RaceCarState[],
+  now: number,
+): number {
+  let collected = 0;
+  const radiusSq = RACE_NITRO_PICKUP_RADIUS * RACE_NITRO_PICKUP_RADIUS;
+  for (const pickup of pickups) {
+    if (pickup.respawnAt > now) continue;
+    let closest: RaceCarState | null = null;
+    let closestDistance = radiusSq;
+    for (const car of cars) {
+      if (car.finished) continue;
+      const dx = car.x - pickup.x;
+      const dz = car.z - pickup.z;
+      const distanceSq = dx * dx + dz * dz;
+      if (distanceSq > closestDistance) continue;
+      closest = car;
+      closestDistance = distanceSq;
+    }
+    if (!closest) continue;
+    closest.nitro = Math.min(
+      RACE_NITRO_MAX,
+      closest.nitro + RACE_NITRO_PICKUP_AMOUNT,
+    );
+    pickup.respawnAt = now + RACE_NITRO_PICKUP_RESPAWN_MS;
+    collected += 1;
+  }
+  return collected;
+}
+
 export function emptyRaceControl(at = 0): RaceControl {
-  return { steer: 0, throttle: 0, brake: false, at };
+  return { steer: 0, throttle: 0, brake: false, boost: false, at };
 }
 
 export function sanitizeRaceControl(raw: unknown): RaceControl | null {
@@ -853,6 +958,7 @@ export function sanitizeRaceControl(raw: unknown): RaceControl | null {
     steer: clamp(steer, -1, 1),
     throttle: clamp(throttle, 0, 1),
     brake: value.brake === true,
+    boost: value.boost === true,
     at: typeof at === "number" && Number.isFinite(at) ? at : 0,
   };
 }
@@ -883,10 +989,28 @@ export function stepRaceCar(
   const accelMul = handling.accelMul ?? 1;
   const steerMul = handling.steerMul ?? 1;
 
+  const boosting =
+    control.boost === true && !control.brake && car.nitro > 0.001;
+  const speedLimit = boosting ? maxSpeed * RACE_NITRO_BOOST_SPEED_MUL : maxSpeed;
+
   car.speed += throttle * RACE_ACCEL * accelMul * dt;
+  if (boosting) car.speed += RACE_NITRO_BOOST_ACCEL * dt;
   if (control.brake) car.speed -= RACE_BRAKE * dt;
   car.speed -= car.speed * RACE_DRAG * dt;
-  car.speed = clamp(car.speed, 0, maxSpeed);
+  car.speed = clamp(car.speed, 0, speedLimit);
+
+  if (boosting) {
+    car.nitro = Math.max(0, car.nitro - RACE_NITRO_BOOST_DRAIN * dt);
+  } else {
+    // Driving recharges the tank. Lifting off still trickles in a little, but
+    // holding throttle at speed is the fastest way to refill without pickups.
+    const driveFactor = throttle > 0.05 ? 1 : 0.35;
+    const speedRatio = clamp(car.speed / maxSpeed, 0, 1);
+    const regen =
+      (RACE_NITRO_REGEN_IDLE + RACE_NITRO_REGEN_DRIVE * speedRatio) *
+      driveFactor;
+    car.nitro = Math.min(RACE_NITRO_MAX, car.nitro + regen * dt);
+  }
 
   const grip = clamp(car.speed / 5.5, 0, 1);
   // In Three.js (+Y up, +Z forward at heading=0), screen-right is -X, so
@@ -1133,11 +1257,20 @@ export function aiRaceControl(
   const brake =
     car.speed > targetSpeed + 1.4 ||
     (Math.abs(difference) > 0.42 && car.speed > targetSpeed * 0.75);
+  const boost =
+    car.nitro > 28 &&
+    !brake &&
+    targetSpeed >= maxSpeed - 0.5 &&
+    car.speed > maxSpeed * 0.55 &&
+    Math.abs(difference) < 0.14 &&
+    Math.abs(sample.curvature) < 0.004 &&
+    Math.abs(farSample.curvature) < 0.006;
 
   return {
     steer: clamp(-difference * 3.4, -1, 1),
     throttle,
     brake,
+    boost,
     at: now,
   };
 }
@@ -1166,6 +1299,7 @@ export function carToSnapshot(car: RaceCarState): RaceCarSnapshot {
     z: car.z,
     heading: car.heading,
     speed: car.speed,
+    nitro: car.nitro,
     angle: car.angle,
     laps: car.laps,
     progress: car.progress,
@@ -1186,6 +1320,10 @@ export function carFromSnapshot(
     z: snapshot.z,
     heading: snapshot.heading,
     speed: snapshot.speed,
+    nitro:
+      typeof snapshot.nitro === "number" && Number.isFinite(snapshot.nitro)
+        ? clamp(snapshot.nitro, 0, RACE_NITRO_MAX)
+        : start.nitro,
     angle: snapshot.angle,
     prevAngle: snapshot.angle,
     laps: snapshot.laps,
@@ -1225,6 +1363,10 @@ export function parseRaceSnapshot(raw: unknown): RaceSnapshot | null {
       z: car.z as number,
       heading: car.heading as number,
       speed: car.speed as number,
+      nitro:
+        typeof car.nitro === "number" && Number.isFinite(car.nitro)
+          ? clamp(car.nitro as number, 0, RACE_NITRO_MAX)
+          : undefined,
       angle: car.angle as number,
       laps: Math.max(0, Math.floor(car.laps as number)),
       progress: car.progress as number,
@@ -1257,6 +1399,25 @@ export function parseRaceSnapshot(raw: unknown): RaceSnapshot | null {
     typeof value.targetLaps === "number" && Number.isFinite(value.targetLaps)
       ? Math.max(1, Math.min(50, Math.round(value.targetLaps)))
       : undefined;
+  const rawPickups = value.nitroPickups;
+  const nitroPickups: RaceNitroPickupSnapshot[] | undefined = Array.isArray(
+    rawPickups,
+  )
+    ? rawPickups
+        .flatMap((entry) => {
+          if (!entry || typeof entry !== "object") return [];
+          const pickup = entry as Record<string, unknown>;
+          const id = Number(pickup.id);
+          if (!Number.isFinite(id)) return [];
+          return [
+            {
+              id: Math.max(0, Math.floor(id)),
+              active: pickup.active === true,
+            },
+          ];
+        })
+        .slice(0, 64)
+    : undefined;
   return {
     cars: { w, b },
     winner,
@@ -1268,5 +1429,6 @@ export function parseRaceSnapshot(raw: unknown): RaceSnapshot | null {
     carW: isRaceCarId(value.carW) ? value.carW : undefined,
     carB: isRaceCarId(value.carB) ? value.carB : undefined,
     targetLaps,
+    nitroPickups,
   };
 }

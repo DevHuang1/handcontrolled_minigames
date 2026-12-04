@@ -6,6 +6,7 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import SoundToggleButton from "@/components/SoundToggleButton";
+import NitroHud from "@/components/minigames/NitroHud";
 import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
 import RaceMiniMap from "@/components/minigames/RaceMiniMap";
 import {
@@ -14,9 +15,11 @@ import {
   playRaceCountdown,
   playRaceFinish,
   playRaceLap,
+  playRaceNitroPickup,
   playRaceWallScrape,
 } from "@/lib/audio";
 import { buildRacingWorld } from "@/lib/racingScene3D";
+import { createRaceNitroPickupField } from "@/lib/racingNitro3D";
 import { upgradeCarMeshWithGlb } from "@/lib/racingCarGlb";
 import {
   interpolateRaceSnapshotFrames,
@@ -52,6 +55,7 @@ import {
   raceWinner,
   resolveCarCollision,
   stepRaceCar,
+  stepRaceNitroPickups,
   type RaceCarState,
   type RaceColor,
   type RaceControl,
@@ -101,6 +105,10 @@ type HudState = {
   bProgress: number;
   wSpeed: number;
   bSpeed: number;
+  wNitro: number;
+  bNitro: number;
+  wBoosting: boolean;
+  bBoosting: boolean;
   countdownMs: number;
   winner: RaceColor | null;
   showGo: boolean;
@@ -114,6 +122,10 @@ const EMPTY_HUD: HudState = {
   bProgress: 0,
   wSpeed: 0,
   bSpeed: 0,
+  wNitro: 0,
+  bNitro: 0,
+  wBoosting: false,
+  bBoosting: false,
   countdownMs: RACE_COUNTDOWN_MS,
   winner: null,
   showGo: false,
@@ -338,6 +350,10 @@ export default function RacingArena({
       trackId: effectiveTrackId,
       envId: effectiveEnvId,
     });
+    const nitroField = createRaceNitroPickupField({
+      scene,
+      trackId: effectiveTrackId,
+    });
 
     const carMeshes = {
       w: createRaceCarMesh(effectiveCarW),
@@ -469,6 +485,12 @@ export default function RacingArena({
           }
           if (maxWallHit > 0.15) playRaceWallScrape(maxWallHit);
           if (maxCarBump > 0.15) playRaceCarBump(maxCarBump);
+          const collected = stepRaceNitroPickups(
+            nitroField.pickups,
+            [cars.w, cars.b],
+            now,
+          );
+          if (collected > 0) playRaceNitroPickup();
           winner = raceWinner(cars);
           if (winner) goAt = goAt || now;
         }
@@ -489,6 +511,10 @@ export default function RacingArena({
             carW: effectiveCarW,
             carB: effectiveCarB,
             targetLaps: effectiveTargetLaps,
+            nitroPickups: nitroField.pickups.map((pickup) => ({
+              id: pickup.id,
+              active: pickup.respawnAt <= now,
+            })),
           });
         }
       } else {
@@ -544,6 +570,9 @@ export default function RacingArena({
                 );
                 rival.speed +=
                   (rivalTarget.speed - rival.speed) * alpha;
+                rival.nitro =
+                  rival.nitro +
+                  ((rivalTarget.nitro ?? rival.nitro) - rival.nitro) * alpha;
                 rival.angle = rivalTarget.angle;
                 rival.laps = rivalTarget.laps;
                 rival.progress = rivalTarget.progress;
@@ -610,6 +639,8 @@ export default function RacingArena({
                   predictedPlayer.speed +=
                     (hostPlayer.speed - predictedPlayer.speed) * strength;
                 }
+                predictedPlayer.nitro =
+                  hostPlayer.nitro ?? predictedPlayer.nitro;
                 predictedPlayer.laps = hostPlayer.laps;
                 predictedPlayer.progress = hostPlayer.progress;
                 predictedPlayer.angle = hostPlayer.angle;
@@ -627,6 +658,19 @@ export default function RacingArena({
           winner = snap.winner;
         }
       }
+
+      if (isSim) {
+        nitroField.setActive((pickup) => pickup.respawnAt <= now);
+      } else {
+        const pickupStates = snapshotRef.current?.nitroPickups;
+        const active = new Map(
+          (pickupStates ?? []).map((pickup) => [pickup.id, pickup.active]),
+        );
+        nitroField.setActive((pickup) =>
+          pickupStates ? active.get(pickup.id) === true : true,
+        );
+      }
+      nitroField.update(now);
 
       for (const color of ["w", "b"] as const) {
         const car = cars[color];
@@ -806,6 +850,14 @@ export default function RacingArena({
       const leader =
         cars.w.progress >= cars.b.progress ? ("w" as const) : ("b" as const);
       const showGo = !winner && goAt > 0 && now - goAt < 850;
+      const controlW = freshRaceControl(controlsRef.current.w, now);
+      const controlB = freshRaceControl(controlsRef.current.b, now);
+      const boostingW =
+        (controlW.boost === true && cars.w.nitro > 0) ||
+        cars.w.speed > RACE_MAX_SPEED + 0.4;
+      const boostingB =
+        (controlB.boost === true && cars.b.nitro > 0) ||
+        cars.b.speed > RACE_MAX_SPEED + 0.4;
       const nextHud: HudState = {
         wLaps: cars.w.laps,
         bLaps: cars.b.laps,
@@ -813,6 +865,10 @@ export default function RacingArena({
         bProgress: cars.b.progress,
         wSpeed: cars.w.speed,
         bSpeed: cars.b.speed,
+        wNitro: cars.w.nitro,
+        bNitro: cars.b.nitro,
+        wBoosting: boostingW,
+        bBoosting: boostingB,
         countdownMs,
         winner,
         showGo,
@@ -824,7 +880,9 @@ export default function RacingArena({
         nextHud.wSpeed,
       )}|${Math.round(nextHud.bSpeed)}|${Math.ceil(
         nextHud.countdownMs / 100,
-      )}|${nextHud.winner}|${nextHud.showGo}|${nextHud.leader}`;
+      )}|${nextHud.winner}|${nextHud.showGo}|${nextHud.leader}|${Math.round(
+        nextHud.wNitro,
+      )}|${Math.round(nextHud.bNitro)}|${nextHud.wBoosting}|${nextHud.bBoosting}`;
       if (key !== hudKeyRef.current) {
         hudKeyRef.current = key;
         setHud(nextHud);
@@ -845,6 +903,13 @@ export default function RacingArena({
           winner,
           countdownMs,
         }),
+        getNitroPickups: () => {
+          const at = performance.now();
+          return nitroField.pickups.map((pickup) => ({
+            ...pickup,
+            active: pickup.respawnAt <= at,
+          }));
+        },
         setCar: (
           color: RaceColor,
           next: Partial<RaceCarState>,
@@ -1003,7 +1068,7 @@ export default function RacingArena({
             <RaceMiniMap
               trackId={effectiveTrackId}
               cars={miniCars}
-              className="absolute bottom-20 right-4 z-20 w-32 sm:w-36"
+              className="absolute bottom-44 right-4 z-20 w-32 sm:w-36"
             />
 
             <div className="pointer-events-none absolute left-1/2 top-4 z-20 w-[min(88vw,42rem)] -translate-x-1/2">
@@ -1055,9 +1120,38 @@ export default function RacingArena({
               </div>
             )}
 
+            {mode === "split" ? (
+              <div className="pointer-events-none absolute bottom-16 left-1/2 z-20 flex w-[min(90vw,34rem)] -translate-x-1/2 gap-2">
+                <NitroHud
+                  nitro={hud.wNitro}
+                  boosting={hud.wBoosting}
+                  label="P1 Nitro"
+                  accent="#22d3ee"
+                  className="min-w-0 flex-1"
+                />
+                <NitroHud
+                  nitro={hud.bNitro}
+                  boosting={hud.bBoosting}
+                  label="P2 Nitro"
+                  accent="#fb7185"
+                  className="min-w-0 flex-1"
+                />
+              </div>
+            ) : (
+              <NitroHud
+                nitro={playerColor === "w" ? hud.wNitro : hud.bNitro}
+                boosting={
+                  playerColor === "w" ? hud.wBoosting : hud.bBoosting
+                }
+                label="Nitro"
+                className="absolute bottom-16 left-1/2 z-20 w-[min(82vw,22rem)] -translate-x-1/2"
+              />
+            )}
+
             {mode !== "split" && !showPhoneQr && (
               <div className="pointer-events-none absolute bottom-5 left-4 z-20 max-w-[min(82vw,26rem)] rounded-lg border border-white/10 bg-black/50 px-3 py-2 text-[11px] leading-relaxed text-white/55 backdrop-blur-sm">
-                W / ↑ accelerate · S / ↓ brake · A D / ← → steer
+                W / ↑ accelerate · S / ↓ brake · A D / ← → steer · Shift /
+                Space nitro
               </div>
             )}
           </>

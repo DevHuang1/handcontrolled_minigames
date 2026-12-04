@@ -7,6 +7,7 @@ type SeatInput = {
   steer: number;
   throttle: number;
   brake: boolean;
+  boost: boolean;
 };
 
 type Seat = {
@@ -57,6 +58,7 @@ function sanitizeInput(raw: unknown): SeatInput {
     steer: Number.isFinite(steer) ? clamp(steer, -1, 1) : 0,
     throttle: Number.isFinite(throttle) ? clamp(throttle, 0, 1) : 0,
     brake: value.brake === true,
+    boost: value.boost === true,
   };
 }
 
@@ -188,7 +190,7 @@ export async function POST(request: Request) {
         seat: free,
         clientId,
         phoneSeenAt: now,
-        input: { steer: 0, throttle: 0, brake: false },
+        input: { steer: 0, throttle: 0, brake: false, boost: false },
         inputAt: now,
         ready: false,
         gyro: false,

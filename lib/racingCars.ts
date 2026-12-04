@@ -50,6 +50,23 @@ export type RaceCarSpec = {
 export const DEFAULT_PLAYER_CAR: RaceCarId = "mclaren-w1";
 export const DEFAULT_RIVAL_CAR: RaceCarId = "citroen-c5-aircross";
 
+/**
+ * Every car is normalized to the same race-tuned performance envelope.
+ * Body style, sound, and silhouette still differ, but top speed, launch, and
+ * steering response are identical so online races are decided by driving.
+ */
+export const RACE_CAR_BALANCED_STATS = {
+  speed: 4,
+  accel: 4,
+  grip: 4,
+} as const;
+
+export const RACE_CAR_BALANCED_MULTIPLIERS = {
+  speedMul: 1,
+  accelMul: 1,
+  steerMul: 1,
+} as const;
+
 export const RACE_CARS: Record<RaceCarId, RaceCarSpec> = {
   "mclaren-w1": {
     id: "mclaren-w1",
@@ -64,10 +81,8 @@ export const RACE_CARS: Record<RaceCarId, RaceCarSpec> = {
     rivalHex: 0x38bdf8,
     accentHex: 0x0f172a,
     swatch: ["#f97316", "#ea580c"],
-    speedMul: 1.09,
-    accelMul: 1.07,
-    steerMul: 1.05,
-    stats: { speed: 5, accel: 5, grip: 5 },
+    ...RACE_CAR_BALANCED_MULTIPLIERS,
+    stats: { ...RACE_CAR_BALANCED_STATS },
   },
   "citroen-c5-aircross": {
     id: "citroen-c5-aircross",
@@ -83,10 +98,8 @@ export const RACE_CARS: Record<RaceCarId, RaceCarSpec> = {
     rivalHex: 0xf43f5e,
     accentHex: 0x1e293b,
     swatch: ["#38bdf8", "#0284c7"],
-    speedMul: 1.01,
-    accelMul: 1.0,
-    steerMul: 1.01,
-    stats: { speed: 4, accel: 4, grip: 4 },
+    ...RACE_CAR_BALANCED_MULTIPLIERS,
+    stats: { ...RACE_CAR_BALANCED_STATS },
   },
   "toyota-iq-ev": {
     id: "toyota-iq-ev",
@@ -101,10 +114,8 @@ export const RACE_CARS: Record<RaceCarId, RaceCarSpec> = {
     rivalHex: 0xa855f7,
     accentHex: 0x0f172a,
     swatch: ["#34d399", "#059669"],
-    speedMul: 0.96,
-    accelMul: 1.09,
-    steerMul: 1.1,
-    stats: { speed: 3, accel: 5, grip: 5 },
+    ...RACE_CAR_BALANCED_MULTIPLIERS,
+    stats: { ...RACE_CAR_BALANCED_STATS },
   },
   "toyota-hiace": {
     id: "toyota-hiace",
@@ -120,10 +131,8 @@ export const RACE_CARS: Record<RaceCarId, RaceCarSpec> = {
     rivalHex: 0xf59e0b,
     accentHex: 0x334155,
     swatch: ["#e2e8f0", "#94a3b8"],
-    speedMul: 0.99,
-    accelMul: 0.96,
-    steerMul: 0.95,
-    stats: { speed: 4, accel: 3, grip: 3 },
+    ...RACE_CAR_BALANCED_MULTIPLIERS,
+    stats: { ...RACE_CAR_BALANCED_STATS },
   },
   "ferrari-sf90": {
     id: "ferrari-sf90",
@@ -135,10 +144,8 @@ export const RACE_CARS: Record<RaceCarId, RaceCarSpec> = {
     rivalHex: 0xfacc15,
     accentHex: 0x111318,
     swatch: ["#dc2626", "#991b1b"],
-    speedMul: 1.07,
-    accelMul: 1.05,
-    steerMul: 1.03,
-    stats: { speed: 5, accel: 5, grip: 4 },
+    ...RACE_CAR_BALANCED_MULTIPLIERS,
+    stats: { ...RACE_CAR_BALANCED_STATS },
   },
   "hellcat-srt": {
     id: "hellcat-srt",
@@ -150,10 +157,8 @@ export const RACE_CARS: Record<RaceCarId, RaceCarSpec> = {
     rivalHex: 0x7e22ce,
     accentHex: 0x090b10,
     swatch: ["#475569", "#1e293b"],
-    speedMul: 1.08,
-    accelMul: 1.07,
-    steerMul: 0.94,
-    stats: { speed: 5, accel: 5, grip: 3 },
+    ...RACE_CAR_BALANCED_MULTIPLIERS,
+    stats: { ...RACE_CAR_BALANCED_STATS },
   },
   "gt-viper": {
     id: "gt-viper",
@@ -165,10 +170,8 @@ export const RACE_CARS: Record<RaceCarId, RaceCarSpec> = {
     rivalHex: 0xf43f5e,
     accentHex: 0x0f172a,
     swatch: ["#0284c7", "#0369a1"],
-    speedMul: 1.06,
-    accelMul: 0.98,
-    steerMul: 0.97,
-    stats: { speed: 5, accel: 4, grip: 3 },
+    ...RACE_CAR_BALANCED_MULTIPLIERS,
+    stats: { ...RACE_CAR_BALANCED_STATS },
   },
   "hyper-cyber": {
     id: "hyper-cyber",
@@ -180,10 +183,8 @@ export const RACE_CARS: Record<RaceCarId, RaceCarSpec> = {
     rivalHex: 0xc084fc,
     accentHex: 0x09090b,
     swatch: ["#a855f7", "#6366f1"],
-    speedMul: 1.05,
-    accelMul: 1.03,
-    steerMul: 1.02,
-    stats: { speed: 5, accel: 4, grip: 5 },
+    ...RACE_CAR_BALANCED_MULTIPLIERS,
+    stats: { ...RACE_CAR_BALANCED_STATS },
   },
   "apex-f1": {
     id: "apex-f1",
@@ -195,10 +196,8 @@ export const RACE_CARS: Record<RaceCarId, RaceCarSpec> = {
     rivalHex: 0x38bdf8,
     accentHex: 0x0f172a,
     swatch: ["#22d3ee", "#0ea5e9"],
-    speedMul: 1.01,
-    accelMul: 1.02,
-    steerMul: 1.06,
-    stats: { speed: 4, accel: 4, grip: 5 },
+    ...RACE_CAR_BALANCED_MULTIPLIERS,
+    stats: { ...RACE_CAR_BALANCED_STATS },
   },
   "rally-turbo": {
     id: "rally-turbo",
@@ -210,10 +209,8 @@ export const RACE_CARS: Record<RaceCarId, RaceCarSpec> = {
     rivalHex: 0xfbbf24,
     accentHex: 0x1e293b,
     swatch: ["#f59e0b", "#ea580c"],
-    speedMul: 0.97,
-    accelMul: 1.08,
-    steerMul: 1.08,
-    stats: { speed: 3, accel: 5, grip: 5 },
+    ...RACE_CAR_BALANCED_MULTIPLIERS,
+    stats: { ...RACE_CAR_BALANCED_STATS },
   },
   "pontiac-firebird": {
     id: "pontiac-firebird",
@@ -228,10 +225,8 @@ export const RACE_CARS: Record<RaceCarId, RaceCarSpec> = {
     rivalHex: 0xf59e0b,
     accentHex: 0x334155,
     swatch: ["#111827", "#f59e0b"],
-    speedMul: 1.07,
-    accelMul: 1.03,
-    steerMul: 0.97,
-    stats: { speed: 5, accel: 4, grip: 3 },
+    ...RACE_CAR_BALANCED_MULTIPLIERS,
+    stats: { ...RACE_CAR_BALANCED_STATS },
   },
   "kraz-250": {
     id: "kraz-250",
@@ -247,10 +242,8 @@ export const RACE_CARS: Record<RaceCarId, RaceCarSpec> = {
     rivalHex: 0xf59e0b,
     accentHex: 0x1f2937,
     swatch: ["#84cc16", "#4d7c0f"],
-    speedMul: 0.84,
-    accelMul: 0.9,
-    steerMul: 0.82,
-    stats: { speed: 2, accel: 3, grip: 2 },
+    ...RACE_CAR_BALANCED_MULTIPLIERS,
+    stats: { ...RACE_CAR_BALANCED_STATS },
   },
   "dababy-car": {
     id: "dababy-car",
@@ -265,10 +258,8 @@ export const RACE_CARS: Record<RaceCarId, RaceCarSpec> = {
     rivalHex: 0xf472b6,
     accentHex: 0x0f172a,
     swatch: ["#38bdf8", "#a855f7"],
-    speedMul: 1.03,
-    accelMul: 1.1,
-    steerMul: 1.04,
-    stats: { speed: 4, accel: 5, grip: 4 },
+    ...RACE_CAR_BALANCED_MULTIPLIERS,
+    stats: { ...RACE_CAR_BALANCED_STATS },
   },
 };
 

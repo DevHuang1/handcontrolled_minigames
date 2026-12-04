@@ -58,7 +58,12 @@ export function useLocalRaceRelay({
         if (!response.ok) throw new Error("relay unavailable");
         const data = (await response.json()) as {
           phoneConnected?: boolean;
-          input?: { steer?: number; throttle?: number; brake?: boolean } | null;
+          input?: {
+            steer?: number;
+            throttle?: number;
+            brake?: boolean;
+            boost?: boolean;
+          } | null;
         };
         if (cancelled) return;
         setConnected(Boolean(data.phoneConnected));
@@ -69,6 +74,7 @@ export function useLocalRaceRelay({
             steer: data.input.steer ?? 0,
             throttle: data.input.throttle ?? 0,
             brake: data.input.brake === true,
+            boost: data.input.boost === true,
           });
         }
       } catch {

@@ -382,7 +382,8 @@ export default function SixRacePage({
           </div>
 
           <p className="mt-2 text-center font-mono text-[9px] uppercase tracking-[0.18em] text-white/25">
-            One same-origin room code. iPhone gyro needs the HTTPS deployment.
+            One same-origin room code · P1 keyboard Space/Shift = nitro · iPhone
+            gyro needs the HTTPS deployment.
           </p>
         </div>
       </div>

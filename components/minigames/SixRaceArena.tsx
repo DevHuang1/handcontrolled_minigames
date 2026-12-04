@@ -5,11 +5,14 @@ import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import NitroHud from "@/components/minigames/NitroHud";
 import RaceMiniMap from "@/components/minigames/RaceMiniMap";
 import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
 import { buildRacingWorld } from "@/lib/racingScene3D";
+import { createRaceNitroPickupField } from "@/lib/racingNitro3D";
 import { createRaceCarMesh, type RaceCarWheelRig } from "@/lib/racingCarMesh3D";
 import { upgradeCarMeshWithGlb } from "@/lib/racingCarGlb";
+import { playRaceNitroPickup } from "@/lib/audio";
 import {
   RACE_AI_MAX_SPEED,
   RACE_COUNTDOWN_MS,
@@ -17,6 +20,7 @@ import {
   aiRaceControl,
   emptyRaceControl,
   freshRaceControl,
+  stepRaceNitroPickups,
   type RaceControl,
   type RaceTrackId,
 } from "@/lib/racing";
@@ -65,6 +69,8 @@ type SixHud = {
     z: number;
     heading: number;
     colorHex: string;
+    nitro: number;
+    boosting: boolean;
   }[];
 };
 
@@ -192,6 +198,7 @@ export default function SixRaceArena({
     pmrem.dispose();
 
     const world = buildRacingWorld({ scene, trackId, envId });
+    const nitroField = createRaceNitroPickupField({ scene, trackId });
     const entrants = createSixRaceEntrants(trackId, carIds);
     const meshes = entrants.map((entrant) => {
       const mesh = createRaceCarMesh(entrant.carId);
@@ -226,6 +233,8 @@ export default function SixRaceArena({
           "ArrowLeft",
           "ArrowRight",
           "Space",
+          "ShiftLeft",
+          "ShiftRight",
         ].includes(event.code)
       ) {
         event.preventDefault();
@@ -302,6 +311,10 @@ export default function SixRaceArena({
             steer,
             throttle: hasUp ? 1 : 0,
             brake: hasDown,
+            boost:
+              keys.has("Space") ||
+              keys.has("ShiftLeft") ||
+              keys.has("ShiftRight"),
             at: now,
           };
         }
@@ -328,9 +341,18 @@ export default function SixRaceArena({
           stepSixRace(entrants, controls, slice, trackId, targetLaps);
           remaining -= slice;
         }
+        const collected = stepRaceNitroPickups(
+          nitroField.pickups,
+          entrants.map((entrant) => entrant.car),
+          now,
+        );
+        if (collected > 0) playRaceNitroPickup();
         winner = sixRaceWinner(entrants);
         if (winner) goAt = goAt || now;
       }
+
+      nitroField.setActive((pickup) => pickup.respawnAt <= now);
+      nitroField.update(now);
 
       for (const entrant of entrants) {
         const mesh = meshes[entrant.seat];
@@ -385,6 +407,11 @@ export default function SixRaceArena({
           z: entrant.car.z,
           heading: entrant.car.heading,
           colorHex: SIX_RACE_PALETTE[entrant.seat],
+          nitro: entrant.car.nitro,
+          boosting:
+            controls[entrant.seat]?.boost === true &&
+            entrant.car.nitro > 0 &&
+            !entrant.car.finished,
         }));
         const next: SixHud = {
           countdownMs,
@@ -400,7 +427,9 @@ export default function SixRaceArena({
           .join(",")}|${next.showGo}|${next.cars
           .map(
             (entry) =>
-              `${entry.seat}:${entry.x.toFixed(1)}:${entry.z.toFixed(1)}`,
+              `${entry.seat}:${entry.x.toFixed(1)}:${entry.z.toFixed(1)}:${Math.round(
+                entry.nitro,
+              )}:${entry.boosting ? 1 : 0}`,
           )
           .join(",")}`;
         if (key !== hudKeyRef.current) {
@@ -485,6 +514,19 @@ export default function SixRaceArena({
                 {seat === 0 && !remoteSeats[0] ? "Keyboard" : remoteSeats[seat] ? "Phone" : "AI"}
               </span>
             </div>
+            {(() => {
+              const car = hud.cars.find((entry) => entry.seat === seat);
+              return (
+                <NitroHud
+                  compact
+                  nitro={car?.nitro ?? 0}
+                  boosting={car?.boosting ?? false}
+                  label={`P${seat + 1}`}
+                  accent={SIX_RACE_PALETTE[seat]}
+                  className="absolute inset-x-3 top-12"
+                />
+              );
+            })()}
           </div>
         ))}
       </div>
@@ -604,7 +646,7 @@ export default function SixRaceArena({
       )}
 
       <div className="pointer-events-none absolute bottom-4 left-4 z-20 rounded-lg border border-white/10 bg-black/55 px-3 py-2 font-mono text-[10px] uppercase tracking-[0.16em] text-white/45 backdrop-blur-md">
-        P1: W/S/A/D or arrows · empty seats race as AI
+        P1: W/S/A/D or arrows · Space/Shift nitro · empty seats race as AI
       </div>
     </div>
   );

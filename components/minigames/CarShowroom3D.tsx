@@ -598,6 +598,9 @@ export default function CarShowroom3D({
               <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.28em] text-white/55">
                 {activeCar.classLabel}
               </span>
+              <span className="rounded-full border border-emerald-300/30 bg-emerald-400/10 px-2 py-0.5 font-mono text-[8px] font-bold uppercase tracking-[0.16em] text-emerald-200/90">
+                Balanced spec
+              </span>
             </div>
             <h1 className="mt-1.5 text-3xl font-black tracking-tight text-white sm:text-5xl">
               {activeCar.name}

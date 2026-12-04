@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   RACE_AI_MAX_SPEED,
   RACE_MAX_SPEED,
+  RACE_NITRO_BOOST_SPEED_MUL,
+  RACE_NITRO_MAX,
+  RACE_NITRO_PICKUP_AMOUNT,
+  RACE_NITRO_START,
   RACE_START_ANGLE,
   RACE_TRACK_HALF_WIDTH,
   RACE_TRACK_LIST,
@@ -13,17 +17,20 @@ import {
   carToSnapshot,
   createRaceCar,
   createRaceCars,
+  createRaceNitroPickups,
   parseRaceSnapshot,
   raceWinner,
   resolveCarCollision,
   sanitizeRaceControl,
   stepRaceCar,
+  stepRaceNitroPickups,
   trackAngleAt,
   trackCenter,
   trackOffset,
   trackTangent,
   trackToMiniMap,
 } from "./racing";
+import { RACE_CAR_LIST } from "./racingCars";
 
 describe("racing rules", () => {
   it("starts the two cars side by side on the grid", () => {
@@ -235,7 +242,7 @@ describe("racing rules", () => {
   it("clamps input and parses snapshots", () => {
     expect(
       sanitizeRaceControl({ steer: 4, throttle: -2, brake: true, at: 99 }),
-    ).toEqual({ steer: 1, throttle: 0, brake: true, at: 99 });
+    ).toEqual({ steer: 1, throttle: 0, brake: true, boost: false, at: 99 });
     expect(sanitizeRaceControl({ steer: 0, at: 0 })).toBeNull();
 
     const cars = createRaceCars();
@@ -254,6 +261,7 @@ describe("racing rules", () => {
     const parsed = parseRaceSnapshot(snapshot);
     expect(parsed?.countdownMs).toBe(1200);
     expect(parsed?.cars.w.laps).toBe(0);
+    expect(parsed?.cars.w.nitro).toBe(RACE_NITRO_START);
     expect(parsed?.trackId).toBe("serpent-gp");
     expect(parsed?.envId).toBe("sunset-canyon");
     expect(parsed?.carW).toBe("apex-f1");
@@ -331,5 +339,58 @@ describe("racing rules", () => {
     expect(Math.abs(sharpSteer.heading - baseHeading)).toBeGreaterThan(
       Math.abs(heavySteer.heading - baseHeading),
     );
+  });
+
+  it("boosts over the normal top speed while burning nitro and recharges while driving", () => {
+    const car = createRaceCar("w");
+    car.speed = RACE_MAX_SPEED;
+    car.nitro = RACE_NITRO_MAX;
+    stepRaceCar(
+      car,
+      { steer: 0, throttle: 1, brake: false, boost: true, at: 0 },
+      0.05,
+    );
+    expect(car.speed).toBeGreaterThan(RACE_MAX_SPEED);
+    expect(car.speed).toBeLessThanOrEqual(
+      RACE_MAX_SPEED * RACE_NITRO_BOOST_SPEED_MUL + 0.01,
+    );
+    const afterBoost = car.nitro;
+    expect(afterBoost).toBeLessThan(RACE_NITRO_MAX);
+
+    car.speed = 24;
+    for (let i = 0; i < 60; i += 1) {
+      stepRaceCar(
+        car,
+        { steer: 0, throttle: 1, brake: false, boost: false, at: i },
+        1 / 120,
+      );
+    }
+    expect(car.nitro).toBeGreaterThan(afterBoost);
+    expect(car.speed).toBeLessThanOrEqual(RACE_MAX_SPEED + 0.01);
+  });
+
+  it("fills the tank from track pickups and holds them for the respawn window", () => {
+    const pickups = createRaceNitroPickups("neon-ring");
+    expect(pickups.length).toBeGreaterThanOrEqual(6);
+    const car = createRaceCar("w");
+    car.nitro = 10;
+    const first = pickups[0];
+    car.x = first.x;
+    car.z = first.z;
+    expect(stepRaceNitroPickups(pickups, [car], 1000)).toBe(1);
+    expect(car.nitro).toBeCloseTo(
+      Math.min(RACE_NITRO_MAX, 10 + RACE_NITRO_PICKUP_AMOUNT),
+    );
+    expect(stepRaceNitroPickups(pickups, [car], 1100)).toBe(0);
+    expect(stepRaceNitroPickups(pickups, [car], 1000 + 7000)).toBe(1);
+  });
+
+  it("gives every online car the same balanced race performance", () => {
+    for (const car of RACE_CAR_LIST) {
+      expect(car.speedMul).toBe(1);
+      expect(car.accelMul).toBe(1);
+      expect(car.steerMul).toBe(1);
+      expect(car.stats).toEqual({ speed: 4, accel: 4, grip: 4 });
+    }
   });
 });

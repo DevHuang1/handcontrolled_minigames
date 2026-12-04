@@ -1263,6 +1263,32 @@ export function playRaceLap(isFinalLap = false) {
   }
 }
 
+/** Bright two-step chime when a driver grabs an N2O pickup. */
+export function playRaceNitroPickup() {
+  if (!canPlayThrottled("race-nitro-pickup", 140)) return;
+  const eng = getAudioEngine();
+  if (!eng) return;
+  try {
+    playTone(eng.ctx, eng.out, {
+      type: "square",
+      freqStart: 620,
+      freqEnd: 1240,
+      gain: 0.09,
+      duration: 0.12,
+    });
+    playTone(eng.ctx, eng.out, {
+      type: "triangle",
+      freqStart: 1240,
+      freqEnd: 1860,
+      gain: 0.11,
+      duration: 0.16,
+      delay: 0.06,
+    });
+  } catch {
+    // Ignore audio errors
+  }
+}
+
 export function playRaceWallScrape(intensity = 0.6) {
   if (!canPlayThrottled("race-wall", 110)) return;
   const eng = getAudioEngine();

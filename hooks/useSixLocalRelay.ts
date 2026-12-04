@@ -10,7 +10,12 @@ export type SixRelaySeat = {
   gyro: boolean;
   gyroReady: boolean;
   carId?: string;
-  input: { steer: number; throttle: number; brake: boolean };
+  input: {
+    steer: number;
+    throttle: number;
+    brake: boolean;
+    boost: boolean;
+  };
   inputAt: number;
 };
 
@@ -87,6 +92,7 @@ export function useSixLocalRelay({
               steer: seat.input?.steer ?? 0,
               throttle: seat.input?.throttle ?? 0,
               brake: seat.input?.brake === true,
+              boost: seat.input?.boost === true,
             });
           }
         }

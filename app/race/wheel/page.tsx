@@ -17,9 +17,15 @@ type WheelInput = {
   steer: number;
   throttle: number;
   brake: boolean;
+  boost: boolean;
 };
 
-const EMPTY_INPUT: WheelInput = { steer: 0, throttle: 0, brake: false };
+const EMPTY_INPUT: WheelInput = {
+  steer: 0,
+  throttle: 0,
+  brake: false,
+  boost: false,
+};
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -344,7 +350,12 @@ export default function RaceWheelPage() {
   useEffect(() => {
     if (sixMode || phase !== "ready" || localMode) return;
     let lastSentAt = 0;
-    let lastSent: WheelInput = { steer: 0, throttle: 0, brake: false };
+    let lastSent: WheelInput = {
+      steer: 0,
+      throttle: 0,
+      brake: false,
+      boost: false,
+    };
     let flushTimer: number | null = null;
 
     const transmit = () => {
@@ -357,6 +368,7 @@ export default function RaceWheelPage() {
         steer: cur.steer,
         throttle: cur.throttle,
         brake: cur.brake,
+        boost: cur.boost,
       });
     };
 
@@ -364,7 +376,9 @@ export default function RaceWheelPage() {
       const now = performance.now();
       const cur = inputRef.current;
       const discreteChanged =
-        cur.throttle !== lastSent.throttle || cur.brake !== lastSent.brake;
+        cur.throttle !== lastSent.throttle ||
+        cur.brake !== lastSent.brake ||
+        cur.boost !== lastSent.boost;
       const steerDelta = Math.abs(cur.steer - lastSent.steer);
       const elapsed = now - lastSentAt;
 
@@ -676,7 +690,7 @@ export default function RaceWheelPage() {
 
   function holdPedal(
     event: React.PointerEvent<HTMLButtonElement>,
-    kind: "throttle" | "brake",
+    kind: "throttle" | "brake" | "boost",
   ): void {
     playUiClick();
     try {
@@ -685,13 +699,17 @@ export default function RaceWheelPage() {
       // Synthetic/withdrawn pointers may not support capture.
     }
     updateInput(
-      kind === "throttle" ? { throttle: 1 } : { brake: true },
+      kind === "throttle"
+        ? { throttle: 1 }
+        : kind === "brake"
+          ? { brake: true }
+          : { boost: true },
     );
   }
 
   function releasePedal(
     event: React.PointerEvent<HTMLButtonElement>,
-    kind: "throttle" | "brake",
+    kind: "throttle" | "brake" | "boost",
   ): void {
     try {
       event.currentTarget.releasePointerCapture(event.pointerId);
@@ -699,7 +717,11 @@ export default function RaceWheelPage() {
       // Pointer already released.
     }
     updateInput(
-      kind === "throttle" ? { throttle: 0 } : { brake: false },
+      kind === "throttle"
+        ? { throttle: 0 }
+        : kind === "brake"
+          ? { brake: false }
+          : { boost: false },
     );
   }
 
@@ -723,20 +745,20 @@ export default function RaceWheelPage() {
         : sixSeat === null
           ? "Joining the six-player room…"
           : sixHostConnected
-            ? `Connected — Player ${sixSeat + 1}. Hold GAS and steer.`
+            ? `Connected — Player ${sixSeat + 1}. Hold GAS, steer, tap R2 for nitro.`
             : "Seat assigned — waiting for the host…"
     : localMode
       ? localError
         ? localError
         : connected
-          ? "Connected — hold GAS and steer."
+          ? "Connected — hold GAS, steer, tap R2 for nitro."
           : code
             ? "Connecting to the race host…"
             : "Missing room code. Scan the QR code again."
       : phase === "error"
         ? error ?? "Could not reach the race host."
         : connected
-          ? "Connected — hold GAS and steer."
+          ? "Connected — hold GAS, steer, tap R2 for nitro."
           : code
             ? "Connecting to the race…"
             : "Missing room code. Scan the QR code again.";
@@ -1024,7 +1046,7 @@ export default function RaceWheelPage() {
         </p>
       </div>
 
-      <div className="relative z-10 grid grid-cols-[1fr_1.25fr] gap-3 px-5 pb-6 pt-2">
+      <div className="relative z-10 grid grid-cols-[1fr_0.82fr_1.25fr] gap-2.5 px-5 pb-6 pt-2">
         <button
           type="button"
           aria-label="Brake"
@@ -1039,6 +1061,26 @@ export default function RaceWheelPage() {
           }`}
         >
           Brake
+        </button>
+        <button
+          type="button"
+          aria-label="Nitrogen boost"
+          onPointerDown={(event) => holdPedal(event, "boost")}
+          onPointerUp={(event) => releasePedal(event, "boost")}
+          onPointerCancel={(event) => releasePedal(event, "boost")}
+          onLostPointerCapture={() => updateInput({ boost: false })}
+          className={`flex h-24 flex-col items-center justify-center gap-1 rounded-2xl border transition active:scale-[0.98] ${
+            input.boost
+              ? "border-sky-200 bg-[#0b8ce8] text-white shadow-[0_0_46px_rgba(56,189,248,0.7)]"
+              : "border-sky-300/35 bg-[#0070d1]/15 text-sky-100"
+          }`}
+        >
+          <span className="grid h-8 w-8 place-items-center rounded-full border border-white/35 bg-[#0070d1] font-mono text-[9px] font-black text-white">
+            R2
+          </span>
+          <span className="font-mono text-[9px] font-black uppercase tracking-[0.18em]">
+            Nitro
+          </span>
         </button>
         <button
           type="button"
