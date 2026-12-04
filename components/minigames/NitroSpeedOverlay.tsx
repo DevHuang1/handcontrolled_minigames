@@ -7,13 +7,15 @@ type NitroSpeedOverlayProps = {
 };
 
 const STREAK_ANGLES = [
-  4, 15, 26, 37, 48, 59, 71, 83, 95, 107, 119, 131, 143, 155, 167, 178, 190,
-  202, 214, 226, 238, 250, 262, 274, 286, 298, 310, 322, 334, 346, 355,
+  2, 11, 20, 29, 38, 47, 56, 65, 74, 83, 92, 101, 110, 119, 128, 137, 146, 155,
+  164, 173, 182, 191, 200, 209, 218, 227, 236, 245, 254, 263, 272, 281, 290,
+  299, 308, 317, 326, 335, 344, 353,
 ] as const;
 
 /**
- * Animated peripheral warp speed-lines and cyan rim vignette shown while nitro
- * boost is active. Leaves the center of the viewport unobstructed.
+ * Cinema-grade peripheral warp speed-lines, chromatic edge glow, and bottom
+ * afterburner heat-bloom shown while nitro boost is active. Leaves the center
+ * driving lane crystal clear.
  */
 export default function NitroSpeedOverlay({
   active,
@@ -23,43 +25,60 @@ export default function NitroSpeedOverlay({
   return (
     <div
       aria-hidden="true"
-      className={`pointer-events-none overflow-hidden transition-opacity duration-200 ${
+      className={`pointer-events-none overflow-hidden transition-opacity duration-150 ${
         active ? "opacity-100" : "opacity-0"
       } ${className}`}
     >
       <style>{`
-        @keyframes nitroWarpOut {
-          0% { transform: scale(0.94); opacity: 0.72; }
-          50% { transform: scale(1.06); opacity: 1; }
-          100% { transform: scale(1.16); opacity: 0.65; }
+        @keyframes nitroWarpFast {
+          0% { transform: scale(0.92); opacity: 0.78; }
+          50% { transform: scale(1.08); opacity: 1; }
+          100% { transform: scale(1.22); opacity: 0.58; }
         }
-        @keyframes nitroWarpOutAlt {
-          0% { transform: scale(1.02); opacity: 0.88; }
-          50% { transform: scale(1.14); opacity: 0.55; }
-          100% { transform: scale(0.96); opacity: 0.85; }
+        @keyframes nitroWarpMid {
+          0% { transform: scale(1.0); opacity: 0.92; }
+          50% { transform: scale(1.16); opacity: 0.55; }
+          100% { transform: scale(0.94); opacity: 0.88; }
+        }
+        @keyframes nitroRimPulse {
+          0%, 100% { opacity: 0.84; }
+          50% { opacity: 1; }
         }
       `}</style>
+
+      {/* Dual-tone chromatic peripheral vignette (cyan + subtle indigo/violet rim) */}
       <div
         className="absolute inset-0"
         style={{
-          background: `radial-gradient(ellipse at center, transparent 50%, ${accent}24 78%, ${accent}5e 100%)`,
+          background: `radial-gradient(ellipse at center, transparent 48%, ${accent}22 72%, ${accent}55 90%, #818cf870 100%)`,
+          animation: active ? "nitroRimPulse 0.42s ease-in-out infinite" : undefined,
         }}
       />
+
+      {/* Bottom afterburner exhaust bloom behind the car */}
+      <div
+        className="absolute inset-x-0 bottom-0 h-1/3"
+        style={{
+          background: `radial-gradient(ellipse 46% 85% at 50% 108%, ${accent}44 0%, ${accent}16 48%, transparent 78%)`,
+        }}
+      />
+
+      {/* Layer 1: Primary fast radial streaks */}
       <svg
         viewBox="0 0 100 100"
         preserveAspectRatio="none"
         className="absolute inset-0 h-full w-full"
         style={
           active
-            ? { animation: "nitroWarpOut 0.34s linear infinite" }
+            ? { animation: "nitroWarpFast 0.28s linear infinite" }
             : undefined
         }
       >
         {STREAK_ANGLES.map((deg, idx) => {
           if (idx % 2 !== 0) return null;
           const rad = (deg * Math.PI) / 180;
-          const innerR = idx % 4 === 0 ? 35 : 40;
-          const outerR = 74;
+          const innerR = idx % 4 === 0 ? 33 : 39;
+          const outerR = 75;
           const x1 = 50 + Math.cos(rad) * innerR;
           const y1 = 50 + Math.sin(rad) * innerR;
           const x2 = 50 + Math.cos(rad) * outerR;
@@ -71,29 +90,31 @@ export default function NitroSpeedOverlay({
               y1={y1.toFixed(2)}
               x2={x2.toFixed(2)}
               y2={y2.toFixed(2)}
-              stroke={idx % 6 === 0 ? "#f0f9ff" : accent}
-              strokeOpacity={idx % 4 === 0 ? 0.55 : 0.34}
-              strokeWidth={idx % 6 === 0 ? 0.42 : 0.24}
+              stroke={idx % 6 === 0 ? "#ffffff" : idx % 8 === 0 ? "#a5b4fc" : accent}
+              strokeOpacity={idx % 4 === 0 ? 0.65 : 0.38}
+              strokeWidth={idx % 6 === 0 ? 0.48 : 0.26}
               strokeLinecap="round"
             />
           );
         })}
       </svg>
+
+      {/* Layer 2: Offset counter-phase warp streaks */}
       <svg
         viewBox="0 0 100 100"
         preserveAspectRatio="none"
         className="absolute inset-0 h-full w-full"
         style={
           active
-            ? { animation: "nitroWarpOutAlt 0.28s linear infinite" }
+            ? { animation: "nitroWarpMid 0.22s linear infinite" }
             : undefined
         }
       >
         {STREAK_ANGLES.map((deg, idx) => {
           if (idx % 2 === 0) return null;
           const rad = (deg * Math.PI) / 180;
-          const innerR = idx % 3 === 0 ? 37 : 42;
-          const outerR = 74;
+          const innerR = idx % 3 === 0 ? 36 : 42;
+          const outerR = 75;
           const x1 = 50 + Math.cos(rad) * innerR;
           const y1 = 50 + Math.sin(rad) * innerR;
           const x2 = 50 + Math.cos(rad) * outerR;
@@ -105,9 +126,9 @@ export default function NitroSpeedOverlay({
               y1={y1.toFixed(2)}
               x2={x2.toFixed(2)}
               y2={y2.toFixed(2)}
-              stroke={idx % 5 === 0 ? "#bae6fd" : accent}
-              strokeOpacity={0.36}
-              strokeWidth={0.28}
+              stroke={idx % 5 === 0 ? "#e0f2fe" : accent}
+              strokeOpacity={0.44}
+              strokeWidth={0.3}
               strokeLinecap="round"
             />
           );

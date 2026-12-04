@@ -5,12 +5,22 @@ import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import SoundToggleButton from "@/components/SoundToggleButton";
 import NitroHud from "@/components/minigames/NitroHud";
 import NitroSpeedOverlay from "@/components/minigames/NitroSpeedOverlay";
 import RaceMiniMap from "@/components/minigames/RaceMiniMap";
+import RaceTelemetryBadge from "@/components/minigames/RaceTelemetryBadge";
 import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
+import {
+  getResolutionPreset,
+  subscribeResolutionPreset,
+  type ResolutionPreset,
+} from "@/lib/racingSettings";
 import { buildRacingWorld } from "@/lib/racingScene3D";
-import { resolveRaceCameraObstruction } from "@/lib/racingCamera3D";
+import {
+  computeIntroOrbitCameraPose,
+  resolveRaceCameraObstruction,
+} from "@/lib/racingCamera3D";
 import {
   getTrackRoadHeightAt,
   getTrackRoadPoseAt,
@@ -30,9 +40,11 @@ import {
 import {
   RACE_AI_MAX_SPEED,
   RACE_COUNTDOWN_MS,
+  RACE_PRE_RACE_MS,
   RACE_MAX_SPEED,
   RACE_TRACKS,
   aiRaceControl,
+  carToSnapshot,
   emptyRaceControl,
   freshRaceControl,
   stepRaceNitroPickups,
@@ -54,6 +66,7 @@ import {
   sixRaceWinner,
   stepSixRace,
   type SixRaceEntrant,
+  type SixRaceSnapshot,
 } from "@/lib/sixRace";
 
 type SixRaceArenaProps = {
@@ -62,8 +75,17 @@ type SixRaceArenaProps = {
   targetLaps: number;
   carIds: readonly RaceCarId[];
   controlsRef: MutableRefObject<Record<number, RaceControl>>;
-  /** True when that seat's phone is connected and ready to drive. */
+  /** True when that seat is driven by a connected human (phone or online guest). */
   remoteSeats: readonly boolean[];
+  /** Optional online room mode: renders a single full-screen chase view for localSeat. */
+  onlineMode?: "host" | "guest";
+  localSeat?: number;
+  playerNames?: readonly string[];
+  roomCode?: string | null;
+  pingMs?: number | null;
+  snapshot?: SixRaceSnapshot | null;
+  onSnapshot?: (snapshot: SixRaceSnapshot) => void;
+  onLocalInput?: (control: RaceControl) => void;
   onExit: () => void;
   onRematch: () => void;
 };
@@ -71,10 +93,11 @@ type SixRaceArenaProps = {
 type SixHud = {
   countdownMs: number;
   showGo: boolean;
-  winner: { seat: number; name: string } | null;
+  winner: { seat: number; name: string; carName: string } | null;
   order: {
     seat: number;
     name: string;
+    carName: string;
     laps: number;
     progress: number;
     colorHex: string;
@@ -84,6 +107,7 @@ type SixHud = {
     x: number;
     z: number;
     heading: number;
+    speed: number;
     colorHex: string;
     nitro: number;
     boosting: boolean;
@@ -91,7 +115,7 @@ type SixHud = {
 };
 
 const EMPTY_HUD: SixHud = {
-  countdownMs: RACE_COUNTDOWN_MS,
+  countdownMs: RACE_PRE_RACE_MS,
   showGo: false,
   winner: null,
   order: [],
@@ -103,6 +127,10 @@ function angleDelta(from: number, to: number): number {
   while (delta > Math.PI) delta -= Math.PI * 2;
   while (delta < -Math.PI) delta += Math.PI * 2;
   return delta;
+}
+
+function lerpAngle(from: number, to: number, amount: number): number {
+  return from + angleDelta(from, to) * amount;
 }
 
 function animateWheels(
@@ -139,18 +167,65 @@ export default function SixRaceArena({
   carIds,
   controlsRef,
   remoteSeats,
+  onlineMode,
+  localSeat = 0,
+  playerNames,
+  roomCode = null,
+  pingMs = null,
+  snapshot = null,
+  onSnapshot,
+  onLocalInput,
   onExit,
   onRematch,
 }: SixRaceArenaProps) {
+  const isOnline = onlineMode === "host" || onlineMode === "guest";
+  const isGuest = onlineMode === "guest";
+  const activeSeat = Math.max(
+    0,
+    Math.min(SIX_RACE_PLAYER_COUNT - 1, localSeat),
+  );
   const sprint = Boolean(RACE_TRACKS[trackId]?.sprint);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const remoteSeatsRef = useRef(remoteSeats);
+  const snapshotRef = useRef<SixRaceSnapshot | null>(snapshot);
+  const onSnapshotRef = useRef(onSnapshot);
+  const onLocalInputRef = useRef(onLocalInput);
+  const playerNamesRef = useRef(playerNames);
   const [hud, setHud] = useState<SixHud>(EMPTY_HUD);
+  const [fps, setFps] = useState(0);
+  const [resolution, setResolution] = useState<ResolutionPreset>(() =>
+    getResolutionPreset(),
+  );
+  const resolutionRef = useRef<ResolutionPreset>(resolution);
   const hudKeyRef = useRef("");
+
+  useEffect(() => {
+    resolutionRef.current = resolution;
+  }, [resolution]);
+
+  useEffect(() => {
+    return subscribeResolutionPreset((next) => {
+      resolutionRef.current = next;
+      setResolution(next);
+    });
+  }, []);
 
   useEffect(() => {
     remoteSeatsRef.current = remoteSeats;
   }, [remoteSeats]);
+  useEffect(() => {
+    snapshotRef.current = snapshot;
+  }, [snapshot]);
+  useEffect(() => {
+    onSnapshotRef.current = onSnapshot;
+  }, [onSnapshot]);
+  useEffect(() => {
+    onLocalInputRef.current = onLocalInput;
+  }, [onLocalInput]);
+  useEffect(() => {
+    playerNamesRef.current = playerNames;
+  }, [playerNames]);
+
   const seatSpecs = useMemo(
     () =>
       Array.from({ length: SIX_RACE_PLAYER_COUNT }, (_, seat) =>
@@ -170,16 +245,20 @@ export default function SixRaceArena({
     if (!width || !height) return;
 
     const scene = new THREE.Scene();
-    const baseQuality = getRenderQuality(1);
-    // Six simultaneous views: keep shadows off and cap at 30 fps to protect
-    // the same laptop that cannot afford a dev compile.
-    const quality = {
-      ...baseQuality,
-      pixelRatio: 1,
-      frameIntervalMs: Math.max(baseQuality.frameIntervalMs, 1000 / 30),
-      shadows: false,
-      antialias: false,
+    const computeQuality = (preset: ResolutionPreset) => {
+      const baseQuality = getRenderQuality(1.5, preset);
+      // Six simultaneous split views stay capped at 30 fps without shadows;
+      // single-viewport online mode runs at full quality.
+      if (isOnline) return baseQuality;
+      return {
+        ...baseQuality,
+        pixelRatio: preset === "auto" ? 1 : baseQuality.pixelRatio,
+        frameIntervalMs: Math.max(baseQuality.frameIntervalMs, 1000 / 30),
+        shadows: false,
+        antialias: false,
+      };
     };
+    let quality = computeQuality(resolutionRef.current);
 
     let renderer: THREE.WebGLRenderer;
     try {
@@ -195,12 +274,15 @@ export default function SixRaceArena({
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
     renderer.shadowMap.enabled = quality.shadows;
+    if (quality.shadows) {
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    }
     renderer.autoClear = false;
     host.appendChild(renderer.domElement);
 
     const trackMeta = RACE_TRACKS[trackId];
     const cameraFar = Math.max(560, trackMeta.maxExtent * 4.4);
-    const cameraAspect = width / 3 / (height / 2);
+    const cameraAspect = isOnline ? width / height : width / 3 / (height / 2);
     const cameras = Array.from(
       { length: SIX_RACE_PLAYER_COUNT },
       () => new THREE.PerspectiveCamera(56, cameraAspect, 0.1, cameraFar),
@@ -208,6 +290,7 @@ export default function SixRaceArena({
     const cameraPositions = cameras.map(() => new THREE.Vector3());
     const cameraInit = cameras.map(() => false);
     const cameraDesired = new THREE.Vector3();
+    const cameraLookAt = new THREE.Vector3();
     const cameraAnchor = new THREE.Vector3();
     const cameraDirection = new THREE.Vector3();
     const cameraRaycaster = new THREE.Raycaster();
@@ -220,9 +303,11 @@ export default function SixRaceArena({
 
     const world = buildRacingWorld({ scene, trackId, envId });
     const nitroField = createRaceNitroPickupField({ scene, trackId });
-    const vfx = createRacingVfx({ scene, envId, lowPower: true });
+    const vfx = createRacingVfx({ scene, envId, lowPower: !isOnline });
     const entrants = createSixRaceEntrants(trackId, carIds);
     let finishConfettiPlayed = false;
+    let guestInit = false;
+    let prevGuestPickupActive: Map<number, boolean> | null = null;
     const meshes = entrants.map((entrant) => {
       const mesh = createRaceCarMesh(entrant.carId);
       mesh.rotation.order = "YXZ";
@@ -241,21 +326,25 @@ export default function SixRaceArena({
     let roadProfileApplied = false;
 
     const controls = controlsRef.current;
-    const startAt = performance.now() + RACE_COUNTDOWN_MS;
+    const startAt = performance.now() + RACE_PRE_RACE_MS;
     let winner: SixRaceEntrant | null = null;
     let goAt = 0;
+    let lastSnapshotAt = 0;
     const engineAudio = createRaceEngineAudio();
     let lastCountdownTick = 4;
     let goSoundPlayed = false;
     let finishSoundPlayed = false;
-    let lastP1Laps = 0;
+    let lastLocalLaps = 0;
     let lastHudAt = 0;
     let lastFrame = performance.now();
     let lastRenderedAt = 0;
+    let fpsFrames = 0;
+    let fpsWindowStart = performance.now();
     let animationFrame = 0;
     let disposed = false;
     const keys = new Set<string>();
-    const keyboardEnabled = () => !remoteSeatsRef.current[0];
+    const keyboardEnabled = () =>
+      isOnline ? true : !remoteSeatsRef.current[0];
     let viewportW = width;
     let viewportH = height;
 
@@ -290,18 +379,41 @@ export default function SixRaceArena({
       groundY: number,
       checkObstruction: boolean,
       boosting: boolean,
+      countdownMsNow: number,
     ): boolean {
       const forwardX = Math.sin(car.heading);
       const forwardZ = Math.cos(car.heading);
-      // Match the 1v1 arena: city sprints have low overhead bridges, so the
-      // six-player chase camera must stay below the deck as well.
-      const chase = (sprint ? 8.2 : 11.6) - (boosting ? 0.7 : 0);
+      const chase = (sprint ? 8.2 : 11.6) - (boosting ? 0.75 : 0);
       const height = sprint ? 2.35 : 5.3;
       const lookAhead = sprint ? 6.4 : 7.4;
-      const desiredX = car.x - forwardX * chase;
-      const desiredY = groundY + height;
-      const desiredZ = car.z - forwardZ * chase;
-      cameraDesired.set(desiredX, desiredY, desiredZ);
+      const inIntro = !winner && countdownMsNow > 0;
+      if (inIntro) {
+        computeIntroOrbitCameraPose({
+          carX: car.x,
+          carZ: car.z,
+          heading: car.heading,
+          groundY,
+          countdownMs: countdownMsNow,
+          totalPreRaceMs: RACE_PRE_RACE_MS,
+          chaseDist: chase,
+          chaseHeight: height,
+          lookAhead,
+          sprint,
+          outPosition: cameraDesired,
+          outLookAt: cameraLookAt,
+        });
+      } else {
+        cameraDesired.set(
+          car.x - forwardX * chase,
+          groundY + height,
+          car.z - forwardZ * chase,
+        );
+        cameraLookAt.set(
+          car.x + forwardX * lookAhead,
+          groundY + 1.15,
+          car.z + forwardZ * lookAhead,
+        );
+      }
       cameraAnchor.set(car.x, groundY + 1.05, car.z);
       if (checkObstruction) {
         resolveRaceCameraObstruction({
@@ -315,24 +427,44 @@ export default function SixRaceArena({
       if (!initialized) {
         position.copy(cameraDesired);
       } else {
-        const follow = 1 - Math.exp(-7.5 * dt);
+        const follow = 1 - Math.exp(-(inIntro ? 12 : 7.5) * dt);
         position.x += (cameraDesired.x - position.x) * follow;
         position.y += (cameraDesired.y - position.y) * follow;
         position.z += (cameraDesired.z - position.z) * follow;
       }
-      const targetFov = boosting ? 64 : 56;
+      const targetFov = boosting ? 65 : 56;
       const nextFov = camera.fov + (targetFov - camera.fov) * Math.min(1, dt * 8);
       if (Math.abs(nextFov - camera.fov) > 0.02) {
         camera.fov = nextFov;
         camera.updateProjectionMatrix();
       }
       camera.position.copy(position);
-      camera.lookAt(
-        car.x + forwardX * lookAhead,
-        groundY + 1.15,
-        car.z + forwardZ * lookAhead,
-      );
+      camera.lookAt(cameraLookAt);
       return true;
+    }
+
+    function readKeyboardControl(seat: number, now: number): RaceControl {
+      const hasUp = keys.has("KeyW") || keys.has("ArrowUp");
+      const hasDown = keys.has("KeyS") || keys.has("ArrowDown");
+      const hasLeft = keys.has("KeyA") || keys.has("ArrowLeft");
+      const hasRight = keys.has("KeyD") || keys.has("ArrowRight");
+      const current = controls[seat] ?? emptyRaceControl(now);
+      const desiredSteer = (hasRight ? 1 : 0) - (hasLeft ? 1 : 0);
+      const steer =
+        desiredSteer === 0
+          ? current.steer * 0.62
+          : current.steer +
+            Math.max(-0.34, Math.min(0.34, desiredSteer - current.steer));
+      return {
+        steer,
+        throttle: hasUp ? 1 : 0,
+        brake: hasDown,
+        boost:
+          keys.has("Space") ||
+          keys.has("ShiftLeft") ||
+          keys.has("ShiftRight"),
+        at: now,
+      };
     }
 
     function animate() {
@@ -341,87 +473,159 @@ export default function SixRaceArena({
       const now = performance.now();
       if (!shouldRenderFrame(lastRenderedAt, quality, now)) return;
       lastRenderedAt = now;
+      fpsFrames += 1;
+      const fpsElapsed = now - fpsWindowStart;
+      if (fpsElapsed >= 500) {
+        setFps(Math.round((fpsFrames * 1000) / fpsElapsed));
+        fpsFrames = 0;
+        fpsWindowStart = now;
+      }
       const dt = Math.min(0.05, Math.max(0.001, (now - lastFrame) / 1000));
       lastFrame = now;
 
-      const countdownMs = Math.max(0, startAt - now);
-      if (countdownMs <= 0 && !winner) {
-        if (goAt === 0) goAt = now;
+      let countdownMs = Math.max(0, startAt - now);
 
-        if (keyboardEnabled()) {
-          const hasUp = keys.has("KeyW") || keys.has("ArrowUp");
-          const hasDown = keys.has("KeyS") || keys.has("ArrowDown");
-          const hasLeft = keys.has("KeyA") || keys.has("ArrowLeft");
-          const hasRight = keys.has("KeyD") || keys.has("ArrowRight");
-          const current = controls[0] ?? emptyRaceControl(now);
-          const desiredSteer = (hasRight ? 1 : 0) - (hasLeft ? 1 : 0);
-          const steer =
-            desiredSteer === 0
-              ? current.steer * 0.62
-              : current.steer +
-                Math.max(
-                  -0.34,
-                  Math.min(0.34, desiredSteer - current.steer),
-                );
-          controls[0] = {
-            steer,
-            throttle: hasUp ? 1 : 0,
-            brake: hasDown,
-            boost:
-              keys.has("Space") ||
-              keys.has("ShiftLeft") ||
-              keys.has("ShiftRight"),
-            at: now,
-          };
-        }
+      if (isGuest) {
+        // Guest reads keyboard for their own seat and sends controls to host
+        const localControl = readKeyboardControl(activeSeat, now);
+        controls[activeSeat] = localControl;
+        onLocalInputRef.current?.(localControl);
 
-        for (const entrant of entrants) {
-          const seat = entrant.seat;
-          if (seat === 0 && keyboardEnabled()) continue;
-          if (remoteSeatsRef.current[seat]) {
-            controls[seat] = freshRaceControl(controls[seat], now);
-          } else {
-            const ai = aiRaceControl(
-              entrant.car,
-              now,
-              RACE_AI_MAX_SPEED,
-              trackId,
-            );
-            controls[seat] = ai;
+        const snap = snapshotRef.current;
+        if (snap) {
+          countdownMs = snap.countdownMs;
+          if (countdownMs <= 0 && goAt === 0) goAt = now;
+          const alpha = 1 - Math.exp(-18 * dt);
+          for (const entrant of entrants) {
+            const target = snap.cars[entrant.seat];
+            if (!target) continue;
+            if (!guestInit || Math.hypot(target.x - entrant.car.x, target.z - entrant.car.z) > 12) {
+              entrant.car.x = target.x;
+              entrant.car.z = target.z;
+              entrant.car.heading = target.heading;
+              entrant.car.speed = target.speed;
+              entrant.car.nitro = target.nitro ?? entrant.car.nitro;
+            } else {
+              entrant.car.x += (target.x - entrant.car.x) * alpha;
+              entrant.car.z += (target.z - entrant.car.z) * alpha;
+              entrant.car.heading = lerpAngle(entrant.car.heading, target.heading, alpha);
+              entrant.car.speed += (target.speed - entrant.car.speed) * alpha;
+              if (target.nitro !== undefined) {
+                entrant.car.nitro += (target.nitro - entrant.car.nitro) * alpha;
+              }
+            }
+            entrant.car.angle = target.angle;
+            entrant.car.laps = target.laps;
+            entrant.car.progress = target.progress;
+            entrant.car.finished = target.finished;
+            entrant.car.finishAt = target.finishAt;
           }
-        }
+          guestInit = true;
+          winner =
+            snap.winnerSeat !== null ? (entrants[snap.winnerSeat] ?? null) : null;
+          if (winner) goAt = goAt || now;
 
-        let remaining = dt;
-        while (remaining > 1e-6) {
-          const slice = Math.min(remaining, 1 / 120);
-          stepSixRace(entrants, controls, slice, trackId, targetLaps);
-          remaining -= slice;
+          const pickupStates = snap.nitroPickups;
+          const active = new Map(
+            (pickupStates ?? []).map((pickup) => [pickup.id, pickup.active]),
+          );
+          if (pickupStates && prevGuestPickupActive) {
+            for (const pickup of nitroField.pickups) {
+              if (
+                prevGuestPickupActive.get(pickup.id) === true &&
+                active.get(pickup.id) === false
+              ) {
+                vfx.spawnNitroPickupBurst(
+                  pickup.x,
+                  getTrackRoadHeightAt(trackId, pickup.angle, pickup.x, pickup.z),
+                  pickup.z,
+                );
+              }
+            }
+          }
+          if (pickupStates) prevGuestPickupActive = active;
+          nitroField.setActive((pickup) =>
+            pickupStates ? active.get(pickup.id) === true : true,
+          );
+        } else {
+          countdownMs = RACE_PRE_RACE_MS;
         }
-        const pickupsActiveBefore = nitroField.pickups.map(
-          (pickup) => pickup.respawnAt <= now,
-        );
-        const collected = stepRaceNitroPickups(
-          nitroField.pickups,
-          entrants.map((entrant) => entrant.car),
-          now,
-        );
-        if (collected > 0) {
-          playRaceNitroPickup();
-          nitroField.pickups.forEach((pickup, idx) => {
-            if (pickupsActiveBefore[idx] && pickup.respawnAt > now) {
-              vfx.spawnNitroPickupBurst(
-                pickup.x,
-                getTrackRoadHeightAt(trackId, pickup.angle, pickup.x, pickup.z),
-                pickup.z,
+      } else {
+        if (countdownMs <= 0 && !winner) {
+          if (goAt === 0) goAt = now;
+
+          if (keyboardEnabled()) {
+            controls[0] = readKeyboardControl(0, now);
+          }
+
+          for (const entrant of entrants) {
+            const seat = entrant.seat;
+            if (seat === 0 && keyboardEnabled()) continue;
+            if (remoteSeatsRef.current[seat]) {
+              controls[seat] = freshRaceControl(controls[seat], now);
+            } else {
+              controls[seat] = aiRaceControl(
+                entrant.car,
+                now,
+                RACE_AI_MAX_SPEED,
+                trackId,
               );
             }
+          }
+
+          let remaining = dt;
+          while (remaining > 1e-6) {
+            const slice = Math.min(remaining, 1 / 120);
+            stepSixRace(entrants, controls, slice, trackId, targetLaps);
+            remaining -= slice;
+          }
+          const pickupsActiveBefore = nitroField.pickups.map(
+            (pickup) => pickup.respawnAt <= now,
+          );
+          const collected = stepRaceNitroPickups(
+            nitroField.pickups,
+            entrants.map((entrant) => entrant.car),
+            now,
+          );
+          if (collected > 0) {
+            playRaceNitroPickup();
+            nitroField.pickups.forEach((pickup, idx) => {
+              if (pickupsActiveBefore[idx] && pickup.respawnAt > now) {
+                vfx.spawnNitroPickupBurst(
+                  pickup.x,
+                  getTrackRoadHeightAt(trackId, pickup.angle, pickup.x, pickup.z),
+                  pickup.z,
+                );
+              }
+            });
+          }
+          winner = sixRaceWinner(entrants);
+          if (winner) goAt = goAt || now;
+        }
+
+        nitroField.setActive((pickup) => pickup.respawnAt <= now);
+
+        if (onlineMode === "host" && onSnapshotRef.current && now - lastSnapshotAt > 35) {
+          lastSnapshotAt = now;
+          onSnapshotRef.current({
+            cars: entrants.map((entrant) => carToSnapshot(entrant.car)),
+            carIds: entrants.map((entrant) => entrant.carId),
+            names: playerNamesRef.current ? [...playerNamesRef.current] : undefined,
+            winnerSeat: winner ? winner.seat : null,
+            countdownMs,
+            raceKey: 0,
+            at: now,
+            trackId,
+            envId,
+            targetLaps,
+            nitroPickups: nitroField.pickups.map((pickup) => ({
+              id: pickup.id,
+              active: pickup.respawnAt <= now,
+            })),
           });
         }
-        winner = sixRaceWinner(entrants);
-        if (winner) goAt = goAt || now;
       }
 
-      nitroField.setActive((pickup) => pickup.respawnAt <= now);
       nitroField.update(now);
 
       const profileReady = hasTrackRoadHeightProfile(trackId);
@@ -473,6 +677,8 @@ export default function SixRaceArena({
         animateWheels(mesh, entrant.car.speed, dt, yawRate);
         const ctrl = controls[entrant.seat];
         const center = trackCenter(entrant.car.angle, trackId);
+        const speedBoosting =
+          entrant.car.speed > RACE_MAX_SPEED * entrant.spec.speedMul + 0.4;
         return {
           id: `seat-${entrant.seat}`,
           x: entrant.car.x,
@@ -484,8 +690,7 @@ export default function SixRaceArena({
           speed: entrant.car.speed,
           yawRate,
           boosting:
-            ctrl?.boost === true &&
-            entrant.car.nitro > 0 &&
+            ((ctrl?.boost === true && entrant.car.nitro > 0) || speedBoosting) &&
             !entrant.car.finished,
           braking: ctrl?.brake === true,
           lateralRatio: Math.min(
@@ -508,90 +713,121 @@ export default function SixRaceArena({
 
       renderer.setScissorTest(false);
       renderer.clear();
-      const cellW = Math.floor(viewportW / 3);
-      const cellH = Math.floor(viewportH / 2);
-      renderer.setScissorTest(true);
       const checkCameraObstruction = now - lastCameraObstructionAt > 90;
       if (checkCameraObstruction) lastCameraObstructionAt = now;
-      for (const entrant of entrants) {
-        const seat = entrant.seat;
-        const col = seat % 3;
-        const row = Math.floor(seat / 3);
-        const x = col * cellW;
-        const y = (1 - row) * cellH;
-        const camera = cameras[seat];
-        camera.aspect = cellW / cellH;
+
+      if (isOnline) {
+        const camera = cameras[activeSeat];
+        camera.aspect = viewportW / Math.max(1, viewportH);
         camera.updateProjectionMatrix();
-        cameraInit[seat] = updateCamera(
+        cameraInit[activeSeat] = updateCamera(
           camera,
-          entrant.car,
-          cameraPositions[seat],
-          cameraInit[seat],
+          entrants[activeSeat].car,
+          cameraPositions[activeSeat],
+          cameraInit[activeSeat],
           dt,
-          carHeights[seat],
+          carHeights[activeSeat],
           checkCameraObstruction,
-          vfxCars[seat]?.boosting === true,
+          vfxCars[activeSeat]?.boosting === true,
+          countdownMs,
         );
-        renderer.setViewport(x, y, cellW, cellH);
-        renderer.setScissor(x, y, cellW, cellH);
+        renderer.setViewport(0, 0, viewportW, viewportH);
         renderer.render(scene, camera);
+      } else {
+        const cellW = Math.floor(viewportW / 3);
+        const cellH = Math.floor(viewportH / 2);
+        renderer.setScissorTest(true);
+        for (const entrant of entrants) {
+          const seat = entrant.seat;
+          const col = seat % 3;
+          const row = Math.floor(seat / 3);
+          const x = col * cellW;
+          const y = (1 - row) * cellH;
+          const camera = cameras[seat];
+          camera.aspect = cellW / cellH;
+          camera.updateProjectionMatrix();
+          cameraInit[seat] = updateCamera(
+            camera,
+            entrant.car,
+            cameraPositions[seat],
+            cameraInit[seat],
+            dt,
+            carHeights[seat],
+            checkCameraObstruction,
+            vfxCars[seat]?.boosting === true,
+            countdownMs,
+          );
+          renderer.setViewport(x, y, cellW, cellH);
+          renderer.setScissor(x, y, cellW, cellH);
+          renderer.render(scene, camera);
+        }
+        renderer.setScissorTest(false);
       }
-      renderer.setScissorTest(false);
 
       if (!winner) {
         if (countdownMs > 0) {
-          const sec = Math.ceil(countdownMs / 1000);
-          if ((sec === 3 || sec === 2 || sec === 1) && sec < lastCountdownTick) {
-            lastCountdownTick = sec;
-            playRaceCountdown(sec);
+          if (countdownMs <= RACE_COUNTDOWN_MS) {
+            const sec = Math.ceil(countdownMs / 1000);
+            if ((sec === 3 || sec === 2 || sec === 1) && sec < lastCountdownTick) {
+              lastCountdownTick = sec;
+              playRaceCountdown(sec);
+            }
           }
         } else if (!goSoundPlayed) {
           goSoundPlayed = true;
           playRaceCountdown("go");
         }
       }
-      const p1Laps = entrants[0]?.car.laps ?? 0;
-      if (!sprint && p1Laps > lastP1Laps && p1Laps < targetLaps) {
-        playRaceLap(p1Laps === targetLaps - 1);
+      const localLaps = entrants[activeSeat]?.car.laps ?? 0;
+      if (!sprint && localLaps > lastLocalLaps && localLaps < targetLaps) {
+        playRaceLap(localLaps === targetLaps - 1);
       }
-      lastP1Laps = p1Laps;
+      lastLocalLaps = localLaps;
       if (winner && !finishSoundPlayed) {
         finishSoundPlayed = true;
-        playRaceFinish(winner.seat === 0);
+        playRaceFinish(winner.seat === activeSeat);
       }
-      const p1 = vfxCars[0];
-      if (p1) {
-        const p1SpeedRatio = p1.speed / RACE_MAX_SPEED;
-        const p1Drift =
-          p1.speed >= 12
+      const localVfx = vfxCars[activeSeat];
+      if (localVfx) {
+        const speedRatio = localVfx.speed / RACE_MAX_SPEED;
+        const drift =
+          localVfx.speed >= 12
             ? Math.max(
-                Math.abs(p1.yawRate) > 0.58
-                  ? Math.min(1, (Math.abs(p1.yawRate) - 0.55) / 1.05)
+                Math.abs(localVfx.yawRate) > 0.58
+                  ? Math.min(1, (Math.abs(localVfx.yawRate) - 0.55) / 1.05)
                   : 0,
-                p1.braking ? Math.min(0.85, p1SpeedRatio) : 0,
+                localVfx.braking ? Math.min(0.85, speedRatio) : 0,
               )
             : 0;
-        const p1Verge =
-          p1.lateralRatio >= 0.66
-            ? Math.min(1, (p1.lateralRatio - 0.66) / 0.34)
+        const verge =
+          localVfx.lateralRatio >= 0.66
+            ? Math.min(1, (localVfx.lateralRatio - 0.66) / 0.34)
             : 0;
-        const p1Dirt =
-          p1.speed >= 6
-            ? Math.min(1, (p1Verge + (vfx.surface.wetSpray ? 0.45 : 0)) * Math.min(1, p1SpeedRatio))
+        const dirt =
+          localVfx.speed >= 6
+            ? Math.min(
+                1,
+                (verge + (vfx.surface.wetSpray ? 0.45 : 0)) *
+                  Math.min(1, speedRatio),
+              )
             : 0;
-        engineAudio.update(p1SpeedRatio, p1.braking, countdownMs <= 0 && !winner, {
-          boosting: p1.boosting,
-          driftIntensity: p1Drift,
-          dirtIntensity: p1Dirt,
+        engineAudio.update(speedRatio, localVfx.braking, countdownMs <= 0 && !winner, {
+          boosting: localVfx.boosting,
+          driftIntensity: drift,
+          dirtIntensity: dirt,
           wetSurface: vfx.surface.wetSpray,
         });
       }
 
       if (now - lastHudAt > 50 || winner) {
         lastHudAt = now;
+        const names = playerNamesRef.current;
+        const labelFor = (seat: number) =>
+          names?.[seat]?.trim() || `P${seat + 1}`;
         const order = sixRaceOrder(entrants).map((entrant) => ({
           seat: entrant.seat,
-          name: seatSpecs[entrant.seat].name,
+          name: labelFor(entrant.seat),
+          carName: seatSpecs[entrant.seat].name,
           laps: entrant.car.laps,
           progress: entrant.car.progress,
           colorHex: SIX_RACE_PALETTE[entrant.seat],
@@ -601,18 +837,20 @@ export default function SixRaceArena({
           x: entrant.car.x,
           z: entrant.car.z,
           heading: entrant.car.heading,
+          speed: entrant.car.speed,
           colorHex: SIX_RACE_PALETTE[entrant.seat],
           nitro: entrant.car.nitro,
-          boosting:
-            controls[entrant.seat]?.boost === true &&
-            entrant.car.nitro > 0 &&
-            !entrant.car.finished,
+          boosting: vfxCars[entrant.seat]?.boosting === true,
         }));
         const next: SixHud = {
           countdownMs,
           showGo: !winner && goAt > 0 && now - goAt < 850,
           winner: winner
-            ? { seat: winner.seat, name: seatSpecs[winner.seat].name }
+            ? {
+                seat: winner.seat,
+                name: labelFor(winner.seat),
+                carName: seatSpecs[winner.seat].name,
+              }
             : null,
           order,
           cars: carPositions,
@@ -623,8 +861,8 @@ export default function SixRaceArena({
           .map(
             (entry) =>
               `${entry.seat}:${entry.x.toFixed(1)}:${entry.z.toFixed(1)}:${Math.round(
-                entry.nitro,
-              )}:${entry.boosting ? 1 : 0}`,
+                entry.speed,
+              )}:${Math.round(entry.nitro)}:${entry.boosting ? 1 : 0}`,
           )
           .join(",")}`;
         if (key !== hudKeyRef.current) {
@@ -645,9 +883,20 @@ export default function SixRaceArena({
     };
     const observer = new ResizeObserver(resize);
     observer.observe(host);
+    const unsubscribeResolution = subscribeResolutionPreset((nextPreset) => {
+      const nextQuality = computeQuality(nextPreset);
+      quality = nextQuality;
+      renderer.setPixelRatio(nextQuality.pixelRatio);
+      renderer.setSize(viewportW, viewportH);
+      if (renderer.shadowMap.enabled !== nextQuality.shadows) {
+        renderer.shadowMap.enabled = nextQuality.shadows;
+        renderer.shadowMap.needsUpdate = true;
+      }
+    });
 
     return () => {
       disposed = true;
+      unsubscribeResolution();
       engineAudio.dispose();
       cancelAnimationFrame(animationFrame);
       window.removeEventListener("keydown", onKeyDown);
@@ -669,10 +918,7 @@ export default function SixRaceArena({
         return false;
       };
       scene.traverse((object) => {
-        if (
-          object instanceof THREE.Mesh &&
-          !insideGlb(object)
-        ) {
+        if (object instanceof THREE.Mesh && !insideGlb(object)) {
           object.geometry.dispose();
           const materials = Array.isArray(object.material)
             ? object.material
@@ -684,68 +930,97 @@ export default function SixRaceArena({
       world.dispose();
       scene.clear();
     };
-    // Rebuild on a new race or when the selected track/cars change.
+    // Rebuild on a new race or when the selected track/cars/mode change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trackId, envId, targetLaps, carIds]);
+  }, [trackId, envId, targetLaps, carIds, onlineMode, activeSeat]);
 
   const winner = hud.winner;
+  const localHudCar = hud.cars.find((entry) => entry.seat === activeSeat);
 
   return (
     <div className="relative h-screen w-screen touch-none overflow-hidden bg-[#04060d] text-white">
       <div ref={containerRef} className="absolute inset-0" />
 
-      {/* Six viewport labels */}
-      <div className="pointer-events-none absolute inset-0 z-10 grid grid-cols-3 grid-rows-2">
-        {seatSpecs.map((spec, seat) => (
-          <div key={spec.id} className="relative p-3">
-            <div
-              className="inline-flex items-center gap-2 rounded-full border bg-black/55 px-2.5 py-1 font-mono text-[10px] backdrop-blur-md"
-              style={{ borderColor: `${SIX_RACE_PALETTE[seat]}66` }}
-            >
-              <span
-                className="h-1.5 w-1.5 rounded-full"
-                style={{ backgroundColor: SIX_RACE_PALETTE[seat] }}
-              />
-              <span className="text-white/85">P{seat + 1}</span>
-              <span className="text-white/45">
-                {seat === 0 && !remoteSeats[0] ? "Keyboard" : remoteSeats[seat] ? "Phone" : "AI"}
-              </span>
+      {isOnline ? (
+        <NitroSpeedOverlay
+          active={Boolean(localHudCar?.boosting) && !winner}
+          accent={SIX_RACE_PALETTE[activeSeat]}
+          className="absolute inset-0 z-10"
+        />
+      ) : (
+        /* Six viewport labels for local 6-way split screen */
+        <div className="pointer-events-none absolute inset-0 z-10 grid grid-cols-3 grid-rows-2">
+          {seatSpecs.map((spec, seat) => (
+            <div key={spec.id} className="relative p-3">
+              <div
+                className="inline-flex items-center gap-2 rounded-full border bg-black/55 px-2.5 py-1 font-mono text-[10px] backdrop-blur-md"
+                style={{ borderColor: `${SIX_RACE_PALETTE[seat]}66` }}
+              >
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: SIX_RACE_PALETTE[seat] }}
+                />
+                <span className="text-white/85">P{seat + 1}</span>
+                <span className="text-white/45">
+                  {seat === 0 && !remoteSeats[0]
+                    ? "Keyboard"
+                    : remoteSeats[seat]
+                      ? "Phone"
+                      : "AI"}
+                </span>
+              </div>
+              {(() => {
+                const car = hud.cars.find((entry) => entry.seat === seat);
+                return (
+                  <>
+                    <NitroSpeedOverlay
+                      active={Boolean(car?.boosting) && !winner}
+                      accent={SIX_RACE_PALETTE[seat]}
+                      className="absolute inset-0"
+                    />
+                    <NitroHud
+                      compact
+                      nitro={car?.nitro ?? 0}
+                      boosting={car?.boosting ?? false}
+                      label={`P${seat + 1}`}
+                      accent={SIX_RACE_PALETTE[seat]}
+                      className="absolute inset-x-3 top-12"
+                    />
+                  </>
+                );
+              })()}
             </div>
-            {(() => {
-              const car = hud.cars.find((entry) => entry.seat === seat);
-              return (
-                <>
-                  <NitroSpeedOverlay
-                    active={Boolean(car?.boosting) && !winner}
-                    accent={SIX_RACE_PALETTE[seat]}
-                    className="absolute inset-0"
-                  />
-                  <NitroHud
-                    compact
-                    nitro={car?.nitro ?? 0}
-                    boosting={car?.boosting ?? false}
-                    label={`P${seat + 1}`}
-                    accent={SIX_RACE_PALETTE[seat]}
-                    className="absolute inset-x-3 top-12"
-                  />
-                </>
-              );
-            })()}
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
 
       <div className="absolute left-4 top-4 z-20 flex flex-wrap items-center gap-2">
         <Button variant="outline" size="sm" onClick={onExit}>
           ← Racing Modes
         </Button>
         <Badge variant="accent" className="font-mono text-[10px]">
-          6-Player · {RACE_TRACKS[trackId].name}
+          {isOnline ? "6P Online" : "6-Player"} · {RACE_TRACKS[trackId].name}
         </Badge>
-        <Button variant="outline" size="sm" onClick={onRematch}>
-          Rematch
-        </Button>
+        {isOnline && roomCode && (
+          <Badge variant="outline" className="font-mono text-[10px]">
+            Room {roomCode} · P{activeSeat + 1}
+          </Badge>
+        )}
+        {(!isOnline || onlineMode === "host") && (
+          <Button variant="outline" size="sm" onClick={onRematch}>
+            Rematch
+          </Button>
+        )}
+        <SoundToggleButton />
       </div>
+
+      <RaceTelemetryBadge
+        fps={fps}
+        pingMs={pingMs}
+        online={isOnline}
+        resolution={resolution}
+        className="absolute right-4 top-4 z-20"
+      />
 
       <div className="pointer-events-none absolute left-1/2 top-4 z-20 -translate-x-1/2">
         <div className="rounded-xl border border-cyan-400/20 bg-black/60 px-5 py-2 text-center backdrop-blur-md">
@@ -754,8 +1029,15 @@ export default function SixRaceArena({
           </div>
           <div className="mt-0.5 flex items-center justify-center gap-2 font-mono text-xs">
             {hud.order.slice(0, 3).map((entry) => (
-              <span key={entry.seat} className="text-white/80">
-                P{entry.seat + 1}{" "}
+              <span
+                key={entry.seat}
+                className={
+                  entry.seat === activeSeat && isOnline
+                    ? "font-bold text-cyan-300"
+                    : "text-white/80"
+                }
+              >
+                {entry.name}{" "}
                 {sprint
                   ? `${Math.round(entry.progress * 100)}%`
                   : `${entry.laps}/${targetLaps}`}
@@ -765,7 +1047,7 @@ export default function SixRaceArena({
         </div>
       </div>
 
-      <div className="pointer-events-none absolute right-4 top-20 z-20 w-48 rounded-xl border border-white/10 bg-black/55 p-3 backdrop-blur-md">
+      <div className="pointer-events-none absolute right-4 top-20 z-20 w-52 rounded-xl border border-white/10 bg-black/55 p-3 backdrop-blur-md">
         <div className="font-mono text-[9px] uppercase tracking-[0.18em] text-white/40">
           Leaderboard
         </div>
@@ -773,7 +1055,9 @@ export default function SixRaceArena({
           {hud.order.map((entry, index) => (
             <div
               key={entry.seat}
-              className="flex items-center justify-between gap-2 font-mono text-[10px]"
+              className={`flex items-center justify-between gap-2 font-mono text-[10px] ${
+                entry.seat === activeSeat && isOnline ? "text-white font-bold" : ""
+              }`}
             >
               <span className="flex min-w-0 items-center gap-1.5">
                 <span className="text-white/35">{index + 1}</span>
@@ -781,9 +1065,12 @@ export default function SixRaceArena({
                   className="h-1.5 w-1.5 shrink-0 rounded-full"
                   style={{ backgroundColor: entry.colorHex }}
                 />
-                <span className="truncate text-white/70">{entry.name}</span>
+                <span className="truncate text-white/80">
+                  {entry.name}
+                  {entry.seat === activeSeat && isOnline ? " (You)" : ""}
+                </span>
               </span>
-              <span className="text-white/40">
+              <span className="text-white/45">
                 {sprint
                   ? `${Math.round(entry.progress * 100)}%`
                   : `${entry.laps}/${targetLaps}`}
@@ -802,12 +1089,38 @@ export default function SixRaceArena({
           heading: car.heading,
           color: car.colorHex,
           label: String(car.seat + 1),
-          player: car.seat === 0,
+          player: car.seat === activeSeat,
         }))}
-        className="absolute bottom-4 right-4 z-20 w-36 sm:w-40"
+        className={`absolute right-4 z-20 w-36 sm:w-40 ${
+          isOnline ? "bottom-20" : "bottom-4"
+        }`}
       />
 
-      {hud.countdownMs > 0 && (
+      {isOnline && (
+        <>
+          <div className="pointer-events-none absolute bottom-5 right-4 z-20 rounded-lg border border-cyan-400/25 bg-black/55 px-3 py-2 font-mono text-[11px] text-cyan-200 backdrop-blur-sm">
+            {Math.round((localHudCar?.speed ?? 0) * 3.6)} km/h
+          </div>
+          <NitroHud
+            nitro={localHudCar?.nitro ?? 0}
+            boosting={localHudCar?.boosting ?? false}
+            label={`P${activeSeat + 1} Nitro`}
+            accent={SIX_RACE_PALETTE[activeSeat]}
+            className="absolute bottom-14 left-1/2 z-20 w-[min(82vw,22rem)] -translate-x-1/2"
+          />
+        </>
+      )}
+
+      {hud.countdownMs > RACE_COUNTDOWN_MS && !winner && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-24 z-20 flex justify-center">
+          <div className="rounded-full border border-cyan-300/25 bg-black/60 px-5 py-2 text-center backdrop-blur-md">
+            <div className="font-mono text-[10px] uppercase tracking-[0.35em] text-cyan-200/90">
+              Starting grid · {RACE_TRACKS[trackId].name}
+            </div>
+          </div>
+        </div>
+      )}
+      {hud.countdownMs > 0 && hud.countdownMs <= RACE_COUNTDOWN_MS && !winner && (
         <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center">
           <div className="rounded-2xl border border-cyan-300/25 bg-black/65 px-8 py-4 text-center backdrop-blur-md">
             <div className="font-mono text-[10px] uppercase tracking-[0.3em] text-cyan-200/70">
@@ -834,13 +1147,21 @@ export default function SixRaceArena({
               Race complete
             </div>
             <h2 className="mt-2 text-3xl font-black text-white">
-              P{winner.seat + 1} wins
+              {winner.seat === activeSeat && isOnline
+                ? "You win!"
+                : `${winner.name} wins`}
             </h2>
-            <p className="mt-1 text-sm text-white/55">{winner.name}</p>
+            <p className="mt-1 text-sm text-white/55">{winner.carName}</p>
             <div className="mt-5 flex flex-wrap justify-center gap-2">
-              <Button variant="accent" onClick={onRematch}>
-                Rematch
-              </Button>
+              {(!isOnline || onlineMode === "host") ? (
+                <Button variant="accent" onClick={onRematch}>
+                  Rematch
+                </Button>
+              ) : (
+                <span className="self-center font-mono text-[10px] uppercase tracking-[0.18em] text-cyan-200/70">
+                  Waiting for host to rematch…
+                </span>
+              )}
               <Button variant="outline" onClick={onExit}>
                 Exit
               </Button>
@@ -850,7 +1171,9 @@ export default function SixRaceArena({
       )}
 
       <div className="pointer-events-none absolute bottom-4 left-4 z-20 rounded-lg border border-white/10 bg-black/55 px-3 py-2 font-mono text-[10px] uppercase tracking-[0.16em] text-white/45 backdrop-blur-md">
-        P1: W/S/A/D or arrows · Space/Shift nitro · empty seats race as AI
+        {isOnline
+          ? "W/S/A/D or arrows · Space/Shift nitro · empty seats race as AI"
+          : "P1: W/S/A/D or arrows · Space/Shift nitro · empty seats race as AI"}
       </div>
     </div>
   );

@@ -133,14 +133,20 @@ describe("racing rules", () => {
     expect(car.laps).toBe(0);
   });
 
-  it("separates overlapping cars", () => {
+  it("lets overlapping cars pass through each other without colliding", () => {
     const cars = createRaceCars();
+    cars.w.speed = 24;
+    cars.b.speed = 18;
     cars.b.x = cars.w.x + 0.4;
     cars.b.z = cars.w.z;
-    resolveCarCollision(cars.w, cars.b);
-    expect(Math.hypot(cars.w.x - cars.b.x, cars.w.z - cars.b.z)).toBeGreaterThan(
-      1.5,
+    const impact = resolveCarCollision(cars.w, cars.b);
+    expect(impact).toBe(0);
+    expect(Math.hypot(cars.w.x - cars.b.x, cars.w.z - cars.b.z)).toBeCloseTo(
+      0.4,
+      5,
     );
+    expect(cars.w.speed).toBe(24);
+    expect(cars.b.speed).toBe(18);
   });
 
   it("steers the AI toward the track ahead", () => {

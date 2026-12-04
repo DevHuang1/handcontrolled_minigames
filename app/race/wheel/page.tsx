@@ -12,6 +12,13 @@ import {
   tiltSignForOrientation,
   tiltToSteer,
 } from "@/lib/tiltSteering";
+import {
+  GYRO_SENSITIVITY_MAX,
+  GYRO_SENSITIVITY_MIN,
+  getGyroSensitivity,
+  gyroSensitivityToDegrees,
+  setGyroSensitivity,
+} from "@/lib/racingSettings";
 
 type WheelInput = {
   steer: number;
@@ -75,6 +82,9 @@ export default function RaceWheelPage() {
   const [secureContext, setSecureContext] = useState(true);
   const [gyroInvert, setGyroInvert] = useState(false);
   const [gyroAxis, setGyroAxis] = useState<"auto" | "beta" | "gamma">("auto");
+  const [gyroSensitivity, setGyroSensitivityState] = useState<number>(() =>
+    getGyroSensitivity(),
+  );
   const [gyroCalibrated, setGyroCalibrated] = useState(false);
   const [ready, setReady] = useState(false);
   const readyRef = useRef(false);
@@ -83,6 +93,7 @@ export default function RaceWheelPage() {
   const gyroSmoothRef = useRef(0);
   const gyroInvertRef = useRef(false);
   const gyroAxisRef = useRef<"auto" | "beta" | "gamma">("auto");
+  const gyroSensitivityRef = useRef<number>(getGyroSensitivity());
   const gyroUiAtRef = useRef(0);
   const notifyInputRef = useRef<() => void>(() => {});
   const dragRef = useRef<{
@@ -102,6 +113,10 @@ export default function RaceWheelPage() {
   useEffect(() => {
     gyroInvertRef.current = gyroInvert;
   }, [gyroInvert]);
+
+  useEffect(() => {
+    gyroSensitivityRef.current = gyroSensitivity;
+  }, [gyroSensitivity]);
 
   useEffect(() => {
     gyroAxisRef.current = gyroAxis;
@@ -153,6 +168,7 @@ export default function RaceWheelPage() {
         setGyroCalibrated(true);
       }
       const target = tiltToSteer(raw, gyroNeutralRef.current, {
+        sensitivity: gyroSensitivityToDegrees(gyroSensitivityRef.current),
         invert: gyroInvertRef.current !== orientationFlip,
       });
       gyroSmoothRef.current +=
@@ -814,6 +830,27 @@ export default function RaceWheelPage() {
                 className="absolute top-1/2 h-4 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-cyan-300 shadow-[0_0_12px_rgba(34,211,238,0.8)]"
                 style={{ left: `${50 + input.steer * 45}%` }}
               />
+            </div>
+            <div className="mt-2.5 flex items-center gap-2 px-1">
+              <span className="shrink-0 font-mono text-[9px] uppercase tracking-[0.16em] text-white/50">
+                Sens
+              </span>
+              <input
+                type="range"
+                min={GYRO_SENSITIVITY_MIN}
+                max={GYRO_SENSITIVITY_MAX}
+                step={0.1}
+                value={gyroSensitivity}
+                onChange={(event) => {
+                  const next = setGyroSensitivity(Number(event.target.value));
+                  setGyroSensitivityState(next);
+                }}
+                aria-label="Gyro steering sensitivity"
+                className="h-1.5 flex-1 cursor-pointer accent-cyan-400"
+              />
+              <span className="w-9 text-right font-mono text-[10px] font-bold tabular-nums text-cyan-200">
+                {gyroSensitivity.toFixed(1)}×
+              </span>
             </div>
             <div className="mt-2 flex flex-wrap justify-center gap-1.5">
               <button

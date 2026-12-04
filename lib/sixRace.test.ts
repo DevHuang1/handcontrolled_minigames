@@ -3,10 +3,12 @@ import {
   SIX_RACE_CAR_IDS,
   SIX_RACE_PLAYER_COUNT,
   createSixRaceEntrants,
+  parseSixRaceSnapshot,
   sixRaceOrder,
   sixRaceWinner,
   stepSixRace,
 } from "./sixRace";
+import { carToSnapshot } from "./racing";
 import {
   RACE_MAX_SPEED,
   RACE_TRACK_HALF_WIDTH,
@@ -68,7 +70,7 @@ describe("six-player race", () => {
     }
   });
 
-  it("separates overlapping cars and ranks the leader", () => {
+  it("lets overlapping cars pass through each other and ranks the leader", () => {
     const entrants = createSixRaceEntrants("neon-ring");
     entrants[1].car.x = entrants[0].car.x;
     entrants[1].car.z = entrants[0].car.z;
@@ -78,7 +80,7 @@ describe("six-player race", () => {
         entrants[0].car.x - entrants[1].car.x,
         entrants[0].car.z - entrants[1].car.z,
       ),
-    ).toBeGreaterThan(1.5);
+    ).toBeCloseTo(0, 5);
 
     entrants[3].car.progress = 5.2;
     expect(sixRaceOrder(entrants)[0].seat).toBe(3);
@@ -92,5 +94,28 @@ describe("six-player race", () => {
     entrants[4].car.finished = true;
     entrants[4].car.finishAt = 800;
     expect(sixRaceWinner(entrants)?.seat).toBe(4);
+  });
+
+  it("parses valid 6-player online snapshots and rejects malformed ones", () => {
+    const entrants = createSixRaceEntrants("neon-ring");
+    const parsed = parseSixRaceSnapshot({
+      cars: entrants.map((e) => carToSnapshot(e.car)),
+      carIds: entrants.map((e) => e.carId),
+      names: ["Host", "Alice", "Bob", "Cara", "Dan", "Eve"],
+      winnerSeat: 2,
+      countdownMs: 1200,
+      raceKey: 3,
+      at: 5000,
+      trackId: "neon-ring",
+      envId: "alpine-day",
+      targetLaps: 5,
+      nitroPickups: [{ id: 0, active: true }],
+    });
+    expect(parsed).not.toBeNull();
+    expect(parsed?.cars).toHaveLength(6);
+    expect(parsed?.winnerSeat).toBe(2);
+    expect(parsed?.names?.[1]).toBe("Alice");
+    expect(parsed?.targetLaps).toBe(5);
+    expect(parseSixRaceSnapshot({ cars: [] })).toBeNull();
   });
 });

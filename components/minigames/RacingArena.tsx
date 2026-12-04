@@ -8,11 +8,16 @@ import { Button } from "@/components/ui/button";
 import SoundToggleButton from "@/components/SoundToggleButton";
 import NitroHud from "@/components/minigames/NitroHud";
 import NitroSpeedOverlay from "@/components/minigames/NitroSpeedOverlay";
+import RaceTelemetryBadge from "@/components/minigames/RaceTelemetryBadge";
 import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
+import {
+  getResolutionPreset,
+  subscribeResolutionPreset,
+  type ResolutionPreset,
+} from "@/lib/racingSettings";
 import RaceMiniMap from "@/components/minigames/RaceMiniMap";
 import {
   createRaceEngineAudio,
-  playRaceCarBump,
   playRaceCountdown,
   playRaceFinish,
   playRaceLap,
@@ -20,7 +25,10 @@ import {
   playRaceWallScrape,
 } from "@/lib/audio";
 import { buildRacingWorld } from "@/lib/racingScene3D";
-import { resolveRaceCameraObstruction } from "@/lib/racingCamera3D";
+import {
+  computeIntroOrbitCameraPose,
+  resolveRaceCameraObstruction,
+} from "@/lib/racingCamera3D";
 import {
   getTrackRoadHeightAt,
   getTrackRoadPoseAt,
@@ -52,6 +60,7 @@ import {
   DEFAULT_RACE_TRACK,
   RACE_AI_MAX_SPEED,
   RACE_COUNTDOWN_MS,
+  RACE_PRE_RACE_MS,
   RACE_LAPS,
   RACE_MAX_SPEED,
   RACE_TRACKS,
@@ -61,7 +70,6 @@ import {
   createRaceCars,
   freshRaceControl,
   raceWinner,
-  resolveCarCollision,
   stepRaceCar,
   stepRaceNitroPickups,
   trackCenter,
@@ -98,6 +106,7 @@ type RacingArenaProps = {
   online?: {
     roomCode: string | null;
     connected: boolean;
+    pingMs?: number | null;
     onLeave: () => void;
   };
   phone?: {
@@ -135,7 +144,7 @@ const EMPTY_HUD: HudState = {
   bNitro: 0,
   wBoosting: false,
   bBoosting: false,
-  countdownMs: RACE_COUNTDOWN_MS,
+  countdownMs: RACE_PRE_RACE_MS,
   winner: null,
   showGo: false,
   leader: "w",
@@ -250,10 +259,26 @@ export default function RacingArena({
   const onSnapshotRef = useRef(onSnapshot);
   const hudKeyRef = useRef("");
   const [hud, setHud] = useState<HudState>(EMPTY_HUD);
+  const [fps, setFps] = useState(0);
+  const [resolution, setResolution] = useState<ResolutionPreset>(() =>
+    getResolutionPreset(),
+  );
+  const resolutionRef = useRef<ResolutionPreset>(resolution);
   const [miniCars, setMiniCars] = useState<MiniCarState[]>([]);
   const [qrVisibleOverride, setQrVisibleOverride] = useState<boolean | null>(
     null,
   );
+
+  useEffect(() => {
+    resolutionRef.current = resolution;
+  }, [resolution]);
+
+  useEffect(() => {
+    return subscribeResolutionPreset((next) => {
+      resolutionRef.current = next;
+      setResolution(next);
+    });
+  }, []);
 
   useEffect(() => {
     onSnapshotRef.current = onSnapshot;
@@ -316,7 +341,7 @@ export default function RacingArena({
     const scene = new THREE.Scene();
 
     let renderer: THREE.WebGLRenderer;
-    const quality = getRenderQuality(1.0);
+    let quality = getRenderQuality(1.5, resolutionRef.current);
     try {
       renderer = new THREE.WebGLRenderer({
         antialias: quality.antialias,
@@ -329,8 +354,10 @@ export default function RacingArena({
     renderer.setSize(width, height);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.enabled = quality.shadows;
+    if (quality.shadows) {
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    }
     renderer.autoClear = false;
     host.appendChild(renderer.domElement);
 
@@ -381,11 +408,11 @@ export default function RacingArena({
 
     const cars = createRaceCars(effectiveTrackId);
     const isSim = role !== "guest";
-    const startAt = performance.now() + RACE_COUNTDOWN_MS;
+    const startAt = performance.now() + RACE_PRE_RACE_MS;
     let winner: RaceColor | null = null;
     let predictedPlayer: RaceCarState | null = null;
     let rivalSmoothInit = false;
-    let countdownMs = RACE_COUNTDOWN_MS;
+    let countdownMs = RACE_PRE_RACE_MS;
     let goAt = 0;
     let lastSnapshotAt = 0;
     let cameraWInit = false;
@@ -393,6 +420,7 @@ export default function RacingArena({
     const cameraWPos = new THREE.Vector3();
     const cameraBPos = new THREE.Vector3();
     const cameraDesired = new THREE.Vector3();
+    const cameraLookAt = new THREE.Vector3();
     const cameraAnchor = new THREE.Vector3();
     const cameraDirection = new THREE.Vector3();
     const cameraRaycaster = new THREE.Raycaster();
@@ -420,6 +448,8 @@ export default function RacingArena({
     let animationFrame = 0;
     let lastFrame = performance.now();
     let lastRenderedAt = 0;
+    let fpsFrames = 0;
+    let fpsWindowStart = performance.now();
     let lastMiniAt = 0;
     let lastMiniKey = "";
     let disposed = false;
@@ -444,10 +474,34 @@ export default function RacingArena({
       const chase = (trackMeta.sprint ? 8.2 : 11.6) - (boosting ? 0.85 : 0);
       const height = trackMeta.sprint ? 2.35 : 5.3;
       const lookAhead = trackMeta.sprint ? 6.4 : 7.4;
-      const desiredX = car.x - forwardX * chase;
-      const desiredY = groundY + height;
-      const desiredZ = car.z - forwardZ * chase;
-      cameraDesired.set(desiredX, desiredY, desiredZ);
+      const inIntro = !winner && countdownMs > 0;
+      if (inIntro) {
+        computeIntroOrbitCameraPose({
+          carX: car.x,
+          carZ: car.z,
+          heading: car.heading,
+          groundY,
+          countdownMs,
+          totalPreRaceMs: RACE_PRE_RACE_MS,
+          chaseDist: chase,
+          chaseHeight: height,
+          lookAhead,
+          sprint: Boolean(trackMeta.sprint),
+          outPosition: cameraDesired,
+          outLookAt: cameraLookAt,
+        });
+      } else {
+        cameraDesired.set(
+          car.x - forwardX * chase,
+          groundY + height,
+          car.z - forwardZ * chase,
+        );
+        cameraLookAt.set(
+          car.x + forwardX * lookAhead,
+          groundY + 1.15,
+          car.z + forwardZ * lookAhead,
+        );
+      }
       cameraAnchor.set(car.x, groundY + 1.05, car.z);
       if (checkObstruction) {
         resolveRaceCameraObstruction({
@@ -461,7 +515,7 @@ export default function RacingArena({
       if (!initialized) {
         position.copy(cameraDesired);
       } else {
-        const follow = 1 - Math.exp(-7.5 * dt);
+        const follow = 1 - Math.exp(-(inIntro ? 12 : 7.5) * dt);
         position.x += (cameraDesired.x - position.x) * follow;
         position.y += (cameraDesired.y - position.y) * follow;
         position.z += (cameraDesired.z - position.z) * follow;
@@ -476,11 +530,7 @@ export default function RacingArena({
       const jx = totalShake > 0.005 ? (Math.random() - 0.5) * totalShake : 0;
       const jy = totalShake > 0.005 ? (Math.random() - 0.5) * totalShake * 0.7 : 0;
       camera.position.set(position.x + jx, position.y + jy, position.z);
-      camera.lookAt(
-        car.x + forwardX * lookAhead,
-        groundY + 1.15,
-        car.z + forwardZ * lookAhead,
-      );
+      camera.lookAt(cameraLookAt);
       return true;
     }
 
@@ -490,6 +540,13 @@ export default function RacingArena({
       const now = performance.now();
       if (!shouldRenderFrame(lastRenderedAt, quality, now)) return;
       lastRenderedAt = now;
+      fpsFrames += 1;
+      const fpsElapsed = now - fpsWindowStart;
+      if (fpsElapsed >= 500) {
+        setFps(Math.round((fpsFrames * 1000) / fpsElapsed));
+        fpsFrames = 0;
+        fpsWindowStart = now;
+      }
       const rawDt = Math.max(0.001, (now - lastFrame) / 1000);
       const dt = Math.min(0.05, rawDt);
       const cameraDt = Math.min(0.1, rawDt);
@@ -517,7 +574,6 @@ export default function RacingArena({
           let maxWallHit = 0;
           let maxWallHitW = 0;
           let maxWallHitB = 0;
-          let maxCarBump = 0;
           while (remaining > 1e-6) {
             const slice = Math.min(remaining, 1 / 120);
             const hitW = stepRaceCar(
@@ -539,16 +595,13 @@ export default function RacingArena({
               { accelMul: carSpecB.accelMul, steerMul: carSpecB.steerMul },
               effectiveTargetLaps,
             );
-            const bump = resolveCarCollision(cars.w, cars.b);
             const localWallHit = mode === "split" ? Math.max(hitW, hitB) : playerColor === "w" ? hitW : hitB;
             if (localWallHit > maxWallHit) maxWallHit = localWallHit;
             if (hitW > maxWallHitW) maxWallHitW = hitW;
             if (hitB > maxWallHitB) maxWallHitB = hitB;
-            if (bump > maxCarBump) maxCarBump = bump;
             remaining -= slice;
           }
           if (maxWallHit > 0.15) playRaceWallScrape(maxWallHit);
-          if (maxCarBump > 0.15) playRaceCarBump(maxCarBump);
           if (maxWallHitW > 0.14) {
             vfx.spawnSparks(cars.w.x, carYW, cars.w.z, maxWallHitW);
             cameraWShake = Math.max(cameraWShake, maxWallHitW * 0.42);
@@ -556,16 +609,6 @@ export default function RacingArena({
           if (maxWallHitB > 0.14) {
             vfx.spawnSparks(cars.b.x, carYB, cars.b.z, maxWallHitB);
             cameraBShake = Math.max(cameraBShake, maxWallHitB * 0.42);
-          }
-          if (maxCarBump > 0.14) {
-            vfx.spawnSparks(
-              (cars.w.x + cars.b.x) * 0.5,
-              (carYW + carYB) * 0.5,
-              (cars.w.z + cars.b.z) * 0.5,
-              maxCarBump,
-            );
-            cameraWShake = Math.max(cameraWShake, maxCarBump * 0.48);
-            cameraBShake = Math.max(cameraBShake, maxCarBump * 0.48);
           }
           const pickupsActiveBefore = nitroField.pickups.map(
             (pickup) => pickup.respawnAt <= now,
@@ -993,6 +1036,7 @@ export default function RacingArena({
         camera: THREE.PerspectiveCamera,
         mesh: THREE.Group,
       ): boolean => {
+        if (countdownMs > 0) return false;
         const near = Math.hypot(
           camera.position.x - mesh.position.x,
           camera.position.z - mesh.position.z,
@@ -1045,10 +1089,12 @@ export default function RacingArena({
       // Trigger countdown beeps, GO tone, lap chimes, finish fanfare & engine synth
       if (!winner) {
         if (countdownMs > 0) {
-          const sec = Math.ceil(countdownMs / 1000);
-          if ((sec === 3 || sec === 2 || sec === 1) && sec < lastCountdownTick) {
-            lastCountdownTick = sec;
-            playRaceCountdown(sec);
+          if (countdownMs <= RACE_COUNTDOWN_MS) {
+            const sec = Math.ceil(countdownMs / 1000);
+            if ((sec === 3 || sec === 2 || sec === 1) && sec < lastCountdownTick) {
+              lastCountdownTick = sec;
+              playRaceCountdown(sec);
+            }
           }
         } else if (!goSoundPlayed) {
           goSoundPlayed = true;
@@ -1231,9 +1277,20 @@ export default function RacingArena({
     };
     const observer = new ResizeObserver(resize);
     observer.observe(host);
+    const unsubscribeResolution = subscribeResolutionPreset((nextPreset) => {
+      const nextQuality = getRenderQuality(1.5, nextPreset);
+      quality = nextQuality;
+      renderer.setPixelRatio(nextQuality.pixelRatio);
+      renderer.setSize(viewport.w, viewport.h);
+      if (renderer.shadowMap.enabled !== nextQuality.shadows) {
+        renderer.shadowMap.enabled = nextQuality.shadows;
+        renderer.shadowMap.needsUpdate = true;
+      }
+    });
 
     return () => {
       disposed = true;
+      unsubscribeResolution();
       cancelGlbW();
       cancelGlbB();
       engineAudio.dispose();
@@ -1357,6 +1414,14 @@ export default function RacingArena({
         )}
       </div>
 
+      <RaceTelemetryBadge
+        fps={fps}
+        pingMs={online?.pingMs ?? null}
+        online={Boolean(online)}
+        resolution={resolution}
+        className="absolute right-4 top-4 z-20"
+      />
+
       {(() => {
         const showPhoneQr =
           Boolean(phone?.qr) &&
@@ -1473,7 +1538,17 @@ export default function RacingArena({
         );
       })()}
 
-      {hud.countdownMs > 0 && !hud.winner && (
+      {hud.countdownMs > RACE_COUNTDOWN_MS && !hud.winner && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-28 z-30 flex justify-center">
+          <div className="rounded-full border border-cyan-300/25 bg-black/60 px-5 py-2 text-center backdrop-blur-md">
+            <div className="font-mono text-[10px] uppercase tracking-[0.35em] text-cyan-200/90">
+              Starting grid · {trackMeta.name}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {hud.countdownMs > 0 && hud.countdownMs <= RACE_COUNTDOWN_MS && !hud.winner && (
         <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center">
           <div className="text-center">
             <div className="text-[10px] uppercase tracking-[0.5em] text-cyan-300/70">

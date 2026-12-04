@@ -63,7 +63,7 @@ export async function loadNormalizedCarGlb(
   box.getSize(size);
   box.getCenter(center);
 
-  const desiredLength = targetLength ?? spec.targetLength ?? 3.7;
+  const desiredLength = targetLength ?? spec.targetLength ?? 3.4;
   const longestHorizontal = Math.max(size.z, size.x, 1e-4);
   const scale = desiredLength / longestHorizontal;
 
@@ -126,7 +126,7 @@ export function upgradeCarMeshWithGlb(
   if (!spec.modelUrl) return () => {};
 
   let cancelled = false;
-  loadNormalizedCarGlb(spec, spec.targetLength ?? 3.7)
+  loadNormalizedCarGlb(spec, spec.targetLength ?? 3.4)
     .then((glbModel) => {
       if (cancelled || !glbModel) return;
       // Hide procedural fallback meshes without disposing shared/untracked refs
@@ -134,6 +134,7 @@ export function upgradeCarMeshWithGlb(
       for (const child of [...carGroup.children]) {
         child.visible = false;
       }
+      carGroup.scale.setScalar(1);
       carGroup.userData.wheels = [];
       carGroup.add(glbModel);
     })

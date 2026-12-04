@@ -21,6 +21,7 @@ type RaceJoinRoomProps = {
   phase: MultiplayerPhase;
   error: string | null;
   onJoinTwoPlayer: (code: string, name: string) => void;
+  onJoinSixOnline?: (code: string, name: string) => void;
   onBack: () => void;
 };
 
@@ -38,6 +39,7 @@ export default function RaceJoinRoom({
   phase,
   error,
   onJoinTwoPlayer,
+  onJoinSixOnline,
   onBack,
 }: RaceJoinRoomProps) {
   const [name, setName] = useState(defaultName);
@@ -121,6 +123,10 @@ export default function RaceJoinRoom({
       return;
     }
     playUiClick();
+    if (onJoinSixOnline) {
+      onJoinSixOnline(code, name);
+      return;
+    }
     if (wheelUrl) window.location.assign(wheelUrl);
   }
 
@@ -203,20 +209,18 @@ export default function RaceJoinRoom({
           </div>
 
           <div className="mt-5 grid gap-3 sm:grid-cols-[1fr_auto]">
-            {kind === "two" && (
-              <label className="block">
-                <span className="mb-1.5 block font-mono text-[9px] uppercase tracking-[0.2em] text-white/40">
-                  Your name
-                </span>
-                <input
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  maxLength={24}
-                  placeholder="Player"
-                  className="h-12 w-full rounded-xl border border-white/15 bg-black/40 px-3 text-sm text-white outline-none placeholder:text-white/25 focus:border-cyan-300/60"
-                />
-              </label>
-            )}
+            <label className="block">
+              <span className="mb-1.5 block font-mono text-[9px] uppercase tracking-[0.2em] text-white/40">
+                Your name
+              </span>
+              <input
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                maxLength={24}
+                placeholder="Player"
+                className="h-12 w-full rounded-xl border border-white/15 bg-black/40 px-3 text-sm text-white outline-none placeholder:text-white/25 focus:border-cyan-300/60"
+              />
+            </label>
 
             <label className="block">
               <span className="mb-1.5 block font-mono text-[9px] uppercase tracking-[0.2em] text-white/40">
@@ -251,8 +255,23 @@ export default function RaceJoinRoom({
                 : connected
                   ? "Connected"
                   : "Join 2-player room"
-              : "Open 6-player wheel"}
+              : onJoinSixOnline
+                ? "Join 6-player online room"
+                : "Open 6-player wheel"}
           </Button>
+
+          {kind === "six" && onJoinSixOnline && wheelUrl && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                playUiClick();
+                window.location.assign(wheelUrl);
+              }}
+              className="mt-2.5 h-11 w-full rounded-xl font-mono text-[10px] uppercase tracking-[0.14em]"
+            >
+              Or open phone wheel controller (local party)
+            </Button>
+          )}
 
           {code && !valid && (
             <p className="mt-3 text-center font-mono text-[10px] uppercase tracking-[0.14em] text-amber-300">

@@ -46,10 +46,11 @@ describe("racingCarMesh3D", () => {
 
       const bounds = new THREE.Box3().setFromObject(car);
       expect(bounds.min.y).toBeGreaterThanOrEqual(-0.02);
-      expect(bounds.max.x - bounds.min.x).toBeGreaterThan(1.7);
-      expect(bounds.max.z - bounds.min.z).toBeGreaterThan(2.9);
+      expect(bounds.max.x - bounds.min.x).toBeGreaterThan(1.55);
+      expect(bounds.max.z - bounds.min.z).toBeGreaterThan(2.65);
       expect(bounds.max.y).toBeLessThan(1.35);
     }
+    expect(RACE_CARS["kraz-250"].modelYawOffset).toBe(0);
   }, 30_000);
 
   it("applies rival paint and a distinct livery when tinted", () => {

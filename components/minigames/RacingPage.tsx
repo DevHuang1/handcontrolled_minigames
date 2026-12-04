@@ -10,7 +10,7 @@ import RaceConsoleFrame from "@/components/minigames/RaceConsoleFrame";
 import RaceJoinRoom from "@/components/minigames/RaceJoinRoom";
 import MapShowroom3D from "@/components/minigames/MapShowroom3D";
 import RacingArena from "@/components/minigames/RacingArena";
-import SixRacePage from "@/components/minigames/SixRacePage";
+import SixRacePage, { type SixRoomMode } from "@/components/minigames/SixRacePage";
 import { storedMultiplayerName, useMultiplayer } from "@/hooks/useMultiplayer";
 import { useLocalRaceRelay } from "@/hooks/useLocalRaceRelay";
 import {
@@ -27,6 +27,18 @@ import {
   type RaceEnvId,
 } from "@/lib/racingEnvironments";
 import { preloadTrackMap } from "@/lib/racingMapGlb";
+import {
+  GYRO_SENSITIVITY_MAX,
+  GYRO_SENSITIVITY_MIN,
+  RESOLUTION_PRESETS,
+  getGyroSensitivity,
+  getResolutionPreset,
+  setGyroSensitivity,
+  setResolutionPreset,
+  subscribeGyroSensitivity,
+  subscribeResolutionPreset,
+  type ResolutionPreset,
+} from "@/lib/racingSettings";
 import {
   DEFAULT_RACE_TRACK,
   RACE_LAPS,
@@ -93,8 +105,8 @@ const RACE_MODE_TILES = [
   {
     id: "six",
     title: "Six-Player Grid",
-    tag: "Party",
-    description: "Six phones, six views. Empty seats race as AI.",
+    tag: "6P Online / Party",
+    description: "Online 6-player room or local 6-way party screen. Empty seats race as AI.",
     icon: "🏁",
     accent: "#34d399",
   },
@@ -414,6 +426,13 @@ function TrackAndEnvPicker({
   const currentTrack = RACE_TRACKS[trackId];
   const importedWorld = Boolean(currentTrack.envId && currentTrack.mapUrl);
   const [mapGalleryOpen, setMapGalleryOpen] = useState(false);
+  const [resolution, setResolution] = useState<ResolutionPreset>(() =>
+    getResolutionPreset(),
+  );
+  const [gyroSens, setGyroSens] = useState<number>(() => getGyroSensitivity());
+
+  useEffect(() => subscribeResolutionPreset(setResolution), []);
+  useEffect(() => subscribeGyroSensitivity(setGyroSens), []);
   const orderedTracks = [...RACE_TRACK_LIST].sort(
     (a, b) => Number(Boolean(b.mapUrl)) - Number(Boolean(a.mapUrl)),
   );
@@ -715,6 +734,68 @@ function TrackAndEnvPicker({
         )}
       </div>
 
+      <div className="grid gap-3 lg:grid-cols-2">
+        <div className="rounded-xl border border-white/10 bg-black/25 p-3">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="font-mono text-[10px] uppercase tracking-[0.24em] text-white/55">
+              Resolution
+            </span>
+            <span className="font-mono text-[10px] text-white/40">
+              {RESOLUTION_PRESETS.find((p) => p.id === resolution)?.detail ?? "Auto"}
+            </span>
+          </div>
+          <div className="grid grid-cols-5 gap-1.5">
+            {RESOLUTION_PRESETS.map((preset) => {
+              const active = preset.id === resolution;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => {
+                    playUiClick();
+                    setResolutionPreset(preset.id);
+                  }}
+                  className={`rounded-lg border px-2 py-2 text-center font-mono text-[10px] font-bold transition ${
+                    active
+                      ? "border-cyan-300/70 bg-cyan-400/15 text-cyan-200"
+                      : "border-white/12 bg-white/[0.03] text-white/65 hover:border-white/25 hover:bg-white/[0.06]"
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-white/10 bg-black/25 p-3">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="font-mono text-[10px] uppercase tracking-[0.24em] text-white/55">
+              Gyro Sensitivity
+            </span>
+            <span className="font-mono text-xs font-bold tabular-nums text-cyan-200">
+              {gyroSens.toFixed(1)}×
+            </span>
+          </div>
+          <div className="flex items-center gap-3 pt-1">
+            <span className="font-mono text-[9px] text-white/40">Gentle</span>
+            <input
+              type="range"
+              min={GYRO_SENSITIVITY_MIN}
+              max={GYRO_SENSITIVITY_MAX}
+              step={0.1}
+              value={gyroSens}
+              onChange={(event) => {
+                setGyroSensitivity(Number(event.target.value));
+              }}
+              aria-label="Gyro steering sensitivity"
+              className="h-1.5 flex-1 cursor-pointer accent-cyan-400"
+            />
+            <span className="font-mono text-[9px] text-white/40">Sharp</span>
+          </div>
+        </div>
+      </div>
+
       {mapGalleryOpen && (
         <MapShowroom3D
           trackId={trackId}
@@ -759,6 +840,9 @@ export default function RacingPage({
   const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(
     initialInviteCode,
   );
+  const [sixInitialMode, setSixInitialMode] = useState<SixRoomMode>("online-host");
+  const [sixOnlineCode, setSixOnlineCode] = useState<string | null>(null);
+  const [sixPlayerName, setSixPlayerName] = useState<string>("");
   const [defaultName] = useState(() => storedMultiplayerName());
   const [snapshot, setSnapshot] = useState<RaceSnapshot | null>(null);
   const [hostOrigin, setHostOrigin] = useState<string | null>(null);
@@ -1481,7 +1565,30 @@ export default function RacingPage({
     setScreen("online");
   }
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const sixCode = new URLSearchParams(window.location.search).get("six");
+    if (!sixCode) return;
+    const frame = window.requestAnimationFrame(() => {
+      setSixInitialMode("online-join");
+      setSixOnlineCode(sixCode.trim().toUpperCase());
+      setScreen("six");
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
   function startSix(): void {
+    setSixInitialMode("online-host");
+    setSixOnlineCode(null);
+    setScreen("six");
+  }
+
+  function joinSixOnlineRoom(code: string, name: string): void {
+    setSixInitialMode("online-join");
+    setSixOnlineCode(code);
+    setSixPlayerName(name);
+    setPendingInviteCode(null);
+    onInviteCodeConsumed?.();
     setScreen("six");
   }
 
@@ -1665,6 +1772,7 @@ export default function RacingPage({
         phase={phase}
         error={multiplayerError}
         onJoinTwoPlayer={joinOnlineRoom}
+        onJoinSixOnline={joinSixOnlineRoom}
         onBack={backFromJoin}
       />
     );
@@ -1848,6 +1956,7 @@ export default function RacingPage({
         online={{
           roomCode,
           connected: peerConnected,
+          pingMs: online.pingMs,
           onLeave: handleExit,
         }}
         phone={{
@@ -2300,9 +2409,13 @@ export default function RacingPage({
     return (
       <>
         <SixRacePage
+          key={`${sixInitialMode}-${sixOnlineCode ?? "host"}`}
           trackId={selectedTrack}
           envId={selectedEnv}
           targetLaps={raceLaps}
+          initialMode={sixInitialMode}
+          initialOnlineCode={sixOnlineCode}
+          initialPlayerName={sixPlayerName || defaultName}
           onOpenMapGallery={() => setMapGalleryOpen(true)}
           onExit={() => setScreen("menu")}
         />

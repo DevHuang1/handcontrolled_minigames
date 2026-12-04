@@ -934,6 +934,7 @@ export function createRaceCarMesh(
     }
   });
 
+  group.scale.setScalar(0.92);
   group.userData.paintMaterial = materials.paint;
   group.userData.wheels = wheels;
   return group;

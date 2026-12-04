@@ -136,7 +136,9 @@ export const RACE_TRACK_HALF_WIDTH = 28;
 export const RACE_CAR_HALF_WIDTH = 0.78;
 export const RACE_WALL_LIMIT = RACE_TRACK_HALF_WIDTH - RACE_CAR_HALF_WIDTH;
 export const RACE_START_ANGLE = -0.26;
+export const RACE_INTRO_MS = 3200;
 export const RACE_COUNTDOWN_MS = 3200;
+export const RACE_PRE_RACE_MS = RACE_INTRO_MS + RACE_COUNTDOWN_MS;
 export const RACE_CAR_LENGTH = 2.3;
 export const RACE_CAR_GAP = 2.6;
 
@@ -1098,27 +1100,17 @@ export function stepRaceCar(
   return wallHit;
 }
 
+/**
+ * Cars pass through each other (ghosted) rather than colliding or slowing
+ * each other down. Kept as a no-op export for API compatibility.
+ */
 export function resolveCarCollision(
   a: RaceCarState,
   b: RaceCarState,
 ): number {
-  const dx = b.x - a.x;
-  const dz = b.z - a.z;
-  const distance = Math.hypot(dx, dz);
-  const minimum = RACE_CAR_LENGTH * 1.05;
-  if (distance >= minimum) return 0;
-  const nx = distance > 1e-6 ? dx / distance : 1;
-  const nz = distance > 1e-6 ? dz / distance : 0;
-  const push = (minimum - distance) * 0.5;
-  a.x -= nx * push;
-  a.z -= nz * push;
-  b.x += nx * push;
-  b.z += nz * push;
-  const average = (a.speed + b.speed) * 0.5;
-  const impact = clamp(average / RACE_MAX_SPEED, 0.2, 1);
-  a.speed = Math.min(a.speed, average * 0.82);
-  b.speed = Math.min(b.speed, average * 0.82);
-  return impact;
+  void a;
+  void b;
+  return 0;
 }
 
 export function aiRaceControl(

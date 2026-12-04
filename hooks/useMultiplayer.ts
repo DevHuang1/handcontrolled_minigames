@@ -51,7 +51,7 @@ type Session = {
 const TOKEN_PREFIX = "sentio-mp-token:";
 const NAME_KEY = "sentio-mp-name";
 const EMOTION_THROTTLE_MS = 1200;
-const HEARTBEAT_INTERVAL_MS = 25000;
+const HEARTBEAT_INTERVAL_MS = 4000;
 const INITIAL_CONNECT_RETRY_DELAYS_MS = [1200, 2400, 4000] as const;
 
 function describeServerHost(wsUrl: string): string {
@@ -117,6 +117,7 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
     scores: Record<string, number> | null;
   } | null>(null);
   const [mediaState, setMediaState] = useState<string>("idle");
+  const [pingMs, setPingMs] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [fen, setFen] = useState<string | null>(null);
 
@@ -147,6 +148,7 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
   const initialConnectAttemptsRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
   const heartbeatTimerRef = useRef<number | null>(null);
+  const pingSentAtRef = useRef<number | null>(null);
 
   const connectRef = useRef<(hello: HelloMessage) => void>(() => {});
   const handleMessageRef = useRef<(message: MultiplayerServerMessage) => void>(
@@ -451,8 +453,14 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
           setError(message.message);
           setPhase("error");
           break;
-        case "pong":
+        case "pong": {
+          if (pingSentAtRef.current !== null) {
+            const rtt = Math.max(1, Math.round(performance.now() - pingSentAtRef.current));
+            pingSentAtRef.current = null;
+            setPingMs((prev) => (prev === null ? rtt : Math.round(prev * 0.65 + rtt * 0.35)));
+          }
           break;
+        }
       }
     },
     [closePeer, ensurePeer, handleSignal],
@@ -546,16 +554,19 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
       ws.onopen = () => {
         initialConnectAttemptsRef.current = 0;
         ws.send(JSON.stringify(hello));
-        clearHeartbeat();
-        heartbeatTimerRef.current = window.setInterval(() => {
+        const sendPing = () => {
           if (wsRef.current === ws && ws.readyState === 1) {
             try {
+              pingSentAtRef.current = performance.now();
               ws.send(JSON.stringify({ type: "ping" }));
             } catch {
               // Ignore transient send errors; onclose handles recovery.
             }
           }
-        }, HEARTBEAT_INTERVAL_MS);
+        };
+        sendPing();
+        clearHeartbeat();
+        heartbeatTimerRef.current = window.setInterval(sendPing, HEARTBEAT_INTERVAL_MS);
       };
       ws.onmessage = (event) => {
         const raw = typeof event.data === "string" ? event.data : "";
@@ -705,6 +716,8 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
     setPeerName(null);
     setPeerConnected(false);
     setPeerEmotion(null);
+    pingSentAtRef.current = null;
+    setPingMs(null);
     setError(null);
     setFen(null);
     setMediaState("idle");
@@ -839,6 +852,7 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
     remoteStream,
     peerEmotion,
     mediaState,
+    pingMs,
     error,
     fen,
     createRoom,
