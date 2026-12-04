@@ -810,7 +810,7 @@ export default function RacingPage({
       scale: track.mapScale ?? 1,
       offsetX: track.mapOffsetX ?? 0,
       offsetZ: track.mapOffsetZ ?? 0,
-    });
+    }, selectedTrack);
   }, [selectedTrack]);
 
   const setRelayControl = useCallback((color: RaceColor, payload: unknown) => {

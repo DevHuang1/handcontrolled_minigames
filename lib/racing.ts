@@ -1061,15 +1061,29 @@ export function stepRaceCar(
   const completed = car.angle - car.startAngle;
   if (track.sprint) {
     const finishAngle = track.finishAngle ?? Math.PI;
+    const finishSample = sampleTrackAt(finishAngle, trackId);
+    const dx = car.x - finishSample.x;
+    const dz = car.z - finishSample.z;
+    const along = dx * finishSample.tx + dz * finishSample.tz;
+    const lateral = dx * finishSample.nx + dz * finishSample.nz;
     const raceSpan = Math.max(0.0001, finishAngle - car.startAngle);
-    car.laps = car.angle >= finishAngle ? 1 : 0;
+    car.laps = 0;
     car.progress = clamp(completed / raceSpan, 0, 0.9999);
-    if (car.angle >= finishAngle) {
+
+    // A sprint is won by physically crossing the finish line, not by a
+    // projected angle that can run ahead when a car cuts the final corner.
+    if (
+      along >= 0 &&
+      along <= track.halfWidth + 8 &&
+      Math.abs(lateral) <= track.halfWidth + 3
+    ) {
       car.angle = finishAngle;
       car.laps = 1;
       car.progress = 1;
       car.finished = true;
       car.finishAt = car.finishAt ?? performance.now();
+    } else if (car.angle > finishAngle) {
+      car.angle = finishAngle;
     }
     return wallHit;
   }

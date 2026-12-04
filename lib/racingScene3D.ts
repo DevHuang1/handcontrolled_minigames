@@ -2169,7 +2169,7 @@ export function buildRacingWorld({
       scale: trackMeta.mapScale ?? 1,
       offsetX: trackMeta.mapOffsetX ?? 0,
       offsetZ: trackMeta.mapOffsetZ ?? 0,
-    })
+    }, trackMeta.id)
       ?.then((root) => {
         if (disposed) return;
         mapRoot = root;

@@ -19,6 +19,7 @@ import {
   playRaceWallScrape,
 } from "@/lib/audio";
 import { buildRacingWorld } from "@/lib/racingScene3D";
+import { getTrackRoadHeightAt } from "@/lib/racingMapGlb";
 import { createRaceNitroPickupField } from "@/lib/racingNitro3D";
 import { upgradeCarMeshWithGlb } from "@/lib/racingCarGlb";
 import {
@@ -378,6 +379,9 @@ export default function RacingArena({
     let cameraBInit = false;
     const cameraWPos = new THREE.Vector3();
     const cameraBPos = new THREE.Vector3();
+    let carYW = 0;
+    let carYB = 0;
+    let carYInit = false;
     const engineAudio = createRaceEngineAudio();
     let lastCountdownTick = 4;
     let goSoundPlayed = false;
@@ -398,17 +402,18 @@ export default function RacingArena({
       position: THREE.Vector3,
       initialized: boolean,
       dt: number,
+      groundY: number,
     ): boolean {
       const forwardX = Math.sin(car.heading);
       const forwardZ = Math.cos(car.heading);
       // Imported city sprints put low rail bridges across the road, so keep the
       // chase camera below the deck. The old 4.4-height camera sat exactly in
       // the trusses and let them eat the whole screen.
-      const chase = trackMeta.sprint ? 8.6 : 11.6;
-      const height = trackMeta.sprint ? 3.0 : 5.3;
+      const chase = trackMeta.sprint ? 8.2 : 11.6;
+      const height = trackMeta.sprint ? 2.35 : 5.3;
       const lookAhead = trackMeta.sprint ? 6.4 : 7.4;
       const desiredX = car.x - forwardX * chase;
-      const desiredY = height;
+      const desiredY = groundY + height;
       const desiredZ = car.z - forwardZ * chase;
       if (!initialized) {
         position.set(desiredX, desiredY, desiredZ);
@@ -421,7 +426,7 @@ export default function RacingArena({
       camera.position.copy(position);
       camera.lookAt(
         car.x + forwardX * lookAhead,
-        1.15,
+        groundY + 1.15,
         car.z + forwardZ * lookAhead,
       );
       return true;
@@ -675,13 +680,29 @@ export default function RacingArena({
       }
       nitroField.update(now);
 
+      const targetYW = getTrackRoadHeightAt(effectiveTrackId, cars.w.angle);
+      const targetYB = getTrackRoadHeightAt(effectiveTrackId, cars.b.angle);
+      if (!carYInit) {
+        carYW = targetYW;
+        carYB = targetYB;
+        carYInit = true;
+      } else {
+        const followY = 1 - Math.exp(-14 * dt);
+        carYW += (targetYW - carYW) * followY;
+        carYB += (targetYB - carYB) * followY;
+      }
+      nitroField.setGroundHeight((angle) =>
+        getTrackRoadHeightAt(effectiveTrackId, angle),
+      );
+
       for (const color of ["w", "b"] as const) {
         const car = cars[color];
         const mesh = carMeshes[color];
+        const carY = color === "w" ? carYW : carYB;
         const previousHeading = mesh.rotation.y;
         const yawRate =
           angleDelta(previousHeading, car.heading) / Math.max(dt, 1e-4);
-        mesh.position.set(car.x, 0.05, car.z);
+        mesh.position.set(car.x, carY + 0.05, car.z);
         mesh.rotation.y = car.heading;
         animateWheels(mesh, car.speed, dt, yawRate);
       }
@@ -729,6 +750,7 @@ export default function RacingArena({
           cameraWPos,
           cameraWInit,
           cameraDt,
+          carYW,
         );
         cameraBInit = updateCamera(
           cameraB,
@@ -736,6 +758,7 @@ export default function RacingArena({
           cameraBPos,
           cameraBInit,
           cameraDt,
+          carYB,
         );
       } else {
         const car = cars[targetColor];
@@ -746,6 +769,7 @@ export default function RacingArena({
           cameraWPos,
           cameraWInit,
           cameraDt,
+          targetColor === "w" ? carYW : carYB,
         );
       }
 
@@ -913,6 +937,8 @@ export default function RacingArena({
             active: pickup.respawnAt <= at,
           }));
         },
+        getRoadHeight: (angle: number) =>
+          getTrackRoadHeightAt(effectiveTrackId, angle),
         setCar: (
           color: RaceColor,
           next: Partial<RaceCarState>,

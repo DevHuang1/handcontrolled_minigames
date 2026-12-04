@@ -65,6 +65,145 @@ function trackDistanceSq(trackId: RaceTrackId, x: number, z: number): number {
   return best;
 }
 
+export type TrackRoadHeightProfile = {
+  startAngle: number;
+  finishAngle: number;
+  heights: number[];
+};
+
+const ROAD_PROFILE_SAMPLES = 160;
+const ROAD_MATERIAL_PATTERN = /road|asphalt|curb/i;
+const roadHeightProfiles = new Map<RaceTrackId, TrackRoadHeightProfile>();
+
+function meshMaterialName(mesh: THREE.Mesh): string {
+  if (Array.isArray(mesh.material)) {
+    return mesh.material.map((material) => material.name).join(" ");
+  }
+  return mesh.material?.name ?? "";
+}
+
+/**
+ * Imported street circuits contain real elevation changes: the NFS maps have
+ * sunken roads, ramps, and overhead bridges. Cars used to stay at y=0.05, so
+ * they rendered underneath the map surface on Cornerstone and inside the
+ * Chicago bridge trusses. Bake a height profile along the route once, then use
+ * it to keep the car, camera, and pickups on the visible road.
+ */
+function sampleRoadHeightProfile(
+  root: THREE.Object3D,
+  trackId: RaceTrackId,
+): TrackRoadHeightProfile | null {
+  const track = RACE_TRACKS[trackId];
+  if (!track?.sprint) return null;
+  const startAngle = track.startAngle ?? 0;
+  const finishAngle = track.finishAngle ?? Math.PI;
+  if (!(finishAngle > startAngle)) return null;
+
+  const meshes: THREE.Mesh[] = [];
+  root.updateMatrixWorld(true);
+  root.traverse((object) => {
+    if (object instanceof THREE.Mesh) meshes.push(object);
+  });
+  if (!meshes.length) return null;
+
+  const hasNamedRoadMaterials = meshes.some((mesh) =>
+    ROAD_MATERIAL_PATTERN.test(meshMaterialName(mesh)),
+  );
+  const raycaster = new THREE.Raycaster();
+  raycaster.far = 1000;
+  const origin = new THREE.Vector3();
+  const down = new THREE.Vector3(0, -1, 0);
+  const samples: (number | null)[] = [];
+  let previous: number | null = null;
+
+  for (let index = 0; index < ROAD_PROFILE_SAMPLES; index += 1) {
+    const fraction = index / (ROAD_PROFILE_SAMPLES - 1);
+    const angle = startAngle + (finishAngle - startAngle) * fraction;
+    const center = trackCenter(angle, trackId);
+    origin.set(center.x, 500, center.z);
+    raycaster.set(origin, down);
+    const hits = raycaster.intersectObjects(meshes, false);
+    let height: number | null = null;
+
+    if (hits.length) {
+      if (hasNamedRoadMaterials) {
+        const roadHits = hits.filter((hit) =>
+          ROAD_MATERIAL_PATTERN.test(
+            meshMaterialName(hit.object as THREE.Mesh),
+          ),
+        );
+        if (roadHits.length) {
+          if (previous === null) {
+            height = Math.max(...roadHits.map((hit) => hit.point.y));
+          } else {
+            // Follow the road layer we were already driving on instead of
+            // snapping to a crossing overpass or an unrelated lower street.
+            let best = roadHits[0].point.y;
+            let bestDistance = Math.abs(best - previous);
+            for (const hit of roadHits) {
+              const distance = Math.abs(hit.point.y - previous);
+              if (distance < bestDistance) {
+                best = hit.point.y;
+                bestDistance = distance;
+              }
+            }
+            height = best;
+          }
+        }
+      }
+      if (height === null) {
+        // Chicago and London use generic m3g materials, so the road is the
+        // lowest surface and bridges/overpasses sit above it.
+        height = hits[hits.length - 1].point.y;
+      }
+    }
+
+    samples.push(height);
+    if (height !== null) previous = height;
+  }
+
+  const firstKnown = samples.find((height) => height !== null);
+  if (firstKnown === undefined || firstKnown === null) return null;
+  let last = firstKnown;
+  const heights = samples.map((height) => {
+    if (height !== null) last = height;
+    return last;
+  });
+  return { startAngle, finishAngle, heights };
+}
+
+function ensureRoadHeightProfile(
+  root: THREE.Object3D,
+  trackId: RaceTrackId,
+): void {
+  if (roadHeightProfiles.has(trackId)) return;
+  const profile = sampleRoadHeightProfile(root, trackId);
+  if (profile) roadHeightProfiles.set(trackId, profile);
+}
+
+/** Road surface height at a car's progress angle. Zero until the map loads. */
+export function getTrackRoadHeightAt(
+  trackId: RaceTrackId,
+  angle: number,
+): number {
+  const profile = roadHeightProfiles.get(trackId);
+  if (!profile) return 0;
+  const span = profile.finishAngle - profile.startAngle;
+  if (!(span > 0)) return 0;
+  const fraction = Math.max(
+    0,
+    Math.min(1, (angle - profile.startAngle) / span),
+  );
+  const scaled = fraction * (profile.heights.length - 1);
+  const index = Math.floor(scaled);
+  const next = Math.min(profile.heights.length - 1, index + 1);
+  const blend = scaled - index;
+  return (
+    profile.heights[index] +
+    (profile.heights[next] - profile.heights[index]) * blend
+  );
+}
+
 /**
  * Imported NFS maps have their own roads and grandstands. Our generated
  * circuit is the physics surface, so clear tall scenery that would otherwise
@@ -285,6 +424,7 @@ export type TrackMapTransform = {
 export function loadTrackMap(
   url: string,
   transform: TrackMapTransform,
+  trackId?: RaceTrackId,
 ): Promise<THREE.Group> | null {
   if (typeof window === "undefined" || typeof document === "undefined") {
     return null;
@@ -296,7 +436,12 @@ export function loadTrackMap(
     Math.round(transform.offsetZ * 100) / 100,
   ].join("|");
   const cached = trackMapCache.get(key);
-  if (cached) return cached.then((template) => template.clone(true));
+  if (cached) {
+    return cached.then((template) => {
+      if (trackId) ensureRoadHeightProfile(template, trackId);
+      return template.clone(true);
+    });
+  }
 
   const promise = loadRawMap(url).then((raw) => {
     const model = raw.clone(true);
@@ -306,6 +451,7 @@ export function loadTrackMap(
     inner.position.set(transform.offsetX, 0, transform.offsetZ);
     inner.updateMatrixWorld(true);
     const merged = mergeMapMeshes(inner);
+    if (trackId) ensureRoadHeightProfile(merged, trackId);
     merged.userData.isRaceMap = true;
     merged.userData.mapUrl = url;
     return merged;
@@ -322,8 +468,9 @@ export function loadTrackMap(
 export function preloadTrackMap(
   url: string,
   transform: TrackMapTransform,
+  trackId?: RaceTrackId,
 ): void {
-  loadTrackMap(url, transform)?.catch(() => {
+  loadTrackMap(url, transform, trackId)?.catch(() => {
     // Keep the generated fallback surface if the imported map fails.
   });
 }

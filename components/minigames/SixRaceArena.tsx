@@ -9,6 +9,7 @@ import NitroHud from "@/components/minigames/NitroHud";
 import RaceMiniMap from "@/components/minigames/RaceMiniMap";
 import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
 import { buildRacingWorld } from "@/lib/racingScene3D";
+import { getTrackRoadHeightAt } from "@/lib/racingMapGlb";
 import { createRaceNitroPickupField } from "@/lib/racingNitro3D";
 import { createRaceCarMesh, type RaceCarWheelRig } from "@/lib/racingCarMesh3D";
 import { upgradeCarMeshWithGlb } from "@/lib/racingCarGlb";
@@ -210,6 +211,8 @@ export default function SixRaceArena({
     const cancelGlb = meshes.map((mesh, seat) =>
       upgradeCarMeshWithGlb(mesh, entrants[seat].carId),
     );
+    const carHeights = entrants.map(() => 0);
+    let carYInit = false;
 
     const controls = controlsRef.current;
     const startAt = performance.now() + RACE_COUNTDOWN_MS;
@@ -253,16 +256,17 @@ export default function SixRaceArena({
       position: THREE.Vector3,
       initialized: boolean,
       dt: number,
+      groundY: number,
     ): boolean {
       const forwardX = Math.sin(car.heading);
       const forwardZ = Math.cos(car.heading);
       // Match the 1v1 arena: city sprints have low overhead bridges, so the
       // six-player chase camera must stay below the deck as well.
-      const chase = sprint ? 8.6 : 11.6;
-      const height = sprint ? 3.0 : 5.3;
+      const chase = sprint ? 8.2 : 11.6;
+      const height = sprint ? 2.35 : 5.3;
       const lookAhead = sprint ? 6.4 : 7.4;
       const desiredX = car.x - forwardX * chase;
-      const desiredY = height;
+      const desiredY = groundY + height;
       const desiredZ = car.z - forwardZ * chase;
       if (!initialized) {
         position.set(desiredX, desiredY, desiredZ);
@@ -275,7 +279,7 @@ export default function SixRaceArena({
       camera.position.copy(position);
       camera.lookAt(
         car.x + forwardX * lookAhead,
-        1.15,
+        groundY + 1.15,
         car.z + forwardZ * lookAhead,
       );
       return true;
@@ -356,13 +360,31 @@ export default function SixRaceArena({
       nitroField.setActive((pickup) => pickup.respawnAt <= now);
       nitroField.update(now);
 
+      entrants.forEach((entrant, index) => {
+        const targetY = getTrackRoadHeightAt(trackId, entrant.car.angle);
+        if (!carYInit) {
+          carHeights[index] = targetY;
+        } else {
+          const followY = 1 - Math.exp(-14 * dt);
+          carHeights[index] += (targetY - carHeights[index]) * followY;
+        }
+      });
+      carYInit = true;
+      nitroField.setGroundHeight((angle) =>
+        getTrackRoadHeightAt(trackId, angle),
+      );
+
       for (const entrant of entrants) {
         const mesh = meshes[entrant.seat];
         const previousHeading = mesh.rotation.y;
         const yawRate =
           angleDelta(previousHeading, entrant.car.heading) /
           Math.max(dt, 1e-4);
-        mesh.position.set(entrant.car.x, 0.05, entrant.car.z);
+        mesh.position.set(
+          entrant.car.x,
+          carHeights[entrant.seat] + 0.05,
+          entrant.car.z,
+        );
         mesh.rotation.y = entrant.car.heading;
         animateWheels(mesh, entrant.car.speed, dt, yawRate);
       }
@@ -387,6 +409,7 @@ export default function SixRaceArena({
           cameraPositions[seat],
           cameraInit[seat],
           dt,
+          carHeights[seat],
         );
         renderer.setViewport(x, y, cellW, cellH);
         renderer.setScissor(x, y, cellW, cellH);
