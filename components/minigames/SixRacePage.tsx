@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import SixRaceArena from "@/components/minigames/SixRaceArena";
-import { useSixRaceControllers } from "@/hooks/useSixRaceControllers";
+import { useSixLocalRelay } from "@/hooks/useSixLocalRelay";
 import {
   RACE_TRACKS,
   emptyRaceControl,
@@ -27,21 +27,9 @@ type SixRacePageProps = {
   onExit: () => void;
 };
 
-type SeatStatus = {
-  ready: boolean;
-  gyro: boolean;
-  gyroReady: boolean;
-};
-
-const EMPTY_STATUS: SeatStatus = {
-  ready: false,
-  gyro: false,
-  gyroReady: false,
-};
-
 const QR_OPTIONS = {
   margin: 1,
-  width: 280,
+  width: 320,
   errorCorrectionLevel: "M" as const,
   color: { dark: "#05070f", light: "#f8fafc" },
 };
@@ -58,17 +46,11 @@ export default function SixRacePage({
   onExit,
 }: SixRacePageProps) {
   const [hostOrigin, setHostOrigin] = useState("");
-  const [statuses, setStatuses] = useState<SeatStatus[]>(
-    Array.from({ length: SIX_RACE_PLAYER_COUNT }, () => EMPTY_STATUS),
-  );
-  const [qrCodes, setQrCodes] = useState<(string | null)[]>(
-    Array.from({ length: SIX_RACE_PLAYER_COUNT }, () => null),
-  );
+  const [qr, setQr] = useState<string | null>(null);
+  const [qrError, setQrError] = useState<string | null>(null);
   const [started, setStarted] = useState(false);
   const [raceKey, setRaceKey] = useState(0);
-  const [roomError, setRoomError] = useState<string | null>(null);
   const controlsRef = useRef<Record<number, RaceControl>>({});
-  const createdRef = useRef(false);
   const carSpecs = SIX_RACE_CAR_IDS.map((id) => resolveRaceCar(id));
 
   const onInput = useCallback((seat: number, payload: Record<string, unknown>) => {
@@ -77,46 +59,23 @@ export default function SixRacePage({
     controlsRef.current[seat] = { ...control, at: performance.now() };
   }, []);
 
-  const onStatus = useCallback(
-    (seat: number, payload: Record<string, unknown>) => {
-      setStatuses((previous) => {
-        const next = {
-          ready: payload.ready === true,
-          gyro: payload.gyro === true,
-          gyroReady: payload.gyroReady === true,
-        };
-        const current = previous[seat] ?? EMPTY_STATUS;
-        if (
-          current.ready === next.ready &&
-          current.gyro === next.gyro &&
-          current.gyroReady === next.gyroReady
-        ) {
-          return previous;
-        }
-        const copy = [...previous];
-        copy[seat] = next;
-        return copy;
-      });
-    },
-    [],
-  );
+  const onStatus = useCallback(() => {}, []);
 
-  const controllers = useSixRaceControllers({ onInput, onStatus });
-  const controllersRef = useRef(controllers);
-  controllersRef.current = controllers;
-  const roomCodes = controllers.map((controller) => controller.roomCode);
-  const roomKey = roomCodes.map((code) => code ?? "").join("|");
-  const connected = controllers.map((controller) => controller.peerConnected);
-  const connectedCount = connected.filter(Boolean).length;
-  const readySeats = controllers.map(
-    (controller, seat) => controller.peerConnected && statuses[seat].ready,
+  const relay = useSixLocalRelay({
+    enabled: true,
+    onInput,
+    onStatus,
+  });
+
+  const seats = relay.seats;
+  const connectedSeats = new Set(seats.map((seat) => seat.seat));
+  const connectedCount = seats.length;
+  const readyCount = seats.filter((seat) => seat.ready).length;
+  const readySeats = Array.from({ length: SIX_RACE_PLAYER_COUNT }, (_, seat) =>
+    seats.some((entry) => entry.seat === seat && entry.ready),
   );
-  const readyCount = readySeats.filter(Boolean).length;
   const canStart = connectedCount === 0 || readyCount === connectedCount;
-  const error =
-    roomError ??
-    controllers.find((controller) => controller.error)?.error ??
-    null;
+  const error = qrError ?? relay.error;
 
   useEffect(() => {
     let cancelled = false;
@@ -132,40 +91,23 @@ export default function SixRacePage({
   }, []);
 
   useEffect(() => {
-    if (createdRef.current) return;
-    createdRef.current = true;
-    controllersRef.current.forEach((controller, seat) => {
-      controller.createRoom(`P${seat + 1}`);
-    });
-  }, []);
-
-  useEffect(() => {
     let cancelled = false;
-    if (!hostOrigin) return;
-    Promise.all(
-      roomCodes.map((code, seat) =>
-        code
-          ? createQrDataUrl(
-              `${hostOrigin}/race/wheel?room=${code}&player=${seat + 1}`,
-            )
-          : Promise.resolve(null),
-      ),
+    if (!hostOrigin || !relay.code) return;
+    setQr(null);
+    setQrError(null);
+    createQrDataUrl(
+      `${hostOrigin}/race/wheel?room=${relay.code}&local=1&six=1`,
     )
-      .then((codes) => {
-        if (!cancelled) {
-          setQrCodes(codes);
-          setRoomError(null);
-        }
+      .then((value) => {
+        if (!cancelled) setQr(value);
       })
       .catch(() => {
-        if (!cancelled) setRoomError("Could not generate the controller QRs.");
+        if (!cancelled) setQrError("Could not generate the controller QR.");
       });
     return () => {
       cancelled = true;
     };
-    // roomKey captures every room code without re-running on array identity.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hostOrigin, roomKey]);
+  }, [hostOrigin, relay.code]);
 
   function resetControls(): void {
     const now = performance.now();
@@ -188,23 +130,10 @@ export default function SixRacePage({
     setRaceKey((value) => value + 1);
   }
 
-  function leaveAllRooms(): void {
-    controllersRef.current.forEach((controller) => controller.leaveRoom());
-  }
-
-  function handleExit(): void {
-    leaveAllRooms();
-    onExit();
-  }
-
   function retryRooms(): void {
-    setRoomError(null);
-    setStatuses(
-      Array.from({ length: SIX_RACE_PLAYER_COUNT }, () => EMPTY_STATUS),
-    );
-    controllersRef.current.forEach((controller, seat) => {
-      controller.createRoom(`P${seat + 1}`);
-    });
+    setQr(null);
+    setQrError(null);
+    relay.reset();
   }
 
   if (started) {
@@ -217,7 +146,7 @@ export default function SixRacePage({
         carIds={SIX_RACE_CAR_IDS}
         controlsRef={controlsRef}
         remoteSeats={readySeats}
-        onExit={handleExit}
+        onExit={onExit}
         onRematch={rematch}
       />
     );
@@ -227,11 +156,9 @@ export default function SixRacePage({
     <div className="min-h-full sentio-bg px-4 py-6 text-zinc-100 light:text-foreground sm:px-8">
       <div className="mx-auto max-w-6xl">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={handleExit}>
-              ← Racing Modes
-            </Button>
-          </div>
+          <Button variant="outline" size="sm" onClick={onExit}>
+            ← Racing Modes
+          </Button>
           <Badge variant="accent" className="font-mono text-[10px]">
             6-Player Party · {RACE_TRACKS[trackId].name}
           </Badge>
@@ -239,28 +166,76 @@ export default function SixRacePage({
 
         <div className="mt-6 text-center">
           <p className="font-mono text-[10px] uppercase tracking-[0.35em] text-amber-300/80">
-            Six phones · one screen
+            One code · six phones
           </p>
           <h1 className="mt-2 text-4xl font-black tracking-tight text-white lg:text-5xl light:text-stone-900">
-            Scan. Enable gyro. Ready.
+            Scan once. Pick a seat.
           </h1>
           <p className="mx-auto mt-3 max-w-3xl text-sm leading-relaxed text-white/55 light:text-stone-600">
-            Scan one QR per phone, enable tilt steering, then tap{" "}
+            Every phone scans the same QR and is assigned the next free seat.
+            Enable tilt steering and tap{" "}
             <span className="text-white/80">Ready for race</span> on each phone.
-            The host starts only when every connected phone is ready. P1 can use
-            W/S/A/D, and empty seats are filled by the AI.
+            The host starts only when every connected phone is ready. Empty
+            seats are filled by the AI.
           </p>
+        </div>
+
+        <div className="mx-auto mt-6 max-w-3xl rounded-2xl border border-amber-400/30 bg-amber-400/[0.04] p-4 sm:p-5">
+          <div className="flex flex-col items-center gap-4 sm:flex-row sm:justify-center sm:gap-7">
+            <div className="flex h-44 w-44 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white p-2 shadow-2xl">
+              {qr ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={qr}
+                  alt="QR code for the six-player room"
+                  className="h-full w-full rounded-lg"
+                />
+              ) : (
+                <span className="px-3 text-center font-mono text-[9px] uppercase tracking-[0.16em] text-[#05070f]/50">
+                  {relay.code ? "Building QR…" : "Creating room…"}
+                </span>
+              )}
+            </div>
+            <div className="text-center sm:text-left">
+              <div className="font-mono text-[10px] uppercase tracking-[0.22em] text-white/40">
+                Shared room code
+              </div>
+              <div className="font-mono text-4xl font-black tracking-[0.24em] text-white">
+                {relay.code ?? "—"}
+              </div>
+              <div className="mt-2 flex flex-wrap justify-center gap-2 sm:justify-start">
+                <Badge variant={connectedCount > 0 ? "success" : "warning"}>
+                  {connectedCount}/6 phones connected
+                </Badge>
+                <Badge variant={readyCount > 0 ? "success" : "outline"}>
+                  {readyCount} ready
+                </Badge>
+              </div>
+              <p className="mt-2 max-w-xs text-[11px] leading-relaxed text-white/45">
+                One QR for everyone. Phones register in order as P1–P6; no
+                separate codes to juggle.
+              </p>
+            </div>
+          </div>
+          {error && (
+            <div className="mt-3 text-center text-xs text-rose-300">
+              {error}
+              <button
+                type="button"
+                onClick={retryRooms}
+                className="ml-2 underline decoration-dotted"
+              >
+                New code
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {carSpecs.map((spec, seat) => {
-            const controller = controllers[seat];
-            const isConnected = controller.peerConnected;
-            const status = statuses[seat] ?? EMPTY_STATUS;
-            const isReady = isConnected && status.ready;
-            const code = controller.roomCode;
-            const qr = qrCodes[seat];
-            const accent = SIX_RACE_PALETTE[seat];
+            const status = seats.find((entry) => entry.seat === seat);
+            const isConnected = connectedSeats.has(seat);
+            const isReady = Boolean(isConnected && status?.ready);
             return (
               <div
                 key={spec.id}
@@ -276,7 +251,7 @@ export default function SixRacePage({
                   <div className="flex items-center gap-2">
                     <span
                       className="h-3 w-3 rounded-full"
-                      style={{ backgroundColor: accent }}
+                      style={{ backgroundColor: SIX_RACE_PALETTE[seat] }}
                     />
                     <div>
                       <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/45">
@@ -288,64 +263,35 @@ export default function SixRacePage({
                     </div>
                   </div>
                   <Badge
-                    variant={isReady ? "success" : isConnected ? "warning" : "outline"}
+                    variant={
+                      isReady ? "success" : isConnected ? "warning" : "outline"
+                    }
                   >
                     {isReady
-                      ? status.gyro
+                      ? status?.gyro
                         ? "Gyro ready"
                         : "Wheel ready"
                       : isConnected
-                        ? "Enable gyro + Ready"
-                        : "Scan to join"}
+                        ? "Tap Ready on phone"
+                        : "Waiting"}
                   </Badge>
                 </div>
-
-                <div className="mt-3 flex items-center gap-3">
-                  <div className="flex h-28 w-28 shrink-0 items-center justify-center rounded-xl border border-white/12 bg-black/30">
-                    {qr ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={qr}
-                        alt={`QR code for player ${seat + 1}`}
-                        className="h-full w-full rounded-lg bg-white p-1"
-                      />
-                    ) : (
-                      <span className="px-2 text-center font-mono text-[9px] uppercase tracking-[0.16em] text-white/35">
-                        {code ? "Building QR…" : "Creating room…"}
-                      </span>
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="font-mono text-[9px] uppercase tracking-[0.18em] text-white/35">
-                      Room code
-                    </div>
-                    <div className="font-mono text-xl font-black tracking-[0.22em] text-white">
-                      {code ?? "—"}
-                    </div>
-                    <div className="mt-1 text-[10px] leading-snug text-white/40">
-                      {seat === 0
-                        ? "Phone optional — keyboard also works."
-                        : "Scan, enable gyro, then tap Ready."}
-                    </div>
-                  </div>
+                <div className="mt-3 flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.16em]">
+                  <span className="text-white/35">
+                    {seat === 0
+                      ? "Keyboard or phone"
+                      : isConnected
+                        ? "Phone connected"
+                        : "AI if empty"}
+                  </span>
+                  <span className="text-white/50">
+                    {isConnected ? "Assigned" : "Open"}
+                  </span>
                 </div>
               </div>
             );
           })}
         </div>
-
-        {error && (
-          <div className="mt-4 text-center text-xs text-rose-300">
-            {error}
-            <button
-              type="button"
-              onClick={retryRooms}
-              className="ml-2 underline decoration-dotted"
-            >
-              Retry rooms
-            </button>
-          </div>
-        )}
 
         <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
           <Button
@@ -368,8 +314,8 @@ export default function SixRacePage({
             : `${readyCount}/${connectedCount} connected phones ready · ${SIX_RACE_PLAYER_COUNT - connectedCount} AI seat(s)`}
         </p>
         <p className="mt-2 text-center font-mono text-[9px] uppercase tracking-[0.18em] text-white/25">
-          Rooms run through the multiplayer backend. Use the HTTPS deployment
-          for iPhone gyro.
+          One same-origin room code. iPhone gyro still needs the HTTPS
+          deployment.
         </p>
       </div>
     </div>

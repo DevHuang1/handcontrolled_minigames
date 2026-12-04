@@ -43,6 +43,15 @@ export default function RaceWheelPage() {
   const joinAttempted = useRef(false);
   const wheelRef = useRef<HTMLDivElement | null>(null);
   const [gyroEnabled, setGyroEnabled] = useState(false);
+  const [sixMode, setSixMode] = useState(false);
+  const [sixSeat, setSixSeat] = useState<number | null>(null);
+  const [sixConnected, setSixConnected] = useState(false);
+  const [sixHostConnected, setSixHostConnected] = useState(false);
+  const [sixError, setSixError] = useState<string | null>(null);
+  const sixSeatRef = useRef<number | null>(null);
+  const sixClientIdRef = useRef("");
+  const sixConnectedRef = useRef(false);
+  const sixHostRef = useRef(false);
   const [gyroStatus, setGyroStatus] = useState<
     "idle" | "denied" | "unsupported" | "insecure" | "error"
   >("idle");
@@ -236,40 +245,61 @@ export default function RaceWheelPage() {
   }
 
   useEffect(() => {
-    if (phase !== "ready" || localMode) return;
+    if (sixMode || phase !== "ready" || localMode) return;
     sendRelay({
       t: "race-controller-status",
       ready: readyRef.current,
       gyro: gyroEnabled,
       gyroReady,
     });
-  }, [gyroEnabled, gyroReady, localMode, phase, ready, sendRelay]);
+  }, [gyroEnabled, gyroReady, localMode, phase, ready, sendRelay, sixMode]);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
       const params = new URLSearchParams(window.location.search);
-      setCode((params.get("room") ?? "").toUpperCase());
+      const room = (params.get("room") ?? "").toUpperCase();
+      const six = params.get("six") === "1";
+      setCode(room);
+      setSixMode(six);
       const playerNumber = Number(params.get("player"));
       setPlayer(
-        Number.isInteger(playerNumber) && playerNumber >= 1 && playerNumber <= 6
+        !six && Number.isInteger(playerNumber) && playerNumber >= 1 && playerNumber <= 6
           ? playerNumber
           : 1,
       );
-      setLocalMode(params.get("local") === "1");
+      setLocalMode(!six && params.get("local") === "1");
+      if (six && room) {
+        const key = `sentio-six-client-${room}`;
+        let clientId: string | null = null;
+        try {
+          clientId = window.localStorage.getItem(key);
+          if (!clientId) {
+            clientId =
+              window.crypto?.randomUUID?.() ??
+              `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+            window.localStorage.setItem(key, clientId);
+          }
+        } catch {
+          clientId =
+            window.crypto?.randomUUID?.() ??
+            `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        }
+        sixClientIdRef.current = clientId;
+      }
       setSecureContext(window.isSecureContext);
     });
     return () => window.cancelAnimationFrame(frame);
   }, []);
 
   useEffect(() => {
-    if (!code || joinAttempted.current || localMode) return;
+    if (!code || joinAttempted.current || localMode || sixMode) return;
     if (phase !== "idle") return;
     joinAttempted.current = true;
     joinRoom(code, `Wheel ${player}`);
-  }, [code, joinRoom, phase, player, localMode]);
+  }, [code, joinRoom, phase, player, localMode, sixMode]);
 
   useEffect(() => {
-    if (phase !== "ready" || localMode) return;
+    if (sixMode || phase !== "ready" || localMode) return;
     let lastSentAt = 0;
     let lastSent: WheelInput = { steer: 0, throttle: 0, brake: false };
     let flushTimer: number | null = null;
@@ -327,7 +357,7 @@ export default function RaceWheelPage() {
   }, [phase, sendRelay, localMode]);
 
   useEffect(() => {
-    if (!localMode || !code) return;
+    if (sixMode || !localMode || !code) return;
     let cancelled = false;
     let timer = 0;
     let inFlight = false;
@@ -384,7 +414,161 @@ export default function RaceWheelPage() {
       notifyInputRef.current = () => {};
       window.clearTimeout(timer);
     };
-  }, [localMode, code, localRetry]);
+  }, [sixMode, localMode, code, localRetry]);
+
+  // Six-player rooms: one shared code, and the relay assigns the phone a seat.
+  useEffect(() => {
+    if (!sixMode || !code) return;
+    let cancelled = false;
+    let timer = 0;
+    sixSeatRef.current = null;
+    setSixSeat(null);
+    setSixConnected(false);
+    sixConnectedRef.current = false;
+    setSixError(null);
+
+    const register = async () => {
+      try {
+        const response = await fetch("/api/race-six-relay", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            room: code,
+            role: "phone",
+            action: "register",
+            clientId: sixClientIdRef.current,
+          }),
+          cache: "no-store",
+        });
+        const data = (await response.json()) as {
+          seat?: number;
+          error?: string;
+          hostConnected?: boolean;
+        };
+        if (!response.ok || !Number.isInteger(data.seat)) {
+          if (!cancelled) {
+            setSixError(data.error ?? "Could not join the six-player room.");
+            timer = window.setTimeout(register, 1500);
+          }
+          return;
+        }
+        if (cancelled) return;
+        const seat = Number(data.seat);
+        sixSeatRef.current = seat;
+        setSixSeat(seat);
+        setPlayer(seat + 1);
+        sixConnectedRef.current = true;
+        setSixConnected(true);
+        const host = data.hostConnected === true;
+        sixHostRef.current = host;
+        setSixHostConnected(host);
+        setSixError(null);
+      } catch {
+        if (!cancelled) {
+          setSixError("Could not join the six-player room.");
+          timer = window.setTimeout(register, 1500);
+        }
+      }
+    };
+
+    void register();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [sixMode, code]);
+
+  useEffect(() => {
+    if (!sixMode || sixSeat === null || !code) return;
+    let cancelled = false;
+    const send = async () => {
+      try {
+        const response = await fetch("/api/race-six-relay", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            room: code,
+            role: "phone",
+            seat: sixSeat,
+            clientId: sixClientIdRef.current,
+            status: {
+              ready: readyRef.current,
+              gyro: gyroEnabled,
+              gyroReady,
+            },
+          }),
+          cache: "no-store",
+        });
+        const data = (await response.json()) as { hostConnected?: boolean };
+        if (!cancelled && response.ok) {
+          const host = data.hostConnected === true;
+          if (host !== sixHostRef.current) {
+            sixHostRef.current = host;
+            setSixHostConnected(host);
+          }
+          setSixError(null);
+        }
+      } catch {
+        // The input heartbeat retries and surfaces the error.
+      }
+    };
+    void send();
+    return () => {
+      cancelled = true;
+    };
+  }, [sixMode, sixSeat, code, ready, gyroEnabled, gyroReady]);
+
+  useEffect(() => {
+    if (!sixMode || sixSeat === null || !code) return;
+    let cancelled = false;
+    let inFlight = false;
+    const transmit = async () => {
+      if (inFlight || cancelled) return;
+      inFlight = true;
+      try {
+        const response = await fetch("/api/race-six-relay", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            room: code,
+            role: "phone",
+            seat: sixSeat,
+            clientId: sixClientIdRef.current,
+            input: inputRef.current,
+          }),
+          cache: "no-store",
+        });
+        if (!response.ok) throw new Error("relay unavailable");
+        const data = (await response.json()) as { hostConnected?: boolean };
+        if (!cancelled) {
+          if (!sixConnectedRef.current) {
+            sixConnectedRef.current = true;
+            setSixConnected(true);
+          }
+          const host = data.hostConnected === true;
+          if (host !== sixHostRef.current) {
+            sixHostRef.current = host;
+            setSixHostConnected(host);
+          }
+          setSixError(null);
+        }
+      } catch {
+        if (!cancelled) {
+          sixConnectedRef.current = false;
+          setSixConnected(false);
+          setSixError("Lost the six-player host. Keep this page open.");
+        }
+      } finally {
+        inFlight = false;
+      }
+    };
+    void transmit();
+    const heartbeat = window.setInterval(transmit, 60);
+    return () => {
+      cancelled = true;
+      window.clearInterval(heartbeat);
+    };
+  }, [sixMode, sixSeat, code]);
 
   function retryJoin(): void {
     if (!code) return;
@@ -460,7 +644,11 @@ export default function RaceWheelPage() {
     );
   }
 
-  const connected = localMode ? localHostConnected : phase === "ready";
+  const connected = sixMode
+    ? sixConnected
+    : localMode
+      ? localHostConnected
+      : phase === "ready";
   const prevConnectedRef = useRef(false);
   useEffect(() => {
     if (connected && !prevConnectedRef.current) {
@@ -468,8 +656,17 @@ export default function RaceWheelPage() {
     }
     prevConnectedRef.current = connected;
   }, [connected]);
-  const status =
-    localMode
+  const status = sixMode
+    ? sixError
+      ? sixError
+      : !code
+        ? "Missing room code. Scan the shared QR again."
+        : sixSeat === null
+          ? "Joining the six-player room…"
+          : sixHostConnected
+            ? `Connected — Player ${sixSeat + 1}. Hold GAS and steer.`
+            : "Seat assigned — waiting for the host…"
+    : localMode
       ? localError
         ? localError
         : connected
