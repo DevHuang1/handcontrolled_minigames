@@ -13,7 +13,11 @@ import {
   type RaceEnvId,
   type RaceEnvTheme,
 } from "./racingEnvironments";
-import { loadFittedRaceMap, loadTrackMap } from "./racingMapGlb";
+import {
+  getTrackRoadHeightAt,
+  loadFittedRaceMap,
+  loadTrackMap,
+} from "./racingMapGlb";
 
 function seededRandom(seed: number): () => number {
   let state = seed >>> 0;
@@ -2164,9 +2168,32 @@ export function buildRacingWorld({
     }),
   );
   ground.rotation.x = -Math.PI / 2;
-  ground.position.y = importedMap ? -2.5 : -0.06;
+  // Imported 3D maps can dip well below y=0 (e.g. Cornerstone starts at
+  // y=-11.2), so keep the fallback ground plane safely underneath the map.
+  ground.position.y = importedMap ? -60 : -0.06;
   ground.receiveShadow = true;
   scene.add(ground);
+
+  const startLineAngle = trackMeta.startAngle ?? 0;
+  const finishLineAngle = trackMeta.finishAngle ?? Math.PI;
+  let startLineGroup: THREE.Group | null = null;
+  let finishLineGroup: THREE.Group | null = null;
+
+  const syncImportedMapGround = (root: THREE.Group) => {
+    root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(root);
+    if (Number.isFinite(box.min.y)) {
+      ground.position.y = Math.min(-20, box.min.y - 12);
+    }
+    if (startLineGroup) {
+      startLineGroup.position.y =
+        getTrackRoadHeightAt(trackId, startLineAngle) + 0.055;
+    }
+    if (finishLineGroup) {
+      finishLineGroup.position.y =
+        getTrackRoadHeightAt(trackId, finishLineAngle) + 0.055;
+    }
+  };
 
   if (trackMeta.mapUrl) {
     loadTrackMap(trackMeta.mapUrl, {
@@ -2184,6 +2211,7 @@ export function buildRacingWorld({
           }
         });
         scene.add(root);
+        syncImportedMapGround(root);
       })
       .catch(() => {
         // Keep the generated circuit if the imported map cannot load.
@@ -2397,23 +2425,29 @@ export function buildRacingWorld({
   }
 
   // Start/finish complex, sector bridges, pit lane, grandstands, safety props, and light poles
-  scene.add(
-    createStartLine(
+  startLineGroup = createStartLine(
+    trackId,
+    trackMeta.halfWidth,
+    theme,
+    startLineAngle,
+  );
+  if (importedMap) {
+    startLineGroup.position.y =
+      getTrackRoadHeightAt(trackId, startLineAngle) + 0.055;
+  }
+  scene.add(startLineGroup);
+  if (trackMeta.sprint) {
+    finishLineGroup = createStartLine(
       trackId,
       trackMeta.halfWidth,
       theme,
-      trackMeta.startAngle ?? 0,
-    ),
-  );
-  if (trackMeta.sprint) {
-    scene.add(
-      createStartLine(
-        trackId,
-        trackMeta.halfWidth,
-        theme,
-        trackMeta.finishAngle ?? Math.PI,
-      ),
+      finishLineAngle,
     );
+    if (importedMap) {
+      finishLineGroup.position.y =
+        getTrackRoadHeightAt(trackId, finishLineAngle) + 0.055;
+    }
+    scene.add(finishLineGroup);
   }
   if (!importedMap) {
     addSectorBridges(scene, trackId, trackMeta.halfWidth, theme);

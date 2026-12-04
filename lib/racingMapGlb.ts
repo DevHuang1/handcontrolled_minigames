@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { RACE_TRACKS, trackCenter, type RaceTrackId } from "./racing";
+import { RACE_TRACKS, trackCenter, trackTangent, type RaceTrackId } from "./racing";
 
 const rawMapCache = new Map<string, Promise<THREE.Group>>();
 const fittedMapCache = new Map<string, Promise<THREE.Group>>();
@@ -68,12 +68,22 @@ function trackDistanceSq(trackId: RaceTrackId, x: number, z: number): number {
 export type TrackRoadHeightProfile = {
   startAngle: number;
   finishAngle: number;
+  halfWidth: number;
+  lengthSamples: number;
+  lateralSamples: number;
+  /** Row-major [lengthIdx * lateralSamples + lateralIdx] surface heights. */
+  grid: number[];
+  /** Centerline height slice for fast 1D fallback. */
   heights: number[];
 };
 
-const ROAD_PROFILE_SAMPLES = 160;
-const ROAD_MATERIAL_PATTERN = /road|asphalt|curb/i;
+const ROAD_PROFILE_SAMPLES = 320;
+const ROAD_LATERAL_SAMPLES = 5;
+const ROAD_MATERIAL_PATTERN = /road|asphalt|curb|sidewalk|jump/i;
+const SCENERY_IGNORE_PATTERN =
+  /building|sign|billboard|light|tree|scaffolding|mailbox|booth|trash|bench|graffiti|overpass/i;
 const roadHeightProfiles = new Map<RaceTrackId, TrackRoadHeightProfile>();
+const surfaceNormalTemp = new THREE.Vector3();
 
 function meshMaterialName(mesh: THREE.Mesh): string {
   if (Array.isArray(mesh.material)) {
@@ -82,14 +92,22 @@ function meshMaterialName(mesh: THREE.Mesh): string {
   return mesh.material?.name ?? "";
 }
 
+function isUpwardHit(hit: THREE.Intersection): boolean {
+  if (!hit.face) return true;
+  surfaceNormalTemp
+    .copy(hit.face.normal)
+    .transformDirection(hit.object.matrixWorld);
+  return surfaceNormalTemp.y > 0.45;
+}
+
 /**
- * Imported street circuits contain real elevation changes: the NFS maps have
- * sunken roads, ramps, and overhead bridges. Cars used to stay at y=0.05, so
- * they rendered underneath the map surface on Cornerstone and inside the
- * Chicago bridge trusses. Bake a height profile along the route once, then use
- * it to keep the car, camera, and pickups on the visible road.
+ * Imported street circuits contain real elevation changes, ramps, cross-slopes,
+ * and overhead bridges. Bake a 2D road-corridor height grid (length x width)
+ * from upward-facing drivable surfaces so cars, nitro pickups, start/finish
+ * gantries, and cameras stay cleanly on top of the visible road rather than
+ * sinking underneath slopes, banked shoulders, or procedural ground planes.
  */
-function sampleRoadHeightProfile(
+export function sampleRoadHeightProfile(
   root: THREE.Object3D,
   trackId: RaceTrackId,
 ): TrackRoadHeightProfile | null {
@@ -99,21 +117,32 @@ function sampleRoadHeightProfile(
   const finishAngle = track.finishAngle ?? Math.PI;
   if (!(finishAngle > startAngle)) return null;
 
-  const meshes: THREE.Mesh[] = [];
+  const allMeshes: THREE.Mesh[] = [];
   root.updateMatrixWorld(true);
   root.traverse((object) => {
-    if (object instanceof THREE.Mesh) meshes.push(object);
+    if (object instanceof THREE.Mesh && object.visible) {
+      if (!object.geometry.boundingSphere) {
+        object.geometry.computeBoundingSphere();
+      }
+      allMeshes.push(object);
+    }
   });
-  if (!meshes.length) return null;
+  if (!allMeshes.length) return null;
 
-  const hasNamedRoadMaterials = meshes.some((mesh) =>
+  const hasNamedRoadMaterials = allMeshes.some((mesh) =>
     ROAD_MATERIAL_PATTERN.test(meshMaterialName(mesh)),
   );
+  const drivableMeshes = hasNamedRoadMaterials
+    ? allMeshes.filter(
+        (mesh) => !SCENERY_IGNORE_PATTERN.test(meshMaterialName(mesh)),
+      )
+    : allMeshes;
+  const meshes = drivableMeshes.length ? drivableMeshes : allMeshes;
+
   const raycaster = new THREE.Raycaster();
-  raycaster.far = 1000;
   const origin = new THREE.Vector3();
   const down = new THREE.Vector3(0, -1, 0);
-  const samples: (number | null)[] = [];
+  const centerSamples: (number | null)[] = [];
   let previous: number | null = null;
 
   for (let index = 0; index < ROAD_PROFILE_SAMPLES; index += 1) {
@@ -121,55 +150,117 @@ function sampleRoadHeightProfile(
     const angle = startAngle + (finishAngle - startAngle) * fraction;
     const center = trackCenter(angle, trackId);
     origin.set(center.x, 500, center.z);
+    raycaster.far = 1000;
     raycaster.set(origin, down);
-    const hits = raycaster.intersectObjects(meshes, false);
+    const hits = raycaster
+      .intersectObjects(meshes, false)
+      .filter(isUpwardHit);
     let height: number | null = null;
 
     if (hits.length) {
-      if (hasNamedRoadMaterials) {
-        const roadHits = hits.filter((hit) =>
-          ROAD_MATERIAL_PATTERN.test(
-            meshMaterialName(hit.object as THREE.Mesh),
-          ),
-        );
-        if (roadHits.length) {
-          if (previous === null) {
-            height = Math.max(...roadHits.map((hit) => hit.point.y));
-          } else {
-            // Follow the road layer we were already driving on instead of
-            // snapping to a crossing overpass or an unrelated lower street.
-            let best = roadHits[0].point.y;
-            let bestDistance = Math.abs(best - previous);
-            for (const hit of roadHits) {
-              const distance = Math.abs(hit.point.y - previous);
-              if (distance < bestDistance) {
-                best = hit.point.y;
-                bestDistance = distance;
-              }
-            }
-            height = best;
+      const roadHits = hasNamedRoadMaterials
+        ? hits.filter((hit) =>
+            ROAD_MATERIAL_PATTERN.test(
+              meshMaterialName(hit.object as THREE.Mesh),
+            ),
+          )
+        : hits;
+      const pool = roadHits.length ? roadHits : hits;
+      if (previous === null) {
+        height = hasNamedRoadMaterials
+          ? Math.max(...pool.map((hit) => hit.point.y))
+          : pool[pool.length - 1].point.y;
+      } else {
+        // Follow the road layer we were already driving on instead of
+        // snapping to a crossing overpass or unrelated lower terrain.
+        let best = pool[0].point.y;
+        let bestDistance = Math.abs(best - previous);
+        for (const hit of pool) {
+          const distance = Math.abs(hit.point.y - previous);
+          if (distance < bestDistance) {
+            best = hit.point.y;
+            bestDistance = distance;
           }
         }
-      }
-      if (height === null) {
-        // Chicago and London use generic m3g materials, so the road is the
-        // lowest surface and bridges/overpasses sit above it.
-        height = hits[hits.length - 1].point.y;
+        height = best;
       }
     }
 
-    samples.push(height);
+    centerSamples.push(height);
     if (height !== null) previous = height;
   }
 
-  const firstKnown = samples.find((height) => height !== null);
+  const firstKnown = centerSamples.find((height) => height !== null);
   if (firstKnown === undefined || firstKnown === null) return null;
   let last = firstKnown;
-  const heights = samples.map((height) => {
+  const heights = centerSamples.map((height) => {
     if (height !== null) last = height;
     return last;
   });
-  return { startAngle, finishAngle, heights };
+
+  // Sample lateral slices across [-halfWidth, +halfWidth] using a short ray
+  // starting just above the centerline so overhead bridges are ignored while
+  // banked roads, crowned asphalt, and raised shoulders are captured accurately.
+  const halfWidth = track.halfWidth;
+  const grid = new Array<number>(ROAD_PROFILE_SAMPLES * ROAD_LATERAL_SAMPLES);
+  const centerSlot = Math.floor(ROAD_LATERAL_SAMPLES / 2);
+
+  for (let index = 0; index < ROAD_PROFILE_SAMPLES; index += 1) {
+    const fraction = index / (ROAD_PROFILE_SAMPLES - 1);
+    const angle = startAngle + (finishAngle - startAngle) * fraction;
+    const center = trackCenter(angle, trackId);
+    const tangent = trackTangent(angle, trackId);
+    const nx = tangent.z;
+    const nz = -tangent.x;
+    const centerY = heights[index];
+    const rowOffset = index * ROAD_LATERAL_SAMPLES;
+    grid[rowOffset + centerSlot] = centerY;
+
+    for (let li = 0; li < ROAD_LATERAL_SAMPLES; li += 1) {
+      if (li === centerSlot) continue;
+      const latFrac = -1 + (2 * li) / (ROAD_LATERAL_SAMPLES - 1);
+      const lat = latFrac * halfWidth;
+      origin.set(center.x + nx * lat, centerY + 2.2, center.z + nz * lat);
+      raycaster.far = 5.0;
+      raycaster.set(origin, down);
+      const hits = raycaster
+        .intersectObjects(meshes, false)
+        .filter(isUpwardHit);
+
+      let latY = centerY;
+      if (hits.length) {
+        const roadHits = hasNamedRoadMaterials
+          ? hits.filter((hit) =>
+              ROAD_MATERIAL_PATTERN.test(
+                meshMaterialName(hit.object as THREE.Mesh),
+              ),
+            )
+          : hits;
+        const pool = roadHits.length ? roadHits : hits;
+        // Take the highest upward-facing drivable surface within a sensible
+        // step range of the centerline so cars never clip under banked edges.
+        let best: number | null = null;
+        for (const hit of pool) {
+          const y = hit.point.y;
+          if (y >= centerY - 2.0 && y <= centerY + 1.8) {
+            if (best === null || y > best) best = y;
+          }
+        }
+        if (best !== null) latY = best;
+      }
+      grid[rowOffset + li] = latY;
+    }
+  }
+
+  return {
+    startAngle,
+    finishAngle,
+    halfWidth,
+    lengthSamples: ROAD_PROFILE_SAMPLES,
+    lateralSamples: ROAD_LATERAL_SAMPLES,
+    grid,
+    heights,
+  };
 }
 
 function ensureRoadHeightProfile(
@@ -181,27 +272,136 @@ function ensureRoadHeightProfile(
   if (profile) roadHeightProfiles.set(trackId, profile);
 }
 
-/** Road surface height at a car's progress angle. Zero until the map loads. */
+/** True once an imported map's 3D road surface profile has been baked. */
+export function hasTrackRoadHeightProfile(trackId: RaceTrackId): boolean {
+  return roadHeightProfiles.has(trackId);
+}
+
+function sampleProfileGrid(
+  profile: TrackRoadHeightProfile,
+  angle: number,
+  lateralNorm: number,
+): number {
+  const span = profile.finishAngle - profile.startAngle;
+  if (!(span > 0)) return 0;
+  const sFrac = Math.max(0, Math.min(1, (angle - profile.startAngle) / span));
+  const sScaled = sFrac * (profile.lengthSamples - 1);
+  const s0 = Math.floor(sScaled);
+  const s1 = Math.min(profile.lengthSamples - 1, s0 + 1);
+  const sBlend = sScaled - s0;
+
+  const lFrac = Math.max(0, Math.min(1, (lateralNorm + 1) * 0.5));
+  const lScaled = lFrac * (profile.lateralSamples - 1);
+  const l0 = Math.floor(lScaled);
+  const l1 = Math.min(profile.lateralSamples - 1, l0 + 1);
+  const lBlend = lScaled - l0;
+
+  const row0 = s0 * profile.lateralSamples;
+  const row1 = s1 * profile.lateralSamples;
+  const h00 = profile.grid[row0 + l0];
+  const h01 = profile.grid[row0 + l1];
+  const h10 = profile.grid[row1 + l0];
+  const h11 = profile.grid[row1 + l1];
+
+  const h0 = h00 + (h01 - h00) * lBlend;
+  const h1 = h10 + (h11 - h10) * lBlend;
+  return h0 + (h1 - h0) * sBlend;
+}
+
+/**
+ * Road surface height at a car's progress angle (and optional world x/z for
+ * accurate cross-track banking/shoulder height). Zero until the map loads.
+ */
 export function getTrackRoadHeightAt(
   trackId: RaceTrackId,
   angle: number,
+  x?: number,
+  z?: number,
 ): number {
   const profile = roadHeightProfiles.get(trackId);
   if (!profile) return 0;
+  let lateralNorm = 0;
+  if (x !== undefined && z !== undefined && profile.halfWidth > 0) {
+    const center = trackCenter(angle, trackId);
+    const tangent = trackTangent(angle, trackId);
+    const nx = tangent.z;
+    const nz = -tangent.x;
+    const lateral = (x - center.x) * nx + (z - center.z) * nz;
+    lateralNorm = Math.max(-1, Math.min(1, lateral / profile.halfWidth));
+  }
+  return sampleProfileGrid(profile, angle, lateralNorm);
+}
+
+/**
+ * Computes ground elevation plus road-aligned pitch and roll for a car at
+ * (x, z, heading) so the chassis sits flush on ramps and banked sections
+ * instead of clipping its bumpers underneath the map.
+ */
+export function getTrackRoadPoseAt(
+  trackId: RaceTrackId,
+  x: number,
+  z: number,
+  angle: number,
+  heading: number,
+): { y: number; pitch: number; roll: number } {
+  const profile = roadHeightProfiles.get(trackId);
+  if (!profile) return { y: 0, pitch: 0, roll: 0 };
+
+  const track = RACE_TRACKS[trackId];
   const span = profile.finishAngle - profile.startAngle;
-  if (!(span > 0)) return 0;
-  const fraction = Math.max(
-    0,
-    Math.min(1, (angle - profile.startAngle) / span),
+  const raceLength = Math.max(1, track.raceLength ?? track.totalLength);
+  const anglePerMeter = span / raceLength;
+
+  const fx = Math.sin(heading);
+  const fz = Math.cos(heading);
+  const rx = Math.cos(heading);
+  const rz = -Math.sin(heading);
+
+  const tangent = trackTangent(angle, trackId);
+  const forwardAlign = fx * tangent.x + fz * tangent.z;
+  const rightAlign = rx * tangent.x + rz * tangent.z;
+
+  const wheelBaseHalf = 1.45;
+  const trackHalf = 0.85;
+
+  const centerY = getTrackRoadHeightAt(trackId, angle, x, z);
+  const frontY = getTrackRoadHeightAt(
+    trackId,
+    angle + forwardAlign * wheelBaseHalf * anglePerMeter,
+    x + fx * wheelBaseHalf,
+    z + fz * wheelBaseHalf,
   );
-  const scaled = fraction * (profile.heights.length - 1);
-  const index = Math.floor(scaled);
-  const next = Math.min(profile.heights.length - 1, index + 1);
-  const blend = scaled - index;
-  return (
-    profile.heights[index] +
-    (profile.heights[next] - profile.heights[index]) * blend
+  const rearY = getTrackRoadHeightAt(
+    trackId,
+    angle - forwardAlign * wheelBaseHalf * anglePerMeter,
+    x - fx * wheelBaseHalf,
+    z - fz * wheelBaseHalf,
   );
+  const rightY = getTrackRoadHeightAt(
+    trackId,
+    angle + rightAlign * trackHalf * anglePerMeter,
+    x + rx * trackHalf,
+    z + rz * trackHalf,
+  );
+  const leftY = getTrackRoadHeightAt(
+    trackId,
+    angle - rightAlign * trackHalf * anglePerMeter,
+    x - rx * trackHalf,
+    z - rz * trackHalf,
+  );
+
+  // Use the highest of center and axle midpoints so convex crests never poke
+  // through the car floor.
+  const y = Math.max(centerY, (frontY + rearY) * 0.5, (leftY + rightY) * 0.5);
+  // In Three.js (+Z forward, +Y up), rotating around +X by a negative angle
+  // pitches the nose (+Z) upward.
+  const rawPitch = -Math.atan2(frontY - rearY, wheelBaseHalf * 2);
+  const rawRoll = Math.atan2(rightY - leftY, trackHalf * 2);
+  return {
+    y,
+    pitch: Math.max(-0.35, Math.min(0.35, rawPitch)),
+    roll: Math.max(-0.22, Math.min(0.22, rawRoll)),
+  };
 }
 
 /**
@@ -450,8 +650,10 @@ export function loadTrackMap(
     inner.scale.setScalar(transform.scale);
     inner.position.set(transform.offsetX, 0, transform.offsetZ);
     inner.updateMatrixWorld(true);
+    // Bake the 2D road surface grid on unmerged sub-meshes so per-mesh
+    // bounding spheres keep raycasting fast before collapsing draw calls.
+    if (trackId) ensureRoadHeightProfile(inner, trackId);
     const merged = mergeMapMeshes(inner);
-    if (trackId) ensureRoadHeightProfile(merged, trackId);
     merged.userData.isRaceMap = true;
     merged.userData.mapUrl = url;
     return merged;

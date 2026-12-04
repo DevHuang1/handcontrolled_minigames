@@ -97,11 +97,15 @@ async function prepareMapDisplay(
 ): Promise<THREE.Group | null> {
   const spec = IMPORTED_RACE_TRACKS[trackId];
   if (!spec) return null;
-  const raw = await loadTrackMap(spec.mapUrl, {
-    scale: spec.mapScale,
-    offsetX: spec.mapOffsetX,
-    offsetZ: spec.mapOffsetZ,
-  });
+  const raw = await loadTrackMap(
+    spec.mapUrl,
+    {
+      scale: spec.mapScale,
+      offsetX: spec.mapOffsetX,
+      offsetZ: spec.mapOffsetZ,
+    },
+    trackId,
+  );
   if (!raw) return null;
 
   raw.updateMatrixWorld(true);

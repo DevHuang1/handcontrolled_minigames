@@ -1206,7 +1206,7 @@ export function playWandFizzle() {
 }
 
 // ============================================================================
-// NEON GP RACING SFX + CONTINUOUS ENGINE SYNTH
+// NEON GP RACING SFX + CONTINUOUS ENGINE / NITRO / DRIFT / DIRT SYNTH
 // ============================================================================
 
 export function playRaceCountdown(step: 3 | 2 | 1 | "go") {
@@ -1215,25 +1215,41 @@ export function playRaceCountdown(step: 3 | 2 | 1 | "go") {
   if (!eng) return;
   try {
     if (step === "go") {
+      // Punchy twin-harmonic launch horn + crisp attack transient
       playTone(eng.ctx, eng.out, {
         type: "sawtooth",
         freqStart: 880,
         freqEnd: 1046.5,
         gain: 0.22,
-        duration: 0.36,
+        duration: 0.42,
       });
       playTone(eng.ctx, eng.out, {
         type: "triangle",
         freqStart: 1318.5,
-        gain: 0.18,
-        duration: 0.36,
+        freqEnd: 1567.98,
+        gain: 0.19,
+        duration: 0.42,
+      });
+      playTone(eng.ctx, eng.out, {
+        type: "sine",
+        freqStart: 220,
+        freqEnd: 110,
+        gain: 0.2,
+        duration: 0.22,
       });
     } else {
+      const pitch = step === 1 ? 523.25 : step === 2 ? 466.16 : 440;
       playTone(eng.ctx, eng.out, {
         type: "triangle",
-        freqStart: 440,
-        gain: 0.2,
-        duration: 0.18,
+        freqStart: pitch,
+        gain: 0.22,
+        duration: 0.19,
+      });
+      playTone(eng.ctx, eng.out, {
+        type: "sine",
+        freqStart: pitch * 2,
+        gain: 0.08,
+        duration: 0.12,
       });
     }
   } catch {
@@ -1247,15 +1263,15 @@ export function playRaceLap(isFinalLap = false) {
   if (!eng) return;
   try {
     const notes = isFinalLap
-      ? [659.25, 880, 1046.5, 1318.5]
+      ? [659.25, 880, 1046.5, 1318.5, 1760]
       : [587.33, 880, 1174.66];
     notes.forEach((freq, i) => {
       playTone(eng.ctx, eng.out, {
         type: "triangle",
         freqStart: freq,
-        gain: 0.18,
-        duration: 0.18,
-        delay: i * 0.06,
+        gain: isFinalLap && i === notes.length - 1 ? 0.22 : 0.17,
+        duration: isFinalLap && i === notes.length - 1 ? 0.34 : 0.17,
+        delay: i * 0.055,
       });
     });
   } catch {
@@ -1263,26 +1279,103 @@ export function playRaceLap(isFinalLap = false) {
   }
 }
 
-/** Bright two-step chime when a driver grabs an N2O pickup. */
+/** Pressurized canister hiss + bright rising chime when grabbing an N2O pickup. */
 export function playRaceNitroPickup() {
   if (!canPlayThrottled("race-nitro-pickup", 140)) return;
   const eng = getAudioEngine();
   if (!eng) return;
   try {
-    playTone(eng.ctx, eng.out, {
-      type: "square",
-      freqStart: 620,
-      freqEnd: 1240,
-      gain: 0.09,
-      duration: 0.12,
+    // Pressurized gas hiss
+    playFilteredNoise(eng.ctx, eng.out, {
+      duration: 0.16,
+      filterType: "highpass",
+      freqStart: 2400,
+      freqEnd: 5200,
+      Q: 1.4,
+      gain: 0.16,
+      decayPower: 0.32,
     });
     playTone(eng.ctx, eng.out, {
       type: "triangle",
+      freqStart: 620,
+      freqEnd: 1240,
+      gain: 0.12,
+      duration: 0.12,
+    });
+    playTone(eng.ctx, eng.out, {
+      type: "sine",
       freqStart: 1240,
-      freqEnd: 1860,
-      gain: 0.11,
-      duration: 0.16,
-      delay: 0.06,
+      freqEnd: 1980,
+      gain: 0.14,
+      duration: 0.18,
+      delay: 0.055,
+    });
+  } catch {
+    // Ignore audio errors
+  }
+}
+
+/** Visceral sub-boom + jet turbine sweep when igniting nitro boost. */
+export function playRaceNitroIgnite() {
+  if (!canPlayThrottled("race-nitro-ignite", 220)) return;
+  const eng = getAudioEngine();
+  if (!eng) return;
+  try {
+    // Deep ignition thump
+    playTone(eng.ctx, eng.out, {
+      type: "sine",
+      freqStart: 145,
+      freqEnd: 46,
+      gain: 0.36,
+      duration: 0.22,
+      attack: 0.002,
+    });
+    // Rising turbine whoosh
+    playFilteredNoise(eng.ctx, eng.out, {
+      duration: 0.34,
+      filterType: "bandpass",
+      freqStart: 420,
+      freqEnd: 2600,
+      Q: 1.9,
+      gain: 0.3,
+      decayPower: 0.45,
+    });
+    // Electric plasma crackle
+    playTone(eng.ctx, eng.out, {
+      type: "sawtooth",
+      freqStart: 320,
+      freqEnd: 960,
+      gain: 0.1,
+      duration: 0.2,
+    });
+  } catch {
+    // Ignore audio errors
+  }
+}
+
+/** Short, punchy exhaust backfire pop on upshifts or nitro release. */
+export function playRaceExhaustPop(intensity = 0.7) {
+  if (!canPlayThrottled("race-exhaust-pop", 120)) return;
+  const eng = getAudioEngine();
+  if (!eng) return;
+  const power = clamp(intensity, 0.2, 1);
+  try {
+    playFilteredNoise(eng.ctx, eng.out, {
+      duration: 0.075,
+      filterType: "bandpass",
+      freqStart: 620 + Math.random() * 240,
+      freqEnd: 180,
+      Q: 1.5,
+      gain: 0.24 * power,
+      decayPower: 0.22,
+    });
+    playTone(eng.ctx, eng.out, {
+      type: "triangle",
+      freqStart: 150 + Math.random() * 40,
+      freqEnd: 52,
+      gain: 0.2 * power,
+      duration: 0.065,
+      attack: 0.001,
     });
   } catch {
     // Ignore audio errors
@@ -1290,26 +1383,36 @@ export function playRaceNitroPickup() {
 }
 
 export function playRaceWallScrape(intensity = 0.6) {
-  if (!canPlayThrottled("race-wall", 110)) return;
+  if (!canPlayThrottled("race-wall", 100)) return;
   const eng = getAudioEngine();
   if (!eng) return;
   const power = clamp(intensity, 0.2, 1);
   try {
+    // Metallic guardrail screech
     playFilteredNoise(eng.ctx, eng.out, {
-      duration: 0.14,
+      duration: 0.19,
       filterType: "bandpass",
-      freqStart: 1200 + power * 900,
-      freqEnd: 500,
-      Q: 1.8,
-      gain: 0.22 * power,
-      decayPower: 0.32,
+      freqStart: 1800 + power * 1300,
+      freqEnd: 680,
+      Q: 3.4,
+      gain: 0.24 * power,
+      decayPower: 0.35,
     });
+    // Low chassis crunch
     playTone(eng.ctx, eng.out, {
       type: "triangle",
-      freqStart: 170,
-      freqEnd: 70,
-      gain: 0.24 * power,
-      duration: 0.11,
+      freqStart: 165,
+      freqEnd: 58,
+      gain: 0.3 * power,
+      duration: 0.13,
+      attack: 0.001,
+    });
+    playFilteredNoise(eng.ctx, eng.out, {
+      duration: 0.1,
+      filterType: "lowpass",
+      freqStart: 750,
+      gain: 0.2 * power,
+      decayPower: 0.25,
     });
   } catch {
     // Ignore audio errors
@@ -1317,24 +1420,36 @@ export function playRaceWallScrape(intensity = 0.6) {
 }
 
 export function playRaceCarBump(intensity = 0.7) {
-  if (!canPlayThrottled("race-bump", 140)) return;
+  if (!canPlayThrottled("race-bump", 130)) return;
   const eng = getAudioEngine();
   if (!eng) return;
   const power = clamp(intensity, 0.25, 1);
   try {
+    // Heavy body thud
     playTone(eng.ctx, eng.out, {
-      type: "triangle",
-      freqStart: 150,
-      freqEnd: 55,
-      gain: 0.34 * power,
-      duration: 0.15,
+      type: "sine",
+      freqStart: 135,
+      freqEnd: 42,
+      gain: 0.42 * power,
+      duration: 0.17,
+      attack: 0.001,
+    });
+    // Metallic fender clank
+    playTone(eng.ctx, eng.out, {
+      type: "sawtooth",
+      freqStart: 420 + power * 180,
+      freqEnd: 160,
+      gain: 0.14 * power,
+      duration: 0.09,
     });
     playFilteredNoise(eng.ctx, eng.out, {
-      duration: 0.1,
-      filterType: "lowpass",
-      freqStart: 900,
-      gain: 0.24 * power,
-      decayPower: 0.25,
+      duration: 0.12,
+      filterType: "bandpass",
+      freqStart: 1100,
+      freqEnd: 380,
+      Q: 1.6,
+      gain: 0.26 * power,
+      decayPower: 0.26,
     });
   } catch {
     // Ignore audio errors
@@ -1346,23 +1461,66 @@ export function playRaceFinish(won: boolean) {
   else playGameLoseSound();
 }
 
+export type RaceEngineUpdateExtras = {
+  boosting?: boolean;
+  /** 0..1 tire slip / drift screech intensity. */
+  driftIntensity?: number;
+  /** 0..1 off-road dirt / gravel rumble intensity. */
+  dirtIntensity?: number;
+  /** True on rain-slick tracks like London for wet tire spray hiss. */
+  wetSurface?: boolean;
+};
+
 export type RaceEngineAudio = {
-  update: (speedRatio: number, braking: boolean, active: boolean) => void;
+  update: (
+    speedRatio: number,
+    braking: boolean,
+    active: boolean,
+    extras?: RaceEngineUpdateExtras,
+  ) => void;
   dispose: () => void;
 };
 
+function createSoftClipCurve(amount = 22): Float32Array<ArrayBuffer> {
+  const samples = 256;
+  const curve = new Float32Array(new ArrayBuffer(samples * 4));
+  for (let i = 0; i < samples; i += 1) {
+    const x = (i * 2) / samples - 1;
+    curve[i] = ((3 + amount) * x * 20 * (Math.PI / 180)) / (Math.PI + amount * Math.abs(x));
+  }
+  return curve;
+}
+
 /**
- * Continuous procedural engine synthesizer for Neon GP.
- * Lazily boots on first active frame when audio is unmuted, smoothly tracks
- * speed ratio (0..1), and cleans up on unmount.
+ * Multi-layered procedural racing audio synthesizer:
+ * - Detuned dual-sawtooth + sub-octave engine with soft-clip saturation & 5-gear RPM curve
+ * - Turbocharger whine that spools with RPM and spikes under nitro
+ * - Continuous nitro afterburner jet roar + ignition whoosh & backfire pops
+ * - Resonant tire screech on hard drifts & braking
+ * - Crunchy dirt/gravel rumble (or wet spray hiss on rain-slick circuits)
  */
 export function createRaceEngineAudio(): RaceEngineAudio {
   let started = false;
   let disposed = false;
   let oscMain: OscillatorNode | null = null;
+  let oscDetune: OscillatorNode | null = null;
   let oscSub: OscillatorNode | null = null;
-  let filter: BiquadFilterNode | null = null;
-  let gain: GainNode | null = null;
+  let oscTurbo: OscillatorNode | null = null;
+  let shaper: WaveShaperNode | null = null;
+  let engineFilter: BiquadFilterNode | null = null;
+  let engineGain: GainNode | null = null;
+  let turboGain: GainNode | null = null;
+
+  let noiseLoop: AudioBufferSourceNode | null = null;
+  let nitroFilter: BiquadFilterNode | null = null;
+  let nitroGain: GainNode | null = null;
+  let screechFilter: BiquadFilterNode | null = null;
+  let screechGain: GainNode | null = null;
+  let dirtFilter: BiquadFilterNode | null = null;
+  let dirtGain: GainNode | null = null;
+
+  let prevGear = 1;
+  let wasBoosting = false;
 
   function ensureStarted() {
     if (started || disposed) return;
@@ -1372,29 +1530,89 @@ export function createRaceEngineAudio(): RaceEngineAudio {
       const { ctx, out } = eng;
       const now = ctx.currentTime;
 
+      // 1. Engine oscillators + soft saturation
       oscMain = ctx.createOscillator();
+      oscDetune = ctx.createOscillator();
       oscSub = ctx.createOscillator();
-      filter = ctx.createBiquadFilter();
-      gain = ctx.createGain();
+      oscTurbo = ctx.createOscillator();
+      shaper = ctx.createWaveShaper();
+      engineFilter = ctx.createBiquadFilter();
+      engineGain = ctx.createGain();
+      turboGain = ctx.createGain();
 
       oscMain.type = "sawtooth";
+      oscDetune.type = "sawtooth";
       oscSub.type = "triangle";
+      oscTurbo.type = "sine";
+
       oscMain.frequency.setValueAtTime(58, now);
+      oscDetune.frequency.setValueAtTime(58.8, now);
       oscSub.frequency.setValueAtTime(29, now);
+      oscTurbo.frequency.setValueAtTime(1450, now);
 
-      filter.type = "lowpass";
-      filter.frequency.setValueAtTime(240, now);
-      filter.Q.setValueAtTime(2.2, now);
+      shaper.curve = createSoftClipCurve(18);
+      shaper.oversample = "2x";
 
-      gain.gain.setValueAtTime(0.0001, now);
+      engineFilter.type = "lowpass";
+      engineFilter.frequency.setValueAtTime(260, now);
+      engineFilter.Q.setValueAtTime(2.6, now);
 
-      oscMain.connect(filter);
-      oscSub.connect(filter);
-      filter.connect(gain);
-      gain.connect(out);
+      engineGain.gain.setValueAtTime(0.0001, now);
+      turboGain.gain.setValueAtTime(0.0001, now);
+
+      oscMain.connect(shaper);
+      oscDetune.connect(shaper);
+      oscSub.connect(engineFilter);
+      shaper.connect(engineFilter);
+      engineFilter.connect(engineGain);
+      engineGain.connect(out);
+
+      oscTurbo.connect(turboGain);
+      turboGain.connect(out);
+
+      // 2. Shared looping white-noise bed feeding Nitro, Tire Screech & Dirt layers
+      noiseLoop = ctx.createBufferSource();
+      noiseLoop.buffer = createNoiseBuffer(ctx, 2.0, 0);
+      noiseLoop.loop = true;
+
+      nitroFilter = ctx.createBiquadFilter();
+      nitroFilter.type = "bandpass";
+      nitroFilter.frequency.setValueAtTime(1100, now);
+      nitroFilter.Q.setValueAtTime(1.1, now);
+      nitroGain = ctx.createGain();
+      nitroGain.gain.setValueAtTime(0.0001, now);
+
+      screechFilter = ctx.createBiquadFilter();
+      screechFilter.type = "bandpass";
+      screechFilter.frequency.setValueAtTime(2150, now);
+      screechFilter.Q.setValueAtTime(7.5, now);
+      screechGain = ctx.createGain();
+      screechGain.gain.setValueAtTime(0.0001, now);
+
+      dirtFilter = ctx.createBiquadFilter();
+      dirtFilter.type = "bandpass";
+      dirtFilter.frequency.setValueAtTime(420, now);
+      dirtFilter.Q.setValueAtTime(1.4, now);
+      dirtGain = ctx.createGain();
+      dirtGain.gain.setValueAtTime(0.0001, now);
+
+      noiseLoop.connect(nitroFilter);
+      nitroFilter.connect(nitroGain);
+      nitroGain.connect(out);
+
+      noiseLoop.connect(screechFilter);
+      screechFilter.connect(screechGain);
+      screechGain.connect(out);
+
+      noiseLoop.connect(dirtFilter);
+      dirtFilter.connect(dirtGain);
+      dirtGain.connect(out);
 
       oscMain.start(now);
+      oscDetune.start(now);
       oscSub.start(now);
+      oscTurbo.start(now);
+      noiseLoop.start(now);
       started = true;
     } catch {
       // Ignore audio errors
@@ -1402,50 +1620,180 @@ export function createRaceEngineAudio(): RaceEngineAudio {
   }
 
   return {
-    update(speedRatio: number, braking: boolean, active: boolean) {
+    update(
+      speedRatio: number,
+      braking: boolean,
+      active: boolean,
+      extras?: RaceEngineUpdateExtras,
+    ) {
       if (disposed) return;
       if (isSoundMuted() || !active) {
-        if (gain && audioCtx) {
-          gain.gain.setTargetAtTime(0.0001, audioCtx.currentTime, 0.06);
+        if (audioCtx) {
+          const t = audioCtx.currentTime;
+          engineGain?.gain.setTargetAtTime(0.0001, t, 0.06);
+          turboGain?.gain.setTargetAtTime(0.0001, t, 0.06);
+          nitroGain?.gain.setTargetAtTime(0.0001, t, 0.05);
+          screechGain?.gain.setTargetAtTime(0.0001, t, 0.05);
+          dirtGain?.gain.setTargetAtTime(0.0001, t, 0.05);
         }
+        wasBoosting = false;
         return;
       }
       ensureStarted();
-      if (!started || !audioCtx || !oscMain || !oscSub || !filter || !gain) {
+      if (
+        !started ||
+        !audioCtx ||
+        !oscMain ||
+        !oscDetune ||
+        !oscSub ||
+        !oscTurbo ||
+        !engineFilter ||
+        !engineGain ||
+        !turboGain ||
+        !nitroFilter ||
+        !nitroGain ||
+        !screechFilter ||
+        !screechGain ||
+        !dirtFilter ||
+        !dirtGain
+      ) {
         return;
       }
-      const r = clamp(speedRatio, 0, 1.2);
+
+      const r = clamp(speedRatio, 0, 1.4);
+      const boosting = extras?.boosting === true;
+      const drift = clamp(extras?.driftIntensity ?? 0, 0, 1);
+      const dirt = clamp(extras?.dirtIntensity ?? 0, 0, 1);
+      const wet = extras?.wetSurface === true;
       const now = audioCtx.currentTime;
-      // Simulated 4-gear RPM curve for arcade race feel
-      const gearMod = (r * 3.2) % 1;
-      const baseHz = 54 + r * 115 + gearMod * 36;
-      oscMain.frequency.setTargetAtTime(baseHz, now, 0.05);
-      oscSub.frequency.setTargetAtTime(baseHz * 0.5, now, 0.05);
-      filter.frequency.setTargetAtTime(
-        braking ? 300 + r * 280 : 260 + r * 920,
+
+      // Simulated 5-gear RPM curve with upshift exhaust pop
+      const gearFloat = clamp(r * 3.8, 0, 4.99);
+      const gear = Math.floor(gearFloat) + 1;
+      const gearMod = gearFloat - Math.floor(gearFloat);
+      if (gear > prevGear && r > 0.32) {
+        playRaceExhaustPop(0.55);
+      }
+      prevGear = gear;
+
+      // Nitro ignition & backfire pop on release
+      if (boosting && !wasBoosting) {
+        playRaceNitroIgnite();
+      } else if (!boosting && wasBoosting && r > 0.45) {
+        playRaceExhaustPop(0.85);
+      }
+      wasBoosting = boosting;
+
+      const boostPitchMul = boosting ? 1.16 : 1;
+      const baseHz = (54 + r * 112 + gearMod * 42) * boostPitchMul;
+      oscMain.frequency.setTargetAtTime(baseHz, now, 0.045);
+      oscDetune.frequency.setTargetAtTime(baseHz * 1.012, now, 0.045);
+      oscSub.frequency.setTargetAtTime(baseHz * 0.5, now, 0.045);
+
+      engineFilter.frequency.setTargetAtTime(
+        braking
+          ? 280 + r * 260
+          : (280 + r * 980) * (boosting ? 1.38 : 1),
+        now,
+        0.05,
+      );
+      engineGain.gain.setTargetAtTime(
+        0.032 + r * 0.05 + (boosting ? 0.02 : 0),
         now,
         0.06,
       );
-      const targetVol = 0.032 + r * 0.055;
-      gain.gain.setTargetAtTime(targetVol, now, 0.07);
+
+      // Turbocharger spool whine
+      oscTurbo.frequency.setTargetAtTime(
+        1350 + r * 1450 + gearMod * 420 + (boosting ? 680 : 0),
+        now,
+        0.06,
+      );
+      turboGain.gain.setTargetAtTime(
+        r > 0.25 ? (r - 0.25) * 0.011 + (boosting ? 0.016 : 0) : 0.0001,
+        now,
+        0.06,
+      );
+
+      // Continuous nitro afterburner jet roar
+      nitroFilter.frequency.setTargetAtTime(
+        boosting ? 950 + r * 950 : 600,
+        now,
+        0.05,
+      );
+      nitroGain.gain.setTargetAtTime(
+        boosting ? 0.095 + r * 0.035 : 0.0001,
+        now,
+        0.05,
+      );
+
+      // Resonant tire screech on drift / hard braking
+      const effectiveScreech = wet ? drift * 0.35 : drift;
+      screechFilter.frequency.setTargetAtTime(
+        1850 + drift * 750 + r * 280,
+        now,
+        0.04,
+      );
+      screechGain.gain.setTargetAtTime(
+        effectiveScreech > 0.08 ? effectiveScreech * 0.058 : 0.0001,
+        now,
+        0.05,
+      );
+
+      // Dirt / gravel rumble or wet spray hiss
+      dirtFilter.frequency.setTargetAtTime(
+        wet ? 1900 + r * 1200 : 340 + r * 360,
+        now,
+        0.05,
+      );
+      dirtGain.gain.setTargetAtTime(
+        dirt > 0.08 ? dirt * (wet ? 0.05 : 0.075) : 0.0001,
+        now,
+        0.05,
+      );
     },
     dispose() {
       disposed = true;
       if (!started) return;
       try {
         oscMain?.stop();
+        oscDetune?.stop();
         oscSub?.stop();
+        oscTurbo?.stop();
+        noiseLoop?.stop();
         oscMain?.disconnect();
+        oscDetune?.disconnect();
         oscSub?.disconnect();
-        filter?.disconnect();
-        gain?.disconnect();
+        oscTurbo?.disconnect();
+        shaper?.disconnect();
+        engineFilter?.disconnect();
+        engineGain?.disconnect();
+        turboGain?.disconnect();
+        noiseLoop?.disconnect();
+        nitroFilter?.disconnect();
+        nitroGain?.disconnect();
+        screechFilter?.disconnect();
+        screechGain?.disconnect();
+        dirtFilter?.disconnect();
+        dirtGain?.disconnect();
       } catch {
         // Ignore teardown errors
       }
       oscMain = null;
+      oscDetune = null;
       oscSub = null;
-      filter = null;
-      gain = null;
+      oscTurbo = null;
+      shaper = null;
+      engineFilter = null;
+      engineGain = null;
+      turboGain = null;
+      noiseLoop = null;
+      nitroFilter = null;
+      nitroGain = null;
+      screechFilter = null;
+      screechGain = null;
+      dirtFilter = null;
+      dirtGain = null;
       started = false;
     },
   };

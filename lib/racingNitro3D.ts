@@ -8,7 +8,9 @@ import {
 export type RaceNitroPickupField = {
   pickups: RaceNitroPickup[];
   setActive: (isActive: (pickup: RaceNitroPickup) => boolean) => void;
-  setGroundHeight: (heightAt: (angle: number) => number) => void;
+  setGroundHeight: (
+    heightAt: (angle: number, x: number, z: number) => number,
+  ) => void;
   update: (now: number) => void;
 };
 
@@ -127,7 +129,11 @@ export function createRaceNitroPickupField({
     },
     setGroundHeight(heightAt) {
       for (const entry of entries) {
-        entry.root.position.y = heightAt(entry.pickup.angle);
+        entry.root.position.y = heightAt(
+          entry.pickup.angle,
+          entry.pickup.x,
+          entry.pickup.z,
+        );
       }
     },
     update(now) {

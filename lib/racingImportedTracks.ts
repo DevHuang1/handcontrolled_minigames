@@ -3384,7 +3384,7 @@ export const IMPORTED_RACE_TRACKS: Record<
     mapScale: 0.4,
     mapOffsetX: -276.35,
     mapOffsetZ: -164.16,
-    halfWidth: 13.60,
+    halfWidth: 9.00,
     startAngle: 0.1000,
     finishAngle: 2.982105,
     raceLength: 1408.52,

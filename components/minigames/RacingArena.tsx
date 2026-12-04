@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import SoundToggleButton from "@/components/SoundToggleButton";
 import NitroHud from "@/components/minigames/NitroHud";
+import NitroSpeedOverlay from "@/components/minigames/NitroSpeedOverlay";
 import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
 import RaceMiniMap from "@/components/minigames/RaceMiniMap";
 import {
@@ -20,8 +21,13 @@ import {
 } from "@/lib/audio";
 import { buildRacingWorld } from "@/lib/racingScene3D";
 import { resolveRaceCameraObstruction } from "@/lib/racingCamera3D";
-import { getTrackRoadHeightAt } from "@/lib/racingMapGlb";
+import {
+  getTrackRoadHeightAt,
+  getTrackRoadPoseAt,
+  hasTrackRoadHeightProfile,
+} from "@/lib/racingMapGlb";
 import { createRaceNitroPickupField } from "@/lib/racingNitro3D";
+import { createRacingVfx } from "@/lib/racingVfx3D";
 import { upgradeCarMeshWithGlb } from "@/lib/racingCarGlb";
 import {
   interpolateRaceSnapshotFrames,
@@ -58,6 +64,7 @@ import {
   resolveCarCollision,
   stepRaceCar,
   stepRaceNitroPickups,
+  trackCenter,
   type RaceCarState,
   type RaceColor,
   type RaceControl,
@@ -356,6 +363,11 @@ export default function RacingArena({
       scene,
       trackId: effectiveTrackId,
     });
+    const vfx = createRacingVfx({
+      scene,
+      envId: envTheme.id,
+      lowPower: splitting && quality.pixelRatio <= 1,
+    });
 
     const carMeshes = {
       w: createRaceCarMesh(effectiveCarW),
@@ -387,7 +399,18 @@ export default function RacingArena({
     let lastCameraObstructionAt = 0;
     let carYW = 0;
     let carYB = 0;
+    let carPitchW = 0;
+    let carPitchB = 0;
+    let carRollW = 0;
+    let carRollB = 0;
     let carYInit = false;
+    let roadProfileApplied = false;
+    let cameraWShake = 0;
+    let cameraBShake = 0;
+    let finishConfettiPlayed = false;
+    let prevGuestPickupActive: Map<number, boolean> | null = null;
+    carMeshes.w.rotation.order = "YXZ";
+    carMeshes.b.rotation.order = "YXZ";
     const engineAudio = createRaceEngineAudio();
     let lastCountdownTick = 4;
     let goSoundPlayed = false;
@@ -410,13 +433,15 @@ export default function RacingArena({
       dt: number,
       groundY: number,
       checkObstruction: boolean,
+      boosting: boolean,
+      shake: number,
     ): boolean {
       const forwardX = Math.sin(car.heading);
       const forwardZ = Math.cos(car.heading);
       // Imported city sprints put low rail bridges across the road, so keep the
       // chase camera below the deck. The old 4.4-height camera sat exactly in
       // the trusses and let them eat the whole screen.
-      const chase = trackMeta.sprint ? 8.2 : 11.6;
+      const chase = (trackMeta.sprint ? 8.2 : 11.6) - (boosting ? 0.85 : 0);
       const height = trackMeta.sprint ? 2.35 : 5.3;
       const lookAhead = trackMeta.sprint ? 6.4 : 7.4;
       const desiredX = car.x - forwardX * chase;
@@ -441,7 +466,16 @@ export default function RacingArena({
         position.y += (cameraDesired.y - position.y) * follow;
         position.z += (cameraDesired.z - position.z) * follow;
       }
-      camera.position.copy(position);
+      const targetFov = boosting ? 65 : 56;
+      const nextFov = camera.fov + (targetFov - camera.fov) * Math.min(1, dt * 8);
+      if (Math.abs(nextFov - camera.fov) > 0.02) {
+        camera.fov = nextFov;
+        camera.updateProjectionMatrix();
+      }
+      const totalShake = shake + (boosting ? 0.045 : 0);
+      const jx = totalShake > 0.005 ? (Math.random() - 0.5) * totalShake : 0;
+      const jy = totalShake > 0.005 ? (Math.random() - 0.5) * totalShake * 0.7 : 0;
+      camera.position.set(position.x + jx, position.y + jy, position.z);
       camera.lookAt(
         car.x + forwardX * lookAhead,
         groundY + 1.15,
@@ -481,6 +515,8 @@ export default function RacingArena({
           }
           let remaining = dt;
           let maxWallHit = 0;
+          let maxWallHitW = 0;
+          let maxWallHitB = 0;
           let maxCarBump = 0;
           while (remaining > 1e-6) {
             const slice = Math.min(remaining, 1 / 120);
@@ -506,17 +542,51 @@ export default function RacingArena({
             const bump = resolveCarCollision(cars.w, cars.b);
             const localWallHit = mode === "split" ? Math.max(hitW, hitB) : playerColor === "w" ? hitW : hitB;
             if (localWallHit > maxWallHit) maxWallHit = localWallHit;
+            if (hitW > maxWallHitW) maxWallHitW = hitW;
+            if (hitB > maxWallHitB) maxWallHitB = hitB;
             if (bump > maxCarBump) maxCarBump = bump;
             remaining -= slice;
           }
           if (maxWallHit > 0.15) playRaceWallScrape(maxWallHit);
           if (maxCarBump > 0.15) playRaceCarBump(maxCarBump);
+          if (maxWallHitW > 0.14) {
+            vfx.spawnSparks(cars.w.x, carYW, cars.w.z, maxWallHitW);
+            cameraWShake = Math.max(cameraWShake, maxWallHitW * 0.42);
+          }
+          if (maxWallHitB > 0.14) {
+            vfx.spawnSparks(cars.b.x, carYB, cars.b.z, maxWallHitB);
+            cameraBShake = Math.max(cameraBShake, maxWallHitB * 0.42);
+          }
+          if (maxCarBump > 0.14) {
+            vfx.spawnSparks(
+              (cars.w.x + cars.b.x) * 0.5,
+              (carYW + carYB) * 0.5,
+              (cars.w.z + cars.b.z) * 0.5,
+              maxCarBump,
+            );
+            cameraWShake = Math.max(cameraWShake, maxCarBump * 0.48);
+            cameraBShake = Math.max(cameraBShake, maxCarBump * 0.48);
+          }
+          const pickupsActiveBefore = nitroField.pickups.map(
+            (pickup) => pickup.respawnAt <= now,
+          );
           const collected = stepRaceNitroPickups(
             nitroField.pickups,
             [cars.w, cars.b],
             now,
           );
-          if (collected > 0) playRaceNitroPickup();
+          if (collected > 0) {
+            playRaceNitroPickup();
+            nitroField.pickups.forEach((pickup, idx) => {
+              if (pickupsActiveBefore[idx] && pickup.respawnAt > now) {
+                vfx.spawnNitroPickupBurst(
+                  pickup.x,
+                  getTrackRoadHeightAt(effectiveTrackId, pickup.angle, pickup.x, pickup.z),
+                  pickup.z,
+                );
+              }
+            });
+          }
           winner = raceWinner(cars);
           if (winner) goAt = goAt || now;
         }
@@ -692,38 +762,153 @@ export default function RacingArena({
         const active = new Map(
           (pickupStates ?? []).map((pickup) => [pickup.id, pickup.active]),
         );
+        if (pickupStates && prevGuestPickupActive) {
+          for (const pickup of nitroField.pickups) {
+            if (
+              prevGuestPickupActive.get(pickup.id) === true &&
+              active.get(pickup.id) === false
+            ) {
+              vfx.spawnNitroPickupBurst(
+                pickup.x,
+                getTrackRoadHeightAt(effectiveTrackId, pickup.angle, pickup.x, pickup.z),
+                pickup.z,
+              );
+            }
+          }
+        }
+        if (pickupStates) prevGuestPickupActive = active;
         nitroField.setActive((pickup) =>
           pickupStates ? active.get(pickup.id) === true : true,
         );
       }
       nitroField.update(now);
 
-      const targetYW = getTrackRoadHeightAt(effectiveTrackId, cars.w.angle);
-      const targetYB = getTrackRoadHeightAt(effectiveTrackId, cars.b.angle);
-      if (!carYInit) {
-        carYW = targetYW;
-        carYB = targetYB;
+      const poseW = getTrackRoadPoseAt(
+        effectiveTrackId,
+        cars.w.x,
+        cars.w.z,
+        cars.w.angle,
+        cars.w.heading,
+      );
+      const poseB = getTrackRoadPoseAt(
+        effectiveTrackId,
+        cars.b.x,
+        cars.b.z,
+        cars.b.angle,
+        cars.b.heading,
+      );
+      const profileReady = hasTrackRoadHeightProfile(effectiveTrackId);
+      if (!carYInit || (profileReady && !roadProfileApplied)) {
+        carYW = poseW.y;
+        carYB = poseB.y;
+        carPitchW = poseW.pitch;
+        carPitchB = poseB.pitch;
+        carRollW = poseW.roll;
+        carRollB = poseB.roll;
         carYInit = true;
+        if (profileReady) roadProfileApplied = true;
       } else {
-        const followY = 1 - Math.exp(-14 * dt);
-        carYW += (targetYW - carYW) * followY;
-        carYB += (targetYB - carYB) * followY;
+        const dropFollow = 1 - Math.exp(-20 * dt);
+        const tiltFollow = 1 - Math.exp(-14 * dt);
+        // Climb immediately when the road rises so cars never sink under ramps;
+        // smooth gently on drops.
+        carYW =
+          poseW.y >= carYW
+            ? poseW.y
+            : carYW + (poseW.y - carYW) * dropFollow;
+        carYB =
+          poseB.y >= carYB
+            ? poseB.y
+            : carYB + (poseB.y - carYB) * dropFollow;
+        carPitchW += (poseW.pitch - carPitchW) * tiltFollow;
+        carPitchB += (poseB.pitch - carPitchB) * tiltFollow;
+        carRollW += (poseW.roll - carRollW) * tiltFollow;
+        carRollB += (poseB.roll - carRollB) * tiltFollow;
       }
-      nitroField.setGroundHeight((angle) =>
-        getTrackRoadHeightAt(effectiveTrackId, angle),
+      nitroField.setGroundHeight((angle, x, z) =>
+        getTrackRoadHeightAt(effectiveTrackId, angle, x, z),
       );
 
+      const yawRates: Record<RaceColor, number> = { w: 0, b: 0 };
       for (const color of ["w", "b"] as const) {
         const car = cars[color];
         const mesh = carMeshes[color];
         const carY = color === "w" ? carYW : carYB;
+        const carPitch = color === "w" ? carPitchW : carPitchB;
+        const carRoll = color === "w" ? carRollW : carRollB;
         const previousHeading = mesh.rotation.y;
         const yawRate =
           angleDelta(previousHeading, car.heading) / Math.max(dt, 1e-4);
-        mesh.position.set(car.x, carY + 0.05, car.z);
+        yawRates[color] = yawRate;
+        mesh.position.set(car.x, carY + 0.08, car.z);
         mesh.rotation.y = car.heading;
+        mesh.rotation.x = carPitch;
+        mesh.rotation.z = carRoll;
         animateWheels(mesh, car.speed, dt, yawRate);
       }
+
+      const controlNowW = freshRaceControl(controlsRef.current.w, now);
+      const controlNowB = freshRaceControl(controlsRef.current.b, now);
+      const boostingNowW =
+        ((controlNowW.boost === true && cars.w.nitro > 0) ||
+          cars.w.speed > RACE_MAX_SPEED * carSpecW.speedMul + 0.4) &&
+        !cars.w.finished;
+      const boostingNowB =
+        ((controlNowB.boost === true && cars.b.nitro > 0) ||
+          cars.b.speed > RACE_MAX_SPEED * carSpecB.speedMul + 0.4) &&
+        !cars.b.finished;
+      const centerW = trackCenter(cars.w.angle, effectiveTrackId);
+      const centerB = trackCenter(cars.b.angle, effectiveTrackId);
+      const wallLimit = Math.max(1, trackMeta.wallLimit);
+      vfx.updateCars(
+        [
+          {
+            id: "w",
+            x: cars.w.x,
+            y: carYW + 0.08,
+            z: cars.w.z,
+            heading: cars.w.heading,
+            pitch: carPitchW,
+            roll: carRollW,
+            speed: cars.w.speed,
+            yawRate: yawRates.w,
+            boosting: boostingNowW,
+            braking: controlNowW.brake === true,
+            lateralRatio: Math.min(
+              1,
+              Math.hypot(cars.w.x - centerW.x, cars.w.z - centerW.z) / wallLimit,
+            ),
+          },
+          {
+            id: "b",
+            x: cars.b.x,
+            y: carYB + 0.08,
+            z: cars.b.z,
+            heading: cars.b.heading,
+            pitch: carPitchB,
+            roll: carRollB,
+            speed: cars.b.speed,
+            yawRate: yawRates.b,
+            boosting: boostingNowB,
+            braking: controlNowB.brake === true,
+            lateralRatio: Math.min(
+              1,
+              Math.hypot(cars.b.x - centerB.x, cars.b.z - centerB.z) / wallLimit,
+            ),
+          },
+        ],
+        dt,
+        now / 1000,
+      );
+      if (winner && !finishConfettiPlayed) {
+        finishConfettiPlayed = true;
+        const winCar = cars[winner];
+        const winY = winner === "w" ? carYW : carYB;
+        vfx.spawnFinishConfetti(winCar.x, winY, winCar.z);
+      }
+      vfx.update(dt, now / 1000);
+      cameraWShake = Math.max(0, cameraWShake - dt * 1.8);
+      cameraBShake = Math.max(0, cameraBShake - dt * 1.8);
 
       if (now - lastMiniAt > 80) {
         lastMiniAt = now;
@@ -772,6 +957,8 @@ export default function RacingArena({
           cameraDt,
           carYW,
           checkCameraObstruction,
+          boostingNowW,
+          cameraWShake,
         );
         cameraBInit = updateCamera(
           cameraB,
@@ -781,6 +968,8 @@ export default function RacingArena({
           cameraDt,
           carYB,
           checkCameraObstruction,
+          boostingNowB,
+          cameraBShake,
         );
       } else {
         const car = cars[targetColor];
@@ -793,6 +982,8 @@ export default function RacingArena({
           cameraDt,
           targetColor === "w" ? carYW : carYB,
           checkCameraObstruction,
+          targetColor === "w" ? boostingNowW : boostingNowB,
+          targetColor === "w" ? cameraWShake : cameraBShake,
         );
       }
 
@@ -891,10 +1082,58 @@ export default function RacingArena({
         mode === "split"
           ? Boolean(controlsRef.current.w.brake || controlsRef.current.b.brake)
           : Boolean(controlsRef.current[playerColor].brake);
+      const engineBoosting =
+        mode === "split"
+          ? boostingNowW || boostingNowB
+          : playerColor === "w"
+            ? boostingNowW
+            : boostingNowB;
+      const driftFor = (c: RaceCarState, yaw: number, brk: boolean) => {
+        if (c.speed < 12) return 0;
+        const cornerSlip =
+          Math.abs(yaw) > 0.58 ? Math.min(1, (Math.abs(yaw) - 0.55) / 1.05) : 0;
+        const brakeSlip = brk ? Math.min(0.85, c.speed / RACE_MAX_SPEED) : 0;
+        return Math.max(cornerSlip, brakeSlip);
+      };
+      const latW = Math.min(
+        1,
+        Math.hypot(cars.w.x - centerW.x, cars.w.z - centerW.z) / wallLimit,
+      );
+      const latB = Math.min(
+        1,
+        Math.hypot(cars.b.x - centerB.x, cars.b.z - centerB.z) / wallLimit,
+      );
+      const dirtFor = (c: RaceCarState, lat: number) => {
+        if (c.speed < 6) return 0;
+        const speedMul = Math.min(1, c.speed / RACE_MAX_SPEED);
+        const verge = lat >= 0.66 ? Math.min(1, (lat - 0.66) / 0.34) : 0;
+        return Math.min(1, (verge + (vfx.surface.wetSpray ? 0.45 : 0)) * speedMul);
+      };
+      const engineDrift =
+        mode === "split"
+          ? Math.max(
+              driftFor(cars.w, yawRates.w, controlNowW.brake === true),
+              driftFor(cars.b, yawRates.b, controlNowB.brake === true),
+            )
+          : playerColor === "w"
+            ? driftFor(cars.w, yawRates.w, controlNowW.brake === true)
+            : driftFor(cars.b, yawRates.b, controlNowB.brake === true);
+      const engineDirt =
+        mode === "split"
+          ? Math.max(dirtFor(cars.w, latW), dirtFor(cars.b, latB))
+          : playerColor === "w"
+            ? dirtFor(cars.w, latW)
+            : dirtFor(cars.b, latB);
       engineAudio.update(
         engineSpeed / RACE_MAX_SPEED,
         engineBraking,
         countdownMs <= 0 && !winner,
+        {
+          boosting: engineBoosting,
+          driftIntensity: engineDrift,
+          dirtIntensity: engineDirt,
+          wetSurface: vfx.surface.wetSpray,
+        },
       );
 
       const leader =
@@ -1007,6 +1246,7 @@ export default function RacingArena({
       envTarget.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
+      vfx.dispose();
       world.disposeTextures();
       world.dispose();
       scene.traverse((object) => {
@@ -1061,6 +1301,29 @@ export default function RacingArena({
       style={{ backgroundColor: envTheme.skyTopCss }}
     >
       <div ref={containerRef} className="absolute inset-0" />
+
+      {mode === "split" ? (
+        <>
+          <NitroSpeedOverlay
+            active={hud.wBoosting && !hud.winner}
+            accent="#22d3ee"
+            className="absolute inset-y-0 left-0 z-10 w-1/2"
+          />
+          <NitroSpeedOverlay
+            active={hud.bBoosting && !hud.winner}
+            accent="#fb7185"
+            className="absolute inset-y-0 right-0 z-10 w-1/2"
+          />
+        </>
+      ) : (
+        <NitroSpeedOverlay
+          active={
+            (playerColor === "w" ? hud.wBoosting : hud.bBoosting) &&
+            !hud.winner
+          }
+          className="absolute inset-0 z-10"
+        />
+      )}
 
       <div className="absolute left-4 top-4 z-20 flex flex-wrap items-center gap-2">
         <Button variant="outline" onClick={onExit}>
