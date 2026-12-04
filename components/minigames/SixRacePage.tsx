@@ -47,6 +47,8 @@ export default function SixRacePage({
 }: SixRacePageProps) {
   const [hostOrigin, setHostOrigin] = useState("");
   const [qr, setQr] = useState<string | null>(null);
+  const [roomUrl, setRoomUrl] = useState("");
+  const [copied, setCopied] = useState(false);
   const [qrError, setQrError] = useState<string | null>(null);
   const [started, setStarted] = useState(false);
   const [raceKey, setRaceKey] = useState(0);
@@ -93,11 +95,12 @@ export default function SixRacePage({
   useEffect(() => {
     let cancelled = false;
     if (!hostOrigin || !relay.code) return;
+    const url = `${hostOrigin}/race/wheel?room=${relay.code}&local=1&six=1`;
     setQr(null);
+    setRoomUrl(url);
+    setCopied(false);
     setQrError(null);
-    createQrDataUrl(
-      `${hostOrigin}/race/wheel?room=${relay.code}&local=1&six=1`,
-    )
+    createQrDataUrl(url)
       .then((value) => {
         if (!cancelled) setQr(value);
       })
@@ -108,6 +111,36 @@ export default function SixRacePage({
       cancelled = true;
     };
   }, [hostOrigin, relay.code]);
+
+  async function copyRoomLink(): Promise<void> {
+    if (!roomUrl) return;
+    try {
+      await navigator.clipboard.writeText(roomUrl);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+      return;
+    } catch {
+      // LAN HTTP pages may not expose the async clipboard API.
+    }
+    try {
+      const textarea = document.createElement("textarea");
+      textarea.value = roomUrl;
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      const okay = document.execCommand("copy");
+      textarea.remove();
+      if (okay) {
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1600);
+      } else {
+        setQrError("Could not copy the link. Select the room code or scan the QR.");
+      }
+    } catch {
+      setQrError("Could not copy the link. Select the room code or scan the QR.");
+    }
+  }
 
   function resetControls(): void {
     const now = performance.now();
@@ -203,6 +236,18 @@ export default function SixRacePage({
               <div className="font-mono text-4xl font-black tracking-[0.24em] text-white">
                 {relay.code ?? "—"}
               </div>
+              <button
+                type="button"
+                onClick={() => void copyRoomLink()}
+                disabled={!roomUrl}
+                className={`mt-2 inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.14em] transition ${
+                  copied
+                    ? "border-emerald-300/50 bg-emerald-400/15 text-emerald-200"
+                    : "border-white/15 bg-white/5 text-white/70 hover:border-white/35 hover:bg-white/10 hover:text-white"
+                } disabled:cursor-not-allowed disabled:opacity-40`}
+              >
+                {copied ? "✓ Link copied" : "Copy room link"}
+              </button>
               <div className="mt-2 flex flex-wrap justify-center gap-2 sm:justify-start">
                 <Badge variant={connectedCount > 0 ? "success" : "warning"}>
                   {connectedCount}/6 phones connected
