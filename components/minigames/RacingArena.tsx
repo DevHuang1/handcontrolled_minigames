@@ -401,8 +401,11 @@ export default function RacingArena({
     ): boolean {
       const forwardX = Math.sin(car.heading);
       const forwardZ = Math.cos(car.heading);
-      const chase = trackMeta.sprint ? 9.2 : 11.6;
-      const height = trackMeta.sprint ? 4.4 : 5.3;
+      // Imported city sprints put low rail bridges across the road, so keep the
+      // chase camera below the deck. The old 4.4-height camera sat exactly in
+      // the trusses and let them eat the whole screen.
+      const chase = trackMeta.sprint ? 8.6 : 11.6;
+      const height = trackMeta.sprint ? 3.0 : 5.3;
       const lookAhead = trackMeta.sprint ? 6.4 : 7.4;
       const desiredX = car.x - forwardX * chase;
       const desiredY = height;

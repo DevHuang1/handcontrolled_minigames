@@ -8,7 +8,6 @@ import MultiplayerLobby from "@/components/MultiplayerLobby";
 import CarShowroom3D from "@/components/minigames/CarShowroom3D";
 import RaceConsoleFrame from "@/components/minigames/RaceConsoleFrame";
 import RaceJoinRoom from "@/components/minigames/RaceJoinRoom";
-import RaceMapPicker from "@/components/minigames/RaceMapPicker";
 import MapShowroom3D from "@/components/minigames/MapShowroom3D";
 import RacingArena from "@/components/minigames/RacingArena";
 import SixRacePage from "@/components/minigames/SixRacePage";
@@ -754,6 +753,7 @@ export default function RacingPage({
   const [modeFocus, setModeFocus] = useState<RaceModeId>("online");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [carPickerOpen, setCarPickerOpen] = useState(false);
+  const [mapGalleryOpen, setMapGalleryOpen] = useState(false);
   const carPickerPreviousRef = useRef<RaceCarId | null>(null);
   const [lobbyOpen, setLobbyOpen] = useState(false);
   const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(
@@ -1505,6 +1505,7 @@ export default function RacingPage({
     }
     carPickerPreviousRef.current = null;
     setCarPickerOpen(false);
+    if (confirm) setMapGalleryOpen(true);
   }
 
   function closeLobby(): void {
@@ -1629,6 +1630,15 @@ export default function RacingPage({
     </div>
   ) : null;
 
+  const mapGalleryOverlay = mapGalleryOpen ? (
+    <MapShowroom3D
+      trackId={selectedTrack}
+      onTrackChange={setSelectedTrack}
+      onContinue={() => setMapGalleryOpen(false)}
+      onCancel={() => setMapGalleryOpen(false)}
+    />
+  ) : null;
+
   if (screen === "garage") {
     return (
       <CarShowroom3D
@@ -1636,7 +1646,10 @@ export default function RacingPage({
         carB={selectedCarB}
         onCarWChange={setSelectedCarW}
         onCarBChange={setSelectedCarB}
-        onContinue={() => setScreen("menu")}
+        onContinue={() => {
+          setScreen("menu");
+          setMapGalleryOpen(true);
+        }}
         onExit={handleExit}
       />
     );
@@ -1796,6 +1809,7 @@ export default function RacingPage({
         </div>
       </RaceConsoleFrame>
         {carPickerOverlay}
+        {mapGalleryOverlay}
       </>
     );
   }
@@ -1962,22 +1976,27 @@ export default function RacingPage({
             </aside>
 
             <div className="flex min-h-0 flex-col gap-3">
-              <RaceMapPicker
-                trackId={selectedTrack}
-                onTrackChange={setSelectedTrack}
-              />
               <div className="rounded-3xl border border-white/12 bg-black/35 p-4 backdrop-blur-xl">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-[9px] uppercase tracking-[0.24em] text-white/40">
                     Race summary
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setSettingsOpen(true)}
-                    className="font-mono text-[9px] uppercase tracking-[0.16em] text-cyan-300 transition hover:text-cyan-200"
-                  >
-                    Edit →
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setMapGalleryOpen(true)}
+                      className="font-mono text-[9px] uppercase tracking-[0.16em] text-emerald-300 transition hover:text-emerald-200"
+                    >
+                      Map gallery →
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSettingsOpen(true)}
+                      className="font-mono text-[9px] uppercase tracking-[0.16em] text-cyan-300 transition hover:text-cyan-200"
+                    >
+                      Edit →
+                    </button>
+                  </div>
                 </div>
                 <div className="mt-3 grid grid-cols-2 gap-2 text-[10px] sm:grid-cols-4">
                   {[
@@ -2060,6 +2079,8 @@ export default function RacingPage({
           </div>
         </RaceConsoleFrame>
         {raceSetupOverlay}
+        {carPickerOverlay}
+        {mapGalleryOverlay}
       </>
     );
   }
@@ -2171,25 +2192,28 @@ export default function RacingPage({
             </div>
           )}
 
-          <RaceMapPicker
-            trackId={selectedTrack}
-            onTrackChange={setSelectedTrack}
-            className="mt-4"
-          />
-
           <div className="mt-4 grid gap-3 lg:grid-cols-[1fr_auto]">
             <div className="rounded-3xl border border-white/12 bg-black/35 p-4 backdrop-blur-xl">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-[9px] uppercase tracking-[0.24em] text-white/40">
                   Race summary
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setSettingsOpen(true)}
-                  className="font-mono text-[9px] uppercase tracking-[0.16em] text-cyan-300 transition hover:text-cyan-200"
-                >
-                  Edit →
-                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setMapGalleryOpen(true)}
+                    className="font-mono text-[9px] uppercase tracking-[0.16em] text-emerald-300 transition hover:text-emerald-200"
+                  >
+                    Map gallery →
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSettingsOpen(true)}
+                    className="font-mono text-[9px] uppercase tracking-[0.16em] text-cyan-300 transition hover:text-cyan-200"
+                  >
+                    Edit →
+                  </button>
+                </div>
               </div>
               <div className="mt-3 grid grid-cols-2 gap-2 text-[10px] sm:grid-cols-4">
                 {[
@@ -2266,19 +2290,24 @@ export default function RacingPage({
           </label>
         </RaceConsoleFrame>
         {raceSetupOverlay}
+        {carPickerOverlay}
+        {mapGalleryOverlay}
       </>
     );
   }
 
   if (screen === "six") {
     return (
-      <SixRacePage
-        trackId={selectedTrack}
-        envId={selectedEnv}
-        targetLaps={raceLaps}
-        onTrackChange={setSelectedTrack}
-        onExit={() => setScreen("menu")}
-      />
+      <>
+        <SixRacePage
+          trackId={selectedTrack}
+          envId={selectedEnv}
+          targetLaps={raceLaps}
+          onOpenMapGallery={() => setMapGalleryOpen(true)}
+          onExit={() => setScreen("menu")}
+        />
+        {mapGalleryOverlay}
+      </>
     );
   }
 
@@ -2513,6 +2542,7 @@ export default function RacingPage({
       </RaceConsoleFrame>
 
       {raceSetupOverlay}
+      {mapGalleryOverlay}
 
       <MultiplayerLobby
         open={lobbyOpen}

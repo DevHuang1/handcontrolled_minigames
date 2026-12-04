@@ -3,11 +3,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { playUiClick } from "@/lib/audio";
 import RaceConsoleFrame from "@/components/minigames/RaceConsoleFrame";
-import RaceMapPicker from "@/components/minigames/RaceMapPicker";
 import SixRaceArena from "@/components/minigames/SixRaceArena";
 import { useSixLocalRelay } from "@/hooks/useSixLocalRelay";
 import {
+  RACE_TRACKS,
   emptyRaceControl,
   sanitizeRaceControl,
   type RaceControl,
@@ -29,7 +30,7 @@ type SixRacePageProps = {
   trackId: RaceTrackId;
   envId: RaceEnvId;
   targetLaps: number;
-  onTrackChange: (next: RaceTrackId) => void;
+  onOpenMapGallery: () => void;
   onExit: () => void;
 };
 
@@ -49,7 +50,7 @@ export default function SixRacePage({
   trackId,
   envId,
   targetLaps,
-  onTrackChange,
+  onOpenMapGallery,
   onExit,
 }: SixRacePageProps) {
   const [hostOrigin, setHostOrigin] = useState("");
@@ -307,11 +308,27 @@ export default function SixRacePage({
         </aside>
 
         <div className="flex min-h-0 flex-col">
-          <RaceMapPicker
-            trackId={trackId}
-            onTrackChange={onTrackChange}
-            className="mb-3"
-          />
+          <div className="mb-3 flex items-center justify-between gap-2 rounded-2xl border border-cyan-300/25 bg-cyan-400/[0.045] px-3 py-2">
+            <div>
+              <div className="font-mono text-[8px] uppercase tracking-[0.2em] text-cyan-200/70">
+                Sprint map
+              </div>
+              <div className="text-xs font-bold text-white">
+                {RACE_TRACKS[trackId]?.name ?? trackId}
+              </div>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                playUiClick();
+                onOpenMapGallery();
+              }}
+              className="border-cyan-300/30 bg-cyan-400/10 font-mono text-[9px] uppercase tracking-[0.14em] text-cyan-100"
+            >
+              3D map gallery →
+            </Button>
+          </div>
           <div className="grid flex-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {seatCars.map((spec, seat) => {
               const status = seats.find((entry) => entry.seat === seat);

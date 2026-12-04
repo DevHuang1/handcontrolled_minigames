@@ -256,8 +256,10 @@ export default function SixRaceArena({
     ): boolean {
       const forwardX = Math.sin(car.heading);
       const forwardZ = Math.cos(car.heading);
-      const chase = sprint ? 9.2 : 11.6;
-      const height = sprint ? 4.4 : 5.3;
+      // Match the 1v1 arena: city sprints have low overhead bridges, so the
+      // six-player chase camera must stay below the deck as well.
+      const chase = sprint ? 8.6 : 11.6;
+      const height = sprint ? 3.0 : 5.3;
       const lookAhead = sprint ? 6.4 : 7.4;
       const desiredX = car.x - forwardX * chase;
       const desiredY = height;
