@@ -9,6 +9,7 @@ export type SixRelaySeat = {
   ready: boolean;
   gyro: boolean;
   gyroReady: boolean;
+  carId?: string;
   input: { steer: number; throttle: number; brake: boolean };
   inputAt: number;
 };
@@ -42,14 +43,19 @@ export function useSixLocalRelay({
 
   useEffect(() => {
     if (!enabled) {
-      setSeats([]);
-      setCode(null);
-      setError(null);
       lastInputAtRef.current.clear();
       lastStatusKeyRef.current = "";
-      return;
     }
-    setCode((current) => current ?? makeRaceRoomCode());
+    const frame = window.requestAnimationFrame(() => {
+      if (!enabled) {
+        setSeats([]);
+        setCode(null);
+        setError(null);
+        return;
+      }
+      setCode((current) => current ?? makeRaceRoomCode());
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, [enabled]);
 
   useEffect(() => {
@@ -88,7 +94,7 @@ export function useSixLocalRelay({
         const signature = active
           .map(
             (seat) =>
-              `${seat.seat}:${seat.ready}:${seat.gyro}:${seat.gyroReady}`,
+              `${seat.seat}:${seat.ready}:${seat.gyro}:${seat.gyroReady}:${seat.carId ?? ""}`,
           )
           .join("|");
         if (signature !== lastStatusKeyRef.current) {
@@ -99,6 +105,7 @@ export function useSixLocalRelay({
               ready: seat.ready,
               gyro: seat.gyro,
               gyroReady: seat.gyroReady,
+              carId: seat.carId,
             });
           }
         }
@@ -107,7 +114,7 @@ export function useSixLocalRelay({
           const previousSignature = previous
             .map(
               (seat) =>
-                `${seat.seat}:${seat.ready}:${seat.gyro}:${seat.gyroReady}`,
+                `${seat.seat}:${seat.ready}:${seat.gyro}:${seat.gyroReady}:${seat.carId ?? ""}`,
             )
             .join("|");
           return previousSignature === signature ? previous : active;

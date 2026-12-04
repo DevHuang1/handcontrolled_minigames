@@ -8,7 +8,10 @@ export type RaceCarId =
   | "gt-viper"
   | "hyper-cyber"
   | "apex-f1"
-  | "rally-turbo";
+  | "rally-turbo"
+  | "pontiac-firebird"
+  | "kraz-250"
+  | "dababy-car";
 
 export type RaceCarBodyStyle =
   | "ferrari"
@@ -211,6 +214,60 @@ export const RACE_CARS: Record<RaceCarId, RaceCarSpec> = {
     accelMul: 1.08,
     steerMul: 1.08,
     stats: { speed: 3, accel: 5, grip: 5 },
+  },
+  "pontiac-firebird": {
+    id: "pontiac-firebird",
+    name: "Pontiac Firebird",
+    classLabel: "2002 Trans Am",
+    tagline: "Black-and-gold muscle with a roaring V8 and planted rear end",
+    bodyStyle: "gt",
+    modelUrl: "/models/cars/pontiac_firebird_trans_am_2002.glb",
+    modelYawOffset: 0,
+    targetLength: 4.25,
+    primaryHex: 0x0f172a,
+    rivalHex: 0xf59e0b,
+    accentHex: 0x334155,
+    swatch: ["#111827", "#f59e0b"],
+    speedMul: 1.07,
+    accelMul: 1.03,
+    steerMul: 0.97,
+    stats: { speed: 5, accel: 4, grip: 3 },
+  },
+  "kraz-250": {
+    id: "kraz-250",
+    name: "KrAZ 250",
+    classLabel: "Dump Truck",
+    tagline: "A gigantic Soviet dump truck with unstoppable straight-line presence",
+    bodyStyle: "rally",
+    modelUrl: "/models/cars/kraz_250_dump_truck.glb",
+    modelYawOffset: 0,
+    targetLength: 5.9,
+    primaryHex: 0x6b7f3a,
+    rivalHex: 0xf59e0b,
+    accentHex: 0x1f2937,
+    swatch: ["#84cc16", "#4d7c0f"],
+    speedMul: 0.84,
+    accelMul: 0.9,
+    steerMul: 0.82,
+    stats: { speed: 2, accel: 3, grip: 2 },
+  },
+  "dababy-car": {
+    id: "dababy-car",
+    name: "DaBaby Car",
+    classLabel: "Meme GT",
+    tagline: "A tiny cartoon cruiser that somehow finds grip everywhere",
+    bodyStyle: "gt",
+    modelUrl: "/models/cars/dababy_car.glb",
+    modelYawOffset: -Math.PI / 2,
+    targetLength: 3.2,
+    primaryHex: 0x38bdf8,
+    rivalHex: 0xf472b6,
+    accentHex: 0x0f172a,
+    swatch: ["#38bdf8", "#a855f7"],
+    speedMul: 1.03,
+    accelMul: 1.1,
+    steerMul: 1.04,
+    stats: { speed: 4, accel: 5, grip: 4 },
   },
 };
 

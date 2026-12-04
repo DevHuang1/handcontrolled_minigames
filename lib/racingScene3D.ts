@@ -13,6 +13,7 @@ import {
   type RaceEnvId,
   type RaceEnvTheme,
 } from "./racingEnvironments";
+import { loadFittedRaceMap } from "./racingMapGlb";
 
 function seededRandom(seed: number): () => number {
   let state = seed >>> 0;
@@ -2055,10 +2056,13 @@ export function buildRacingWorld({
   scene: THREE.Scene;
   trackId: RaceTrackId;
   envId: RaceEnvId;
-}): { disposeTextures: () => void } {
+}): { disposeTextures: () => void; dispose: () => void } {
   const theme = resolveRaceEnv(envId);
   const trackMeta = RACE_TRACKS[trackId];
   const disposables: THREE.Texture[] = [];
+  const mapTheme = Boolean(theme.mapUrl);
+  let disposed = false;
+  let mapRoot: THREE.Group | null = null;
   const groundSize = Math.max(700, trackMeta.maxExtent * 4.8);
   const skyRadius = Math.max(420, trackMeta.maxExtent * 2.5);
   const worldScale = Math.max(1, trackMeta.maxExtent / 95);
@@ -2152,9 +2156,34 @@ export function buildRacingWorld({
     }),
   );
   ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -0.06;
+  ground.position.y = mapTheme ? -0.55 : -0.06;
   ground.receiveShadow = true;
   scene.add(ground);
+
+  if (theme.mapUrl) {
+    const extent = Math.max(1, trackMeta.maxExtent);
+    loadFittedRaceMap(theme.mapUrl, {
+      trackId,
+      trackExtent: extent,
+      mapScale: theme.mapScale,
+      rotation: theme.mapRotation,
+      yOffset: theme.mapYOffset,
+    })
+      ?.then((root) => {
+        if (disposed) return;
+        mapRoot = root;
+        root.traverse((object) => {
+          if (object instanceof THREE.Mesh) {
+            object.castShadow = false;
+            object.receiveShadow = true;
+          }
+        });
+        scene.add(root);
+      })
+      .catch(() => {
+        // Keep the generated circuit if the optional map cannot load.
+      });
+  }
 
   // Textured tarmac asphalt band
   const asphaltTexture = createAsphaltTexture(theme, trackMeta.totalLength);
@@ -2358,14 +2387,16 @@ export function buildRacingWorld({
   );
 
   // Environment-specific 3D models & trackside crowd
-  addOutdoorScenery(
-    scene,
-    trackId,
-    theme,
-    trackMeta.maxExtent,
-    trackMeta.halfWidth,
-    disposables,
-  );
+  if (!mapTheme) {
+    addOutdoorScenery(
+      scene,
+      trackId,
+      theme,
+      trackMeta.maxExtent,
+      trackMeta.halfWidth,
+      disposables,
+    );
+  }
   addTrackCrowd(scene, trackId, trackMeta.halfWidth, trackMeta.totalLength);
 
   if (theme.stars) {
@@ -2400,6 +2431,13 @@ export function buildRacingWorld({
   return {
     disposeTextures: () => {
       for (const tex of disposables) tex.dispose();
+    },
+    dispose: () => {
+      disposed = true;
+      if (mapRoot) {
+        scene.remove(mapRoot);
+        mapRoot = null;
+      }
     },
   };
 }

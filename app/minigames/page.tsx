@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import SoundToggleButton from "@/components/SoundToggleButton";
 import { playUiBack, playUiClick, playUiConfirm, playUiHover } from "@/lib/audio";
 import { dynamicWithRetry } from "@/lib/dynamicWithRetry";
+import { gameFromSearch, roomCodeFromSearch } from "@/lib/multiplayer";
 
 const CheckersPage = dynamicWithRetry(
   () => import("@/components/minigames/CheckersPage"),
@@ -137,11 +138,32 @@ export default function MinigamesPage() {
   const [selected, setSelected] = useState(0);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [inviteCode, setInviteCode] = useState<string | null>(null);
   const current = GAMES[selected];
+
+  // Invite links generated inside a minigame look like
+  // /minigames?game=racing&mp=ABC234. Launch that game with the code ready so
+  // the guest lands on the room join screen instead of the library.
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      const code = roomCodeFromSearch(window.location.search);
+      if (!code) return;
+      const target = gameFromSearch(window.location.search);
+      const match = GAMES.find((entry) => entry.id === target);
+      const entry = match ?? GAMES.find((gameEntry) => gameEntry.id === "racing");
+      if (!entry) return;
+      setSelected(GAMES.findIndex((gameEntry) => gameEntry.id === entry.id));
+      setInviteCode(code);
+      setGame(entry.id);
+      setLibraryOpen(false);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
 
   function exitGame(): void {
     setGame(null);
     setLibraryOpen(false);
+    setInviteCode(null);
   }
 
   function openLibrary(): void {
@@ -207,19 +229,23 @@ export default function MinigamesPage() {
     };
   }, [current.id, game, libraryOpen]);
 
+  const inviteProps = {
+    initialInviteCode: inviteCode,
+    onInviteCodeConsumed: () => setInviteCode(null),
+  };
   const gameView =
     game === "checkers" ? (
-      <CheckersPage onExit={exitGame} />
+      <CheckersPage onExit={exitGame} {...inviteProps} />
     ) : game === "wand" ? (
-      <WandPage onExit={exitGame} />
+      <WandPage onExit={exitGame} {...inviteProps} />
     ) : game === "pong" ? (
-      <PingPongPage onExit={exitGame} />
+      <PingPongPage onExit={exitGame} {...inviteProps} />
     ) : game === "airHockey" ? (
-      <AirHockeyPage onExit={exitGame} />
+      <AirHockeyPage onExit={exitGame} {...inviteProps} />
     ) : game === "badminton" ? (
-      <BadmintonPage onExit={exitGame} />
+      <BadmintonPage onExit={exitGame} {...inviteProps} />
     ) : game === "racing" ? (
-      <RacingPage onExit={exitGame} />
+      <RacingPage onExit={exitGame} {...inviteProps} />
     ) : null;
 
   return (

@@ -118,8 +118,18 @@ export default function MultiplayerLobby({
   const canJoin = isValidRoomCode(code) && !busy;
   const hasInvalidChars =
     code.length === ROOM_CODE_LENGTH && !isValidRoomCode(code);
-  const sideLabel =
-    color === "w" ? "You are White" : color === "b" ? "You are Black" : null;
+  const racing = gameId === "racing";
+  const sideLabel = racing
+    ? color === "w"
+      ? "You are Player 1"
+      : color === "b"
+        ? "You are Player 2"
+        : null
+    : color === "w"
+      ? "You are White"
+      : color === "b"
+        ? "You are Black"
+        : null;
 
   async function copyInvite(): Promise<void> {
     if (!roomCode) return;
@@ -158,11 +168,12 @@ export default function MultiplayerLobby({
                 id="multiplayer-lobby-title"
                 className="text-lg font-semibold tracking-tight"
               >
-                Play a friend
+                {racing ? "Host a 2-player race" : "Play a friend"}
               </h2>
               <p className="mt-1 text-xs text-zinc-400 light:text-stone-600">
-                Human vs human in the 3D hand arena. Each player needs a
-                webcam.
+                {racing
+                  ? "Create a room and share the code. Both drivers scan a phone wheel QR and ready up before the start."
+                  : "Human vs human in the 3D hand arena. Each player needs a webcam."}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -236,10 +247,9 @@ export default function MultiplayerLobby({
               </div>
 
               <p className="text-[11px] leading-relaxed text-zinc-500 light:text-stone-600">
-                Send the code or link to your friend. When they join, the board
-                switches to two human players: each side controls only its own
-                pieces with its hand, and your camera feeds are shared
-                peer-to-peer with an emotion badge.
+                {racing
+                  ? "Send the code or link to your rival. When they join, both of you get a personal wheel QR: scan it, enable gyro, calibrate, and tap Ready. The host starts only after both wheels are ready."
+                  : "Send the code or link to your friend. When they join, the board switches to two human players: each side controls only its own pieces with its hand, and your camera feeds are shared peer-to-peer with an emotion badge."}
               </p>
 
               {error && (
@@ -270,12 +280,16 @@ export default function MultiplayerLobby({
                 disabled={busy}
                 onClick={() => onCreate(name)}
               >
-                {phase === "connecting" ? "Creating room…" : "Create a room"}
+                {phase === "connecting"
+                  ? "Creating room…"
+                  : racing
+                    ? "Create a race room"
+                    : "Create a room"}
               </Button>
 
               <div className="flex items-center gap-3 text-[10px] uppercase tracking-wider text-zinc-500 light:text-stone-500">
                 <span className="h-px flex-1 bg-zinc-800 light:bg-stone-200" />
-                or join a friend
+                or join a room
                 <span className="h-px flex-1 bg-zinc-800 light:bg-stone-200" />
               </div>
 
@@ -300,7 +314,7 @@ export default function MultiplayerLobby({
                   disabled={!canJoin}
                   onClick={submitJoin}
                 >
-                  Join
+                  Join room
                 </Button>
               </div>
               {hasInvalidChars && (
@@ -316,10 +330,9 @@ export default function MultiplayerLobby({
               )}
 
               <p className="text-[11px] leading-relaxed text-zinc-500 light:text-stone-600">
-                Hand tracking runs locally in each browser. The opponent&apos;s
-                camera is sent directly to you over WebRTC and relaying stays in
-                your own room — the server only validates moves and passes
-                connection details.
+                {racing
+                  ? "Two-player racing uses a shared room code and a host-owned physics simulation. Your phone wheel connects over the same room relay; nothing else leaves the two devices."
+                  : "Hand tracking runs locally in each browser. The opponent's camera is sent directly to you over WebRTC and relaying stays in your own room — the server only validates moves and passes connection details."}
               </p>
             </div>
           )}

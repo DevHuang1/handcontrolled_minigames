@@ -24,7 +24,7 @@ import {
   resolveRaceCar,
   type RaceCarId,
 } from "@/lib/racingCars";
-import { resolveRaceEnv, type RaceEnvId } from "@/lib/racingEnvironments";
+import type { RaceEnvId } from "@/lib/racingEnvironments";
 import {
   SIX_RACE_CAR_IDS,
   SIX_RACE_PALETTE,
@@ -75,13 +75,6 @@ const EMPTY_HUD: SixHud = {
   order: [],
   cars: [],
 };
-
-function lerpAngle(from: number, to: number, amount: number): number {
-  let delta = to - from;
-  while (delta > Math.PI) delta -= Math.PI * 2;
-  while (delta < -Math.PI) delta += Math.PI * 2;
-  return from + delta * amount;
-}
 
 function angleDelta(from: number, to: number): number {
   let delta = to - from;
@@ -458,6 +451,7 @@ export default function SixRaceArena({
         }
       });
       world.disposeTextures();
+      world.dispose();
       scene.clear();
     };
     // Rebuild on a new race or when the selected track/cars change.

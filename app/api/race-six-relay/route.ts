@@ -18,6 +18,7 @@ type Seat = {
   ready: boolean;
   gyro: boolean;
   gyroReady: boolean;
+  carId: string;
 };
 
 type RelayRoom = {
@@ -99,6 +100,7 @@ function hostPayload(room: RelayRoom, now: number) {
       ready: seat.ready,
       gyro: seat.gyro,
       gyroReady: seat.gyroReady,
+      carId: seat.carId,
       input: seat.input,
       inputAt: seat.inputAt,
     }));
@@ -191,6 +193,7 @@ export async function POST(request: Request) {
         ready: false,
         gyro: false,
         gyroReady: false,
+        carId: "",
       };
       room.seats.set(free, seat);
     }
@@ -233,6 +236,9 @@ export async function POST(request: Request) {
     seat.ready = status.ready === true;
     seat.gyro = status.gyro === true;
     seat.gyroReady = status.gyroReady === true;
+    if (typeof status.carId === "string") {
+      seat.carId = status.carId.slice(0, 40);
+    }
   }
 
   return NextResponse.json(

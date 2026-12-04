@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import SoundToggleButton from "@/components/SoundToggleButton";
 import { useMultiplayer } from "@/hooks/useMultiplayer";
 import { playConnectSound, playUiClick, playUiConfirm } from "@/lib/audio";
+import { SHOWROOM_CAR_LIST, type RaceCarId } from "@/lib/racingCars";
+import { SIX_RACE_CAR_IDS } from "@/lib/sixRace";
 import {
   tiltAxisForOrientation,
   tiltSignForOrientation,
@@ -30,7 +32,11 @@ function clamp(value: number, min: number, max: number): number {
  * needed, so this page is intentionally tiny and touch-first.
  */
 export default function RaceWheelPage() {
-  const multiplayer = useMultiplayer({ localStream: null, dataRelay: true });
+  const multiplayer = useMultiplayer({
+    localStream: null,
+    dataRelay: true,
+    persistName: false,
+  });
   const { phase, error, joinRoom, sendRelay } = multiplayer;
   const [code, setCode] = useState<string | null>(null);
   const [player, setPlayer] = useState(1);
@@ -45,6 +51,7 @@ export default function RaceWheelPage() {
   const [gyroEnabled, setGyroEnabled] = useState(false);
   const [sixMode, setSixMode] = useState(false);
   const [sixSeat, setSixSeat] = useState<number | null>(null);
+  const [sixCarId, setSixCarId] = useState<RaceCarId | null>(null);
   const [sixConnected, setSixConnected] = useState(false);
   const [sixHostConnected, setSixHostConnected] = useState(false);
   const [sixError, setSixError] = useState<string | null>(null);
@@ -90,9 +97,12 @@ export default function RaceWheelPage() {
     gyroAxisRef.current = gyroAxis;
     gyroNeutralRef.current = null;
     gyroSmoothRef.current = 0;
-    setGyroCalibrated(false);
     readyRef.current = false;
-    setReady(false);
+    const frame = window.requestAnimationFrame(() => {
+      setGyroCalibrated(false);
+      setReady(false);
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, [gyroAxis]);
 
   useEffect(() => {
@@ -100,10 +110,12 @@ export default function RaceWheelPage() {
       gyroSmoothRef.current = 0;
       inputRef.current = { ...inputRef.current, steer: 0 };
       notifyInputRef.current();
-      setInput((current) =>
-        current.steer === 0 ? current : { ...current, steer: 0 },
+      const frame = window.requestAnimationFrame(() =>
+        setInput((current) =>
+          current.steer === 0 ? current : { ...current, steer: 0 },
+        ),
       );
-      return;
+      return () => window.cancelAnimationFrame(frame);
     }
 
     let seen = false;
@@ -224,6 +236,17 @@ export default function RaceWheelPage() {
   }
 
   const gyroReady = !gyroEnabled || gyroCalibrated;
+  const selectedSixCar: RaceCarId =
+    sixCarId ??
+    (sixSeat !== null
+      ? (SIX_RACE_CAR_IDS[sixSeat] ?? SIX_RACE_CAR_IDS[0])
+      : SIX_RACE_CAR_IDS[0]);
+
+  function chooseSixCar(carId: RaceCarId): void {
+    playUiClick();
+    setSixCarId(carId);
+    markNotReady();
+  }
 
   function markReady(): void {
     if (!gyroReady) return;
@@ -246,12 +269,17 @@ export default function RaceWheelPage() {
 
   useEffect(() => {
     if (sixMode || phase !== "ready" || localMode) return;
-    sendRelay({
+    const payload = {
       t: "race-controller-status",
       ready: readyRef.current,
       gyro: gyroEnabled,
       gyroReady,
-    });
+    };
+    sendRelay(payload);
+    // Repeat the readiness heartbeat so a desktop that joins late still sees
+    // the phone's calibrated/ready state.
+    const timer = window.setInterval(() => sendRelay(payload), 2000);
+    return () => window.clearInterval(timer);
   }, [gyroEnabled, gyroReady, localMode, phase, ready, sendRelay, sixMode]);
 
   useEffect(() => {
@@ -354,7 +382,7 @@ export default function RaceWheelPage() {
       if (flushTimer !== null) window.clearTimeout(flushTimer);
       window.clearInterval(heartbeat);
     };
-  }, [phase, sendRelay, localMode]);
+  }, [phase, sendRelay, localMode, sixMode]);
 
   useEffect(() => {
     if (sixMode || !localMode || !code) return;
@@ -422,10 +450,12 @@ export default function RaceWheelPage() {
     let cancelled = false;
     let timer = 0;
     sixSeatRef.current = null;
-    setSixSeat(null);
-    setSixConnected(false);
     sixConnectedRef.current = false;
-    setSixError(null);
+    const frame = window.requestAnimationFrame(() => {
+      setSixSeat(null);
+      setSixConnected(false);
+      setSixError(null);
+    });
 
     const register = async () => {
       try {
@@ -453,6 +483,9 @@ export default function RaceWheelPage() {
           return;
         }
         if (cancelled) return;
+        // The reset above is deferred one frame; cancel it if registration
+        // finished first, otherwise it would wipe the assigned seat.
+        window.cancelAnimationFrame(frame);
         const seat = Number(data.seat);
         sixSeatRef.current = seat;
         setSixSeat(seat);
@@ -474,6 +507,7 @@ export default function RaceWheelPage() {
     void register();
     return () => {
       cancelled = true;
+      window.cancelAnimationFrame(frame);
       window.clearTimeout(timer);
     };
   }, [sixMode, code]);
@@ -495,6 +529,7 @@ export default function RaceWheelPage() {
               ready: readyRef.current,
               gyro: gyroEnabled,
               gyroReady,
+              carId: selectedSixCar,
             },
           }),
           cache: "no-store",
@@ -516,7 +551,15 @@ export default function RaceWheelPage() {
     return () => {
       cancelled = true;
     };
-  }, [sixMode, sixSeat, code, ready, gyroEnabled, gyroReady]);
+  }, [
+    sixMode,
+    sixSeat,
+    code,
+    ready,
+    gyroEnabled,
+    gyroReady,
+    selectedSixCar,
+  ]);
 
   useEffect(() => {
     if (!sixMode || sixSeat === null || !code) return;
@@ -818,6 +861,46 @@ export default function RaceWheelPage() {
               </p>
             )}
           </>
+        )}
+
+        {sixMode && sixSeat !== null && (
+          <div className="mt-2 border-t border-white/10 pt-2">
+            <div className="flex items-center justify-between font-mono text-[9px] uppercase tracking-[0.16em]">
+              <span className="text-white/40">Your car</span>
+              <span className="text-emerald-200">
+                {SHOWROOM_CAR_LIST.find((car) => car.id === selectedSixCar)
+                  ?.name ?? selectedSixCar}
+              </span>
+            </div>
+            <div className="mt-1.5 flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none]">
+              {SHOWROOM_CAR_LIST.map((car) => {
+                const active = car.id === selectedSixCar;
+                return (
+                  <button
+                    key={car.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => chooseSixCar(car.id)}
+                    className={`w-20 shrink-0 rounded-lg border p-1.5 text-left transition ${
+                      active
+                        ? "border-emerald-300/70 bg-emerald-400/15"
+                        : "border-white/10 bg-white/[0.04]"
+                    }`}
+                  >
+                    <span
+                      className="block h-3.5 w-full rounded border border-white/15"
+                      style={{
+                        background: `linear-gradient(135deg, ${car.swatch[0]}, ${car.swatch[1]})`,
+                      }}
+                    />
+                    <span className="mt-1 block truncate text-[9px] font-semibold text-white/80">
+                      {car.name}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         )}
 
         <div className="mt-2 flex items-center justify-center gap-2 border-t border-white/10 pt-2">

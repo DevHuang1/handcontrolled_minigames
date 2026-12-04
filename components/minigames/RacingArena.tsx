@@ -748,6 +748,7 @@ export default function RacingArena({
       renderer.dispose();
       renderer.forceContextLoss();
       world.disposeTextures();
+      world.dispose();
       scene.traverse((object) => {
         if (object instanceof THREE.Mesh || object instanceof THREE.Points) {
           object.geometry.dispose();

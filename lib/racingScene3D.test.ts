@@ -34,6 +34,7 @@ describe("racingScene3D", () => {
         expect(shadowLightCount).toBe(1);
         expect(meshCount).toBeGreaterThan(20);
         expect(() => world.disposeTextures()).not.toThrow();
+        expect(() => world.dispose()).not.toThrow();
       }
     }
   }, 30_000);

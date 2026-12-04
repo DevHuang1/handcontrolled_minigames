@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import SixRaceArena from "@/components/minigames/SixRaceArena";
@@ -18,7 +18,11 @@ import {
   SIX_RACE_PALETTE,
   SIX_RACE_PLAYER_COUNT,
 } from "@/lib/sixRace";
-import { resolveRaceCar } from "@/lib/racingCars";
+import {
+  isRaceCarId,
+  resolveRaceCar,
+  type RaceCarId,
+} from "@/lib/racingCars";
 
 type SixRacePageProps = {
   trackId: RaceTrackId;
@@ -52,8 +56,9 @@ export default function SixRacePage({
   const [qrError, setQrError] = useState<string | null>(null);
   const [started, setStarted] = useState(false);
   const [raceKey, setRaceKey] = useState(0);
+  const [startedCarIds, setStartedCarIds] =
+    useState<readonly RaceCarId[]>(SIX_RACE_CAR_IDS);
   const controlsRef = useRef<Record<number, RaceControl>>({});
-  const carSpecs = SIX_RACE_CAR_IDS.map((id) => resolveRaceCar(id));
 
   const onInput = useCallback((seat: number, payload: Record<string, unknown>) => {
     const control = sanitizeRaceControl(payload);
@@ -76,6 +81,15 @@ export default function SixRacePage({
   const readySeats = Array.from({ length: SIX_RACE_PLAYER_COUNT }, (_, seat) =>
     seats.some((entry) => entry.seat === seat && entry.ready),
   );
+  const seatCarIds = useMemo(
+    () =>
+      Array.from({ length: SIX_RACE_PLAYER_COUNT }, (_, seat) => {
+        const chosen = seats.find((entry) => entry.seat === seat)?.carId;
+        return isRaceCarId(chosen) ? chosen : SIX_RACE_CAR_IDS[seat];
+      }),
+    [seats],
+  );
+  const seatCars = seatCarIds.map((id) => resolveRaceCar(id));
   const canStart = connectedCount === 0 || readyCount === connectedCount;
   const error = qrError ?? relay.error;
 
@@ -96,19 +110,28 @@ export default function SixRacePage({
     let cancelled = false;
     if (!hostOrigin || !relay.code) return;
     const url = `${hostOrigin}/race/wheel?room=${relay.code}&local=1&six=1`;
-    setQr(null);
-    setRoomUrl(url);
-    setCopied(false);
-    setQrError(null);
+    const frame = window.requestAnimationFrame(() => {
+      setQr(null);
+      setRoomUrl(url);
+      setCopied(false);
+      setQrError(null);
+    });
     createQrDataUrl(url)
       .then((value) => {
-        if (!cancelled) setQr(value);
+        if (!cancelled) {
+          window.cancelAnimationFrame(frame);
+          setQr(value);
+        }
       })
       .catch(() => {
-        if (!cancelled) setQrError("Could not generate the controller QR.");
+        if (!cancelled) {
+          window.cancelAnimationFrame(frame);
+          setQrError("Could not generate the controller QR.");
+        }
       });
     return () => {
       cancelled = true;
+      window.cancelAnimationFrame(frame);
     };
   }, [hostOrigin, relay.code]);
 
@@ -154,12 +177,14 @@ export default function SixRacePage({
   function beginRace(): void {
     if (!canStart) return;
     resetControls();
+    setStartedCarIds([...seatCarIds]);
     setStarted(true);
     setRaceKey((value) => value + 1);
   }
 
   function rematch(): void {
     resetControls();
+    setStartedCarIds([...seatCarIds]);
     setRaceKey((value) => value + 1);
   }
 
@@ -176,7 +201,7 @@ export default function SixRacePage({
         trackId={trackId}
         envId={envId}
         targetLaps={targetLaps}
-        carIds={SIX_RACE_CAR_IDS}
+        carIds={startedCarIds}
         controlsRef={controlsRef}
         remoteSeats={readySeats}
         onExit={onExit}
@@ -206,7 +231,7 @@ export default function SixRacePage({
           </h1>
           <p className="mx-auto mt-3 max-w-3xl text-sm leading-relaxed text-white/55 light:text-stone-600">
             Every phone scans the same QR and is assigned the next free seat.
-            Enable tilt steering and tap{" "}
+            Pick a car, enable tilt steering, and tap{" "}
             <span className="text-white/80">Ready for race</span> on each phone.
             The host starts only when every connected phone is ready. Empty
             seats are filled by the AI.
@@ -277,7 +302,7 @@ export default function SixRacePage({
         </div>
 
         <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {carSpecs.map((spec, seat) => {
+          {seatCars.map((spec, seat) => {
             const status = seats.find((entry) => entry.seat === seat);
             const isConnected = connectedSeats.has(seat);
             const isReady = Boolean(isConnected && status?.ready);
@@ -317,7 +342,7 @@ export default function SixRacePage({
                         ? "Gyro ready"
                         : "Wheel ready"
                       : isConnected
-                        ? "Tap Ready on phone"
+                        ? "Pick car & Ready"
                         : "Waiting"}
                   </Badge>
                 </div>

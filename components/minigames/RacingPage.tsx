@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { playUiClick } from "@/lib/audio";
 import MultiplayerLobby from "@/components/MultiplayerLobby";
 import CarShowroom3D from "@/components/minigames/CarShowroom3D";
+import RaceConsoleFrame from "@/components/minigames/RaceConsoleFrame";
+import RaceJoinRoom from "@/components/minigames/RaceJoinRoom";
 import RacingArena from "@/components/minigames/RacingArena";
 import SixRacePage from "@/components/minigames/SixRacePage";
 import { storedMultiplayerName, useMultiplayer } from "@/hooks/useMultiplayer";
@@ -15,19 +17,23 @@ import {
   DEFAULT_RIVAL_CAR,
   SHOWROOM_CAR_LIST,
   isRaceCarId,
+  resolveRaceCar,
   type RaceCarId,
 } from "@/lib/racingCars";
 import {
   DEFAULT_RACE_ENV,
   RACE_ENV_LIST,
+  resolveRaceEnv,
   type RaceEnvId,
 } from "@/lib/racingEnvironments";
+import { preloadRaceMap } from "@/lib/racingMapGlb";
 import {
   DEFAULT_RACE_TRACK,
   RACE_LAPS,
   RACE_LAP_OPTIONS,
   RACE_TRACK_HALF_WIDTH,
   RACE_TRACK_LIST,
+  RACE_TRACKS,
   emptyRaceControl,
   parseRaceSnapshot,
   sanitizeRaceControl,
@@ -43,8 +49,67 @@ type RacingPageProps = {
   onInviteCodeConsumed?: () => void;
 };
 
-type Screen = "garage" | "menu" | "practice" | "split" | "online" | "six";
+type Screen =
+  | "garage"
+  | "menu"
+  | "practice"
+  | "split"
+  | "online"
+  | "online-setup"
+  | "join"
+  | "six";
 type ControlSource = "none" | "keyboard" | "relay";
+
+type WheelStatus = {
+  connected: boolean;
+  ready: boolean;
+  gyro: boolean;
+  gyroReady: boolean;
+};
+
+const EMPTY_WHEEL_STATUS: WheelStatus = {
+  connected: false,
+  ready: false,
+  gyro: false,
+  gyroReady: false,
+};
+
+const RACE_MODE_TILES = [
+  {
+    id: "split",
+    title: "Split Screen",
+    tag: "Local",
+    description: "Two phone wheels, two views on this screen.",
+    icon: "📱",
+    accent: "#22d3ee",
+  },
+  {
+    id: "online",
+    title: "Host Online",
+    tag: "2P Online",
+    description: "Invite a friend. Both drivers scan wheel QRs.",
+    icon: "🌐",
+    accent: "#fb7185",
+  },
+  {
+    id: "six",
+    title: "Six-Player Grid",
+    tag: "Party",
+    description: "Six phones, six views. Empty seats race as AI.",
+    icon: "🏁",
+    accent: "#34d399",
+  },
+  {
+    id: "practice",
+    title: "Practice Run",
+    tag: "Solo",
+    description: "Learn the racing line against the AI.",
+    icon: "🤖",
+    accent: "#fbbf24",
+  },
+] as const;
+
+type RaceModeId = (typeof RACE_MODE_TILES)[number]["id"];
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -90,6 +155,207 @@ function StatBar({
           }`}
           style={{ width: `${Math.min(100, Math.max(0, (value / 5) * 100))}%` }}
         />
+      </div>
+    </div>
+  );
+}
+
+function RaceWheelCard({
+  title,
+  subtitle,
+  accent,
+  qr,
+  code,
+  connected,
+  ready,
+  gyro,
+  gyroReady,
+  isSelf,
+  carId,
+  onCarChange,
+}: {
+  title: string;
+  subtitle: string;
+  accent: "cyan" | "rose";
+  qr: string | null;
+  code: string | null;
+  connected: boolean;
+  ready: boolean;
+  gyro: boolean;
+  gyroReady: boolean;
+  isSelf: boolean;
+  carId?: RaceCarId | null;
+  onCarChange?: (next: RaceCarId) => void;
+}) {
+  const carSpec = carId ? resolveRaceCar(carId) : null;
+  const activeCarClass =
+    accent === "cyan"
+      ? "border-cyan-300/70 bg-cyan-400/12"
+      : "border-rose-300/70 bg-rose-400/12";
+  const accentText = accent === "cyan" ? "text-cyan-300" : "text-rose-300";
+  const border = ready
+    ? accent === "cyan"
+      ? "border-cyan-400/55 bg-cyan-400/[0.06]"
+      : "border-rose-400/55 bg-rose-400/[0.06]"
+    : connected
+      ? "border-amber-400/40 bg-amber-400/[0.04]"
+      : "border-white/12 bg-white/[0.03]";
+  const statusLabel = ready
+    ? gyro
+      ? "Gyro ready"
+      : "Wheel ready"
+    : connected
+      ? "Tap Ready on phone"
+      : "Waiting for phone";
+  const statusVariant = ready ? "success" : connected ? "warning" : "outline";
+
+  return (
+    <div className={`rounded-2xl border p-4 ${border}`}>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <div className="font-mono text-[10px] uppercase tracking-[0.24em] text-white/45">
+            {title}
+          </div>
+          <div className={`mt-0.5 text-lg font-bold ${accentText}`}>
+            {subtitle}
+          </div>
+        </div>
+        <Badge variant={statusVariant}>{statusLabel}</Badge>
+      </div>
+
+      <div className="mt-4 flex flex-col items-center gap-3 sm:flex-row sm:items-start">
+        {isSelf || qr ? (
+          <div className="flex h-40 w-40 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white p-1.5 shadow-xl">
+            {qr ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={qr}
+                alt="QR code for your phone wheel"
+                className="h-full w-full rounded-lg"
+              />
+            ) : (
+              <span className="px-3 text-center font-mono text-[9px] uppercase tracking-[0.16em] text-[#05070f]/50">
+                {connected ? "Wheel connected" : "Building QR…"}
+              </span>
+            )}
+          </div>
+        ) : (
+          <div className="flex h-40 w-40 shrink-0 items-center justify-center rounded-xl border border-dashed border-white/15 bg-black/30 p-3 text-center">
+            <span className="font-mono text-[9px] uppercase tracking-[0.16em] text-white/35">
+              {connected ? "Wheel linked" : "They scan their own QR"}
+            </span>
+          </div>
+        )}
+        <div className="min-w-0 text-center sm:text-left">
+          <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/40">
+            Controller code
+          </div>
+          <div className="font-mono text-2xl font-black tracking-[0.22em] text-white">
+            {code ?? "—"}
+          </div>
+          <div className="mt-2 flex flex-wrap justify-center gap-1.5 sm:justify-start">
+            <span
+              className={`rounded-full border px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.14em] ${
+                connected
+                  ? "border-emerald-300/35 bg-emerald-400/10 text-emerald-200"
+                  : "border-white/15 bg-white/5 text-white/45"
+              }`}
+            >
+              {connected ? "Phone linked" : "Phone offline"}
+            </span>
+            <span
+              className={`rounded-full border px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.14em] ${
+                gyro && gyroReady
+                  ? "border-cyan-300/35 bg-cyan-400/10 text-cyan-200"
+                  : "border-white/15 bg-white/5 text-white/45"
+              }`}
+            >
+              {!connected
+                ? "No wheel yet"
+                : gyro && gyroReady
+                  ? "Gyro calibrated"
+                  : gyro
+                    ? "Calibrate gyro"
+                    : "Wheel mode"}
+            </span>
+          </div>
+          <p className="mt-2 max-w-[15rem] text-[11px] leading-relaxed text-white/45">
+            {isSelf
+              ? "Choose a car, scan this with your phone, enable tilt steering, calibrate while level, then tap Ready."
+              : ready
+                ? "Your opponent is ready for the start."
+                : connected
+                  ? "Your opponent is picking a car and setting up their wheel."
+                  : "Waiting for your opponent to scan their own QR."}
+          </p>
+        </div>
+      </div>
+
+      <div className="mt-4 border-t border-white/10 pt-3">
+        <div className="mb-2 flex items-center justify-between">
+          <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/40">
+            Car
+          </span>
+          <span className="font-mono text-[9px] uppercase tracking-[0.14em] text-white/30">
+            {onCarChange
+              ? "Tap to switch"
+              : carSpec
+                ? carSpec.classLabel
+                : "Choosing…"}
+          </span>
+        </div>
+        {onCarChange ? (
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+            {SHOWROOM_CAR_LIST.map((car) => {
+              const active = car.id === carId;
+              return (
+                <button
+                  key={car.id}
+                  type="button"
+                  onClick={() => {
+                    playUiClick();
+                    onCarChange(car.id);
+                  }}
+                  className={`rounded-lg border p-2 text-left transition ${
+                    active
+                      ? activeCarClass
+                      : "border-white/10 bg-white/[0.03] hover:border-white/25 hover:bg-white/[0.06]"
+                  }`}
+                >
+                  <span
+                    className="block h-4 w-full rounded border border-white/15"
+                    style={{
+                      background: `linear-gradient(135deg, ${car.swatch[0]}, ${car.swatch[1]})`,
+                    }}
+                  />
+                  <span className="mt-1 block truncate text-[10px] font-bold text-white">
+                    {car.name}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="flex items-center gap-2 rounded-lg border border-white/10 bg-black/25 px-2.5 py-2">
+            {carSpec ? (
+              <>
+                <span
+                  className="h-5 w-8 shrink-0 rounded-md border border-white/20"
+                  style={{
+                    background: `linear-gradient(135deg, ${carSpec.swatch[0]}, ${carSpec.swatch[1]})`,
+                  }}
+                />
+                <span className="min-w-0 truncate text-xs font-bold text-white">
+                  {carSpec.name}
+                </span>
+              </>
+            ) : (
+              <span className="font-mono text-[9px] uppercase tracking-[0.14em] text-white/35">
+                Opponent is choosing…
+              </span>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -215,7 +481,7 @@ function TrackAndEnvPicker({
             World Environment
           </span>
           <span className="font-mono text-[10px] text-white/40">
-            Outdoor sky &amp; shadows
+            Sky, shadows &amp; 3D maps
           </span>
         </div>
         <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
@@ -246,6 +512,11 @@ function TrackAndEnvPicker({
                     <span className="truncate text-xs font-bold text-white">
                       {env.name}
                     </span>
+                    {env.mapUrl && (
+                      <span className="shrink-0 rounded border border-cyan-300/30 bg-cyan-400/10 px-1 py-0.5 font-mono text-[8px] uppercase tracking-[0.12em] text-cyan-200">
+                        3D map
+                      </span>
+                    )}
                   </div>
                   {!compact && (
                     <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-white/45">
@@ -406,7 +677,7 @@ export default function RacingPage({
   onInviteCodeConsumed,
 }: RacingPageProps) {
   const [screen, setScreen] = useState<Screen>(
-    initialInviteCode ? "menu" : "garage",
+    initialInviteCode ? "join" : "garage",
   );
   const [selectedTrack, setSelectedTrack] =
     useState<RaceTrackId>(DEFAULT_RACE_TRACK);
@@ -417,10 +688,13 @@ export default function RacingPage({
     useState<RaceCarId>(DEFAULT_RIVAL_CAR);
   const [selectedLaps, setSelectedLaps] = useState<number>(RACE_LAPS);
   const [guestCarB, setGuestCarB] = useState<RaceCarId | null>(null);
+  const [peerHostCar, setPeerHostCar] = useState<RaceCarId | null>(null);
   const [splitStarted, setSplitStarted] = useState(false);
   const [practiceStarted, setPracticeStarted] = useState(false);
   const [raceKey, setRaceKey] = useState(0);
-  const [lobbyOpen, setLobbyOpen] = useState(Boolean(initialInviteCode));
+  const [modeFocus, setModeFocus] = useState<RaceModeId>("online");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [lobbyOpen, setLobbyOpen] = useState(false);
   const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(
     initialInviteCode,
   );
@@ -433,6 +707,10 @@ export default function RacingPage({
   );
   const [practiceQr, setPracticeQr] = useState<string | null>(null);
   const [onlineWheelQr, setOnlineWheelQr] = useState<string | null>(null);
+  const [onlineWheelStatus, setOnlineWheelStatus] =
+    useState<WheelStatus>(EMPTY_WHEEL_STATUS);
+  const [peerWheelStatus, setPeerWheelStatus] =
+    useState<WheelStatus | null>(null);
   const [qrError, setQrError] = useState<string | null>(null);
   const controlsRef = useRef<Record<RaceColor, RaceControl>>(neutralControls());
   const sourceRef = useRef<Record<RaceColor, ControlSource>>({
@@ -457,6 +735,21 @@ export default function RacingPage({
     splitStartedRef.current = splitStarted;
   }, [splitStarted]);
 
+  // Warm imported 3D maps while the player is still browsing the garage so
+  // the race does not hitch when the map appears.
+  useEffect(() => {
+    const env = resolveRaceEnv(selectedEnv);
+    if (!env.mapUrl) return;
+    const track = RACE_TRACKS[selectedTrack];
+    preloadRaceMap(env.mapUrl, {
+      trackId: selectedTrack,
+      trackExtent: track.maxExtent,
+      mapScale: env.mapScale,
+      rotation: env.mapRotation,
+      yOffset: env.mapYOffset,
+    });
+  }, [selectedTrack, selectedEnv]);
+
   const setRelayControl = useCallback((color: RaceColor, payload: unknown) => {
     const control = sanitizeRaceControl(payload);
     if (!control) return;
@@ -480,16 +773,19 @@ export default function RacingPage({
   const splitA = useMultiplayer({
     localStream: null,
     dataRelay: true,
+    persistName: false,
     onRelay: handleSplitRelayA,
   });
   const splitB = useMultiplayer({
     localStream: null,
     dataRelay: true,
+    persistName: false,
     onRelay: handleSplitRelayB,
   });
   const practiceWs = useMultiplayer({
     localStream: null,
     dataRelay: true,
+    persistName: false,
     onRelay: handleSplitRelayA,
   });
   const practiceUsingLocal = practiceWs.phase === "error";
@@ -501,6 +797,15 @@ export default function RacingPage({
     (payload: Record<string, unknown>) => {
       if (payload.t === "race-input") {
         setRelayControl(onlineColorRef.current, payload);
+        return;
+      }
+      if (payload.t === "race-controller-status") {
+        setOnlineWheelStatus({
+          connected: true,
+          ready: payload.ready === true,
+          gyro: payload.gyro === true,
+          gyroReady: payload.gyroReady === true,
+        });
       }
     },
     [setRelayControl],
@@ -508,11 +813,14 @@ export default function RacingPage({
   const onlineWheelWs = useMultiplayer({
     localStream: null,
     dataRelay: true,
+    persistName: false,
     onRelay: handleOnlineWheelRelay,
   });
   const onlineWheelUsingLocal = onlineWheelWs.phase === "error";
   const onlineWheelRelay = useLocalRaceRelay({
-    enabled: screen === "online" && onlineWheelUsingLocal,
+    enabled:
+      (screen === "online" || screen === "online-setup") &&
+      onlineWheelUsingLocal,
     onInput: (payload) => setRelayControl(onlineColorRef.current, payload),
   });
 
@@ -522,9 +830,31 @@ export default function RacingPage({
         setRelayControl("b", payload);
         return;
       }
-      if (payload.t === "race-config" && from === "b") {
+      if (payload.t === "race-controller-status") {
+        setPeerWheelStatus({
+          connected: payload.connected === true,
+          ready: payload.ready === true,
+          gyro: payload.gyro === true,
+          gyroReady: payload.gyroReady === true,
+        });
         if (isRaceCarId(payload.carId)) {
-          setGuestCarB(payload.carId);
+          if (from === "b") setGuestCarB(payload.carId);
+          else setPeerHostCar(payload.carId);
+        }
+        return;
+      }
+      if (payload.t === "race-start" && from === "w") {
+        controlsRef.current = neutralControls();
+        sourceRef.current = { w: "none", b: "none" };
+        setSnapshot(null);
+        setRaceKey((value) => value + 1);
+        setScreen("online");
+        return;
+      }
+      if (payload.t === "race-config") {
+        if (isRaceCarId(payload.carId)) {
+          if (from === "b") setGuestCarB(payload.carId);
+          else setPeerHostCar(payload.carId);
         }
         return;
       }
@@ -556,8 +886,10 @@ export default function RacingPage({
       onInviteCodeConsumed?.();
       setSnapshot(null);
       setGuestCarB(null);
-      setScreen("online");
-      setRaceKey((value) => value + 1);
+      setPeerHostCar(null);
+      setOnlineWheelStatus(EMPTY_WHEEL_STATUS);
+      setPeerWheelStatus(null);
+      setScreen((current) => (current === "online" ? "online" : "online-setup"));
     },
     onRelay: handleOnlineRelay,
   });
@@ -578,11 +910,13 @@ export default function RacingPage({
   const createPracticeRoom = practiceWs.createRoom;
   const createOnlineWheelRoom = onlineWheelWs.createRoom;
 
+
   useEffect(() => {
     if (!initialInviteCode) return;
     const frame = window.requestAnimationFrame(() => {
       setPendingInviteCode(initialInviteCode);
-      setLobbyOpen(true);
+      setLobbyOpen(false);
+      setScreen("join");
     });
     return () => window.cancelAnimationFrame(frame);
   }, [initialInviteCode]);
@@ -596,9 +930,19 @@ export default function RacingPage({
   }, [sendRelay]);
 
   useEffect(() => {
-    if (screen !== "online" || color !== "b") return;
+    if ((screen !== "online" && screen !== "online-setup") || color !== "b") {
+      return;
+    }
     sendRelay({ t: "race-config", carId: selectedCarW });
   }, [color, peerConnected, raceKey, screen, selectedCarW, sendRelay]);
+
+  useEffect(() => {
+    if ((screen !== "online" && screen !== "online-setup") || color !== "w") {
+      return;
+    }
+    if (!peerConnected) return;
+    sendRelay({ t: "race-config", carId: selectedCarW });
+  }, [color, peerConnected, screen, selectedCarW, sendRelay]);
 
   useEffect(() => {
     let cancelled = false;
@@ -705,7 +1049,12 @@ export default function RacingPage({
   // Each player in an online 1v1 race gets their own personal phone-wheel QR
   // on their own screen so they can steer with their phone or keyboard.
   useEffect(() => {
-    if (screen !== "online" || !color || !hostOrigin || onlineWheelCreatedRef.current) {
+    if (
+      (screen !== "online" && screen !== "online-setup") ||
+      !color ||
+      !hostOrigin ||
+      onlineWheelCreatedRef.current
+    ) {
       return;
     }
     onlineWheelCreatedRef.current = true;
@@ -718,9 +1067,61 @@ export default function RacingPage({
   const onlineWheelConnected = onlineWheelUsingLocal
     ? onlineWheelRelay.connected
     : onlineWheelWs.peerConnected;
+  const localWheelReady =
+    onlineWheelConnected &&
+    (onlineWheelUsingLocal || onlineWheelStatus.ready);
+  const peerWheelReady = Boolean(
+    peerConnected && peerWheelStatus?.connected && peerWheelStatus.ready,
+  );
+  const bothWheelsReady = localWheelReady && peerWheelReady;
+  const peerCarChosen = color === "w" ? Boolean(guestCarB) : Boolean(peerHostCar);
+  const canStartOnline = bothWheelsReady && peerCarChosen;
 
   useEffect(() => {
-    if (screen !== "online" || !color) return;
+    if (screen !== "online" && screen !== "online-setup") return;
+    if (!color || peerConnected) return;
+    const frame = window.requestAnimationFrame(() =>
+      setPeerWheelStatus(null),
+    );
+    return () => window.cancelAnimationFrame(frame);
+  }, [color, peerConnected, screen]);
+
+  useEffect(() => {
+    if (screen !== "online-setup" || !color || !peerConnected) return;
+    const payload = {
+      t: "race-controller-status",
+      connected: onlineWheelConnected,
+      ready: localWheelReady,
+      gyro: onlineWheelStatus.gyro,
+      gyroReady: onlineWheelStatus.gyroReady,
+      carId: selectedCarW,
+    };
+    sendRelay(payload);
+    const timer = window.setInterval(() => sendRelay(payload), 1500);
+    return () => window.clearInterval(timer);
+  }, [
+    color,
+    localWheelReady,
+    onlineWheelConnected,
+    onlineWheelStatus.gyro,
+    onlineWheelStatus.gyroReady,
+    peerConnected,
+    screen,
+    selectedCarW,
+    sendRelay,
+  ]);
+
+  useEffect(() => {
+    if (onlineWheelConnected) return;
+    const frame = window.requestAnimationFrame(() =>
+      setOnlineWheelStatus(EMPTY_WHEEL_STATUS),
+    );
+    return () => window.cancelAnimationFrame(frame);
+  }, [onlineWheelConnected]);
+
+  useEffect(() => {
+    if (screen !== "online" && screen !== "online-setup") return;
+    if (!color) return;
     if (!onlineWheelCode || !hostOrigin) return;
     let cancelled = false;
     const playerNum = color === "w" ? 1 : 2;
@@ -746,6 +1147,8 @@ export default function RacingPage({
     if (
       screen === "garage" ||
       screen === "menu" ||
+      screen === "join" ||
+      screen === "online-setup" ||
       screen === "six" ||
       (screen === "split" && !splitStarted) ||
       (screen === "practice" && !practiceStarted) ||
@@ -914,12 +1317,60 @@ export default function RacingPage({
 
   function startOnline(): void {
     setGuestCarB(null);
+    setPeerHostCar(null);
     setLobbyOpen(true);
     setScreen("menu");
   }
 
+  function startJoin(): void {
+    playUiClick();
+    setGuestCarB(null);
+    setPeerHostCar(null);
+    setLobbyOpen(false);
+    setPendingInviteCode(null);
+    setScreen("join");
+  }
+
+  function joinOnlineRoom(code: string, name: string): void {
+    setGuestCarB(null);
+    setPeerHostCar(null);
+    setLobbyOpen(false);
+    setPendingInviteCode(null);
+    joinRoom(code, name);
+  }
+
+  function backFromJoin(): void {
+    leaveRoom();
+    onlineWheelWs.leaveRoom();
+    onlineWheelCreatedRef.current = false;
+    onlineWheelRelay.reset();
+    setOnlineWheelQr(null);
+    setOnlineWheelStatus(EMPTY_WHEEL_STATUS);
+    setPeerWheelStatus(null);
+    setGuestCarB(null);
+    setPeerHostCar(null);
+    setPendingInviteCode(null);
+    onInviteCodeConsumed?.();
+    setScreen("menu");
+  }
+
+  function beginOnlineRace(): void {
+    if (color !== "w" || !canStartOnline) return;
+    sendRelay({ t: "race-start" });
+    resetRace();
+    setScreen("online");
+  }
+
   function startSix(): void {
     setScreen("six");
+  }
+
+  function startMode(mode: RaceModeId): void {
+    setSettingsOpen(false);
+    if (mode === "split") startSplit();
+    else if (mode === "online") startOnline();
+    else if (mode === "six") startSix();
+    else startPractice();
   }
 
   function closeLobby(): void {
@@ -928,7 +1379,10 @@ export default function RacingPage({
     onlineWheelCreatedRef.current = false;
     onlineWheelRelay.reset();
     setOnlineWheelQr(null);
+    setOnlineWheelStatus(EMPTY_WHEEL_STATUS);
+    setPeerWheelStatus(null);
     setGuestCarB(null);
+    setPeerHostCar(null);
     setPendingInviteCode(null);
     onInviteCodeConsumed?.();
     setLobbyOpen(false);
@@ -954,8 +1408,11 @@ export default function RacingPage({
     onlineWheelCreatedRef.current = false;
     onlineWheelRelay.reset();
     setOnlineWheelQr(null);
+    setOnlineWheelStatus(EMPTY_WHEEL_STATUS);
+    setPeerWheelStatus(null);
     leaveRoom();
     setGuestCarB(null);
+    setPeerHostCar(null);
     onExit();
   }
 
@@ -990,6 +1447,160 @@ export default function RacingPage({
     );
   }
 
+  if (screen === "join") {
+    return (
+      <RaceJoinRoom
+        key={pendingInviteCode ?? "manual-join"}
+        initialCode={pendingInviteCode}
+        defaultName={defaultName}
+        hostOrigin={hostOrigin ?? ""}
+        phase={phase}
+        error={multiplayerError}
+        onJoinTwoPlayer={joinOnlineRoom}
+        onBack={backFromJoin}
+      />
+    );
+  }
+
+  if (screen === "online-setup" && color) {
+    const isHost = color === "w";
+    const trackName =
+      RACE_TRACK_LIST.find((track) => track.id === selectedTrack)?.name ??
+      selectedTrack;
+    const accent = isHost ? "#22d3ee" : "#fb7185";
+    return (
+      <RaceConsoleFrame
+        eyebrow={`Online 2P · ${isHost ? "Player 1" : "Player 2"}`}
+        title="Wheel Check-In"
+        subtitle="Choose a car, scan your wheel QR, calibrate tilt, and tap Ready. The host starts only when every driver is ready."
+        accent={accent}
+        statusLabel={`Room ${roomCode ?? "—"}`}
+        statusTone={canStartOnline ? "success" : "info"}
+        backLabel="Leave room"
+        onBack={closeLobby}
+        actions={
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleExit}
+            className="border-white/20 bg-black/30 text-white/75 hover:bg-white/10 hover:text-white"
+          >
+            All Games
+          </Button>
+        }
+      >
+        <div className="grid flex-1 gap-4 lg:grid-cols-[1fr_auto_1fr] lg:items-stretch">
+          <RaceWheelCard
+            title="You"
+            subtitle={isHost ? "Cyan car" : "Rose car"}
+            accent={isHost ? "cyan" : "rose"}
+            qr={onlineWheelQr}
+            code={onlineWheelCode}
+            connected={onlineWheelConnected}
+            ready={localWheelReady}
+            gyro={onlineWheelStatus.gyro}
+            gyroReady={onlineWheelStatus.gyroReady}
+            isSelf
+            carId={selectedCarW}
+            onCarChange={setSelectedCarW}
+          />
+
+          <div className="mx-auto flex w-full max-w-xs flex-col justify-center rounded-3xl border border-white/12 bg-black/45 p-4 text-center backdrop-blur-xl lg:w-64">
+            <div className="font-mono text-[10px] uppercase tracking-[0.24em] text-white/35">
+              {trackName} · {selectedLaps} laps
+            </div>
+            <div className="mt-4 flex items-center justify-center gap-4">
+              <span className="text-xs font-black uppercase tracking-[0.18em] text-cyan-300">
+                P1
+              </span>
+              <span className="text-2xl font-black italic text-white/25">VS</span>
+              <span className="text-xs font-black uppercase tracking-[0.18em] text-rose-300">
+                P2
+              </span>
+            </div>
+            <div className="mt-2 font-mono text-[9px] uppercase tracking-[0.16em] text-white/30">
+              {isHost ? "You are the host" : "Host controls the start"}
+            </div>
+
+            <Button
+              variant="accent"
+              onClick={beginOnlineRace}
+              disabled={!isHost || !canStartOnline}
+              className="mt-5 h-14 w-full rounded-xl text-sm font-black uppercase tracking-[0.16em]"
+            >
+              {isHost
+                ? canStartOnline
+                  ? "Start race"
+                  : bothWheelsReady && !peerCarChosen
+                    ? "Waiting for car"
+                    : "Waiting for wheels"
+                : canStartOnline
+                  ? "Waiting for host"
+                  : "Waiting for wheels"}
+            </Button>
+
+            <p className="mt-3 font-mono text-[9px] uppercase leading-relaxed tracking-[0.14em] text-white/35">
+              {canStartOnline
+                ? isHost
+                  ? "All players ready — lights out when you are"
+                  : "All players ready — the host can start"
+                : localWheelReady && peerWheelReady && !peerCarChosen
+                  ? "Both wheels ready — waiting for your opponent's car"
+                  : !onlineWheelConnected
+                    ? "Scan your QR to link this player's phone"
+                    : !localWheelReady
+                      ? "Phone linked — choose a car, then tap Ready"
+                      : "Your wheel is ready — waiting for your opponent"}
+            </p>
+
+            {(qrError || multiplayerError) && (
+              <p className="mt-3 text-[11px] text-rose-300">
+                {qrError ?? multiplayerError}
+              </p>
+            )}
+
+            <label className="mt-4 flex items-center gap-2 rounded-xl border border-white/10 bg-black/30 px-2.5 py-2">
+              <span className="shrink-0 font-mono text-[8px] uppercase tracking-[0.16em] text-white/30">
+                Host URL
+              </span>
+              <input
+                value={originDraft}
+                onChange={(event) => setOriginDraft(event.target.value)}
+                onBlur={() => {
+                  const next = originDraft.trim().replace(/\/+$/, "");
+                  if (next) setHostOrigin(next);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    const next = originDraft.trim().replace(/\/+$/, "");
+                    if (next) setHostOrigin(next);
+                  }
+                }}
+                spellCheck={false}
+                className="min-w-0 flex-1 bg-transparent text-right font-mono text-[9px] text-white/45 outline-none"
+                aria-label="Controller host URL"
+              />
+            </label>
+          </div>
+
+          <RaceWheelCard
+            title={peerName ?? "Opponent"}
+            subtitle={isHost ? "Rose car" : "Cyan car"}
+            accent={isHost ? "rose" : "cyan"}
+            qr={null}
+            code={null}
+            connected={Boolean(peerWheelStatus?.connected)}
+            ready={peerWheelReady}
+            gyro={Boolean(peerWheelStatus?.gyro)}
+            gyroReady={Boolean(peerWheelStatus?.gyroReady)}
+            isSelf={false}
+            carId={isHost ? guestCarB : peerHostCar}
+          />
+        </div>
+      </RaceConsoleFrame>
+    );
+  }
+
   if (onlineActive) {
     return (
       <RacingArena
@@ -1007,7 +1618,11 @@ export default function RacingPage({
         raceKey={raceKey}
         trackId={selectedTrack}
         envId={selectedEnv}
-        carW={onlineRole === "host" ? selectedCarW : DEFAULT_PLAYER_CAR}
+        carW={
+          onlineRole === "host"
+            ? selectedCarW
+            : (peerHostCar ?? DEFAULT_PLAYER_CAR)
+        }
         carB={
           onlineRole === "host"
             ? (guestCarB ?? DEFAULT_RIVAL_CAR)
@@ -1465,6 +2080,14 @@ export default function RacingPage({
               split screen, race a friend on two devices, or take on the AI.
               The host owns the physics.
             </p>
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <Button variant="accent" size="sm" onClick={startJoin}>
+                🔑 Join room
+              </Button>
+              <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-white/35">
+                2-player or 6-player code
+              </span>
+            </div>
           </div>
           <Badge variant="accent" className="font-mono text-[10px]">
             {selectedLaps} laps · 2 players
@@ -1540,11 +2163,11 @@ export default function RacingPage({
               </span>
             </div>
             <div className="mt-4 text-lg font-bold text-white">
-              Two Devices
+              Host 2P Online
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-white/55">
-              Create a room, share the code, and each player gets a full-screen
-              chase camera and keyboard or touch controls.
+              Create a room and share the code. Both drivers then scan a
+              personal wheel QR, calibrate gyro, and ready up before the start.
             </p>
           </button>
 

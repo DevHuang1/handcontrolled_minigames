@@ -33,6 +33,8 @@ type UseMultiplayerOptions = {
   onRelay?: (payload: Record<string, unknown>, from: PlayerColor) => void;
   /** Open a low-latency WebRTC DataChannel for high-rate relay frames. */
   dataRelay?: boolean;
+  /** Keep controller-room names (e.g. "Wheel 1") out of the player name. */
+  persistName?: boolean;
 };
 
 type HelloMessage =
@@ -94,7 +96,10 @@ function storeName(name: string): void {
 
 export function storedMultiplayerName(): string {
   try {
-    return window.localStorage.getItem(NAME_KEY) ?? "";
+    const stored = window.localStorage.getItem(NAME_KEY) ?? "";
+    // Older builds saved phone-wheel peers ("Wheel 1") as the player name.
+    // Treat those as empty so a human is not pre-named after their controller.
+    return /^Wheel \d+$/i.test(stored) ? "" : stored;
   } catch {
     return "";
   }
@@ -637,7 +642,7 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
   const createRoom = useCallback(
     (name: string) => {
       const trimmed = name.trim() || "Player";
-      storeName(trimmed);
+      if (callbacksRef.current.persistName !== false) storeName(trimmed);
       setError(null);
       setPhase("connecting");
       sessionRef.current = null;
@@ -655,7 +660,7 @@ export function useMultiplayer(options: UseMultiplayerOptions) {
       return;
     }
     const trimmed = name.trim() || "Player";
-    storeName(trimmed);
+    if (callbacksRef.current.persistName !== false) storeName(trimmed);
     setError(null);
     setPhase("connecting");
     sessionRef.current = null;
