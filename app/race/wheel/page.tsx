@@ -144,14 +144,36 @@ export default function RaceWheelPage() {
     }
 
     let seen = false;
+    let hasRelative = false;
     let disposed = false;
     let timeout = 0;
+    let rateBeta = 0;
+    let rateGamma = 0;
     const orientationAngle = () =>
       screen.orientation?.angle ??
       (window as Window & { orientation?: number }).orientation ??
       0;
 
-    const onOrientation = (event: DeviceOrientationEvent) => {
+    // Raw hardware gyro rotationRate (deg/s) arrives ~25ms ahead of OS-fused
+    // deviceorientation, letting us cancel sensor-fusion lag with a tiny lead.
+    const onMotion = (event: DeviceMotionEvent) => {
+      const rot = event.rotationRate;
+      if (!rot) return;
+      if (typeof rot.beta === "number" && Number.isFinite(rot.beta)) {
+        rateBeta = rot.beta;
+      }
+      if (typeof rot.gamma === "number" && Number.isFinite(rot.gamma)) {
+        rateGamma = rot.gamma;
+      }
+    };
+
+    const handleOrientation = (
+      event: DeviceOrientationEvent,
+      isAbsolute: boolean,
+    ) => {
+      // Prefer the low-latency relative IMU stream; ignore compass-fused
+      // deviceorientationabsolute once relative events are arriving.
+      if (isAbsolute && hasRelative) return;
       const angle = orientationAngle();
       const axis =
         gyroAxisRef.current === "auto"
@@ -161,19 +183,20 @@ export default function RaceWheelPage() {
         gyroAxisRef.current === "auto" && tiltSignForOrientation(angle) < 0;
       const raw = axis === "beta" ? event.beta : event.gamma;
       if (raw === null || !Number.isFinite(raw)) return;
+      if (!isAbsolute) hasRelative = true;
       seen = true;
       gyroRawRef.current = raw;
       if (gyroNeutralRef.current === null) {
         gyroNeutralRef.current = raw;
         setGyroCalibrated(true);
       }
-      const target = tiltToSteer(raw, gyroNeutralRef.current, {
+      const rate = axis === "beta" ? rateBeta : rateGamma;
+      const lead = clamp(rate * 0.025, -6, 6);
+      const steer = tiltToSteer(raw + lead, gyroNeutralRef.current, {
         sensitivity: gyroSensitivityToDegrees(gyroSensitivityRef.current),
         invert: gyroInvertRef.current !== orientationFlip,
       });
-      gyroSmoothRef.current +=
-        (target - gyroSmoothRef.current) * 0.72;
-      const steer = gyroSmoothRef.current;
+      gyroSmoothRef.current = steer;
       inputRef.current = { ...inputRef.current, steer };
       notifyInputRef.current();
       const now = performance.now();
@@ -183,17 +206,21 @@ export default function RaceWheelPage() {
       }
     };
 
+    const onRelative = (event: DeviceOrientationEvent) =>
+      handleOrientation(event, false);
+    const onAbsolute = (event: Event) =>
+      handleOrientation(event as DeviceOrientationEvent, true);
+
     const recalibrateOnRotate = () => {
       gyroNeutralRef.current = null;
       gyroSmoothRef.current = 0;
+      rateBeta = 0;
+      rateGamma = 0;
     };
 
-    window.addEventListener("deviceorientation", onOrientation, true);
-    window.addEventListener(
-      "deviceorientationabsolute",
-      onOrientation as EventListener,
-      true,
-    );
+    window.addEventListener("devicemotion", onMotion, true);
+    window.addEventListener("deviceorientation", onRelative, true);
+    window.addEventListener("deviceorientationabsolute", onAbsolute, true);
     window.addEventListener("orientationchange", recalibrateOnRotate);
     screen.orientation?.addEventListener?.("change", recalibrateOnRotate);
     timeout = window.setTimeout(() => {
@@ -206,12 +233,9 @@ export default function RaceWheelPage() {
     return () => {
       disposed = true;
       window.clearTimeout(timeout);
-      window.removeEventListener("deviceorientation", onOrientation, true);
-      window.removeEventListener(
-        "deviceorientationabsolute",
-        onOrientation as EventListener,
-        true,
-      );
+      window.removeEventListener("devicemotion", onMotion, true);
+      window.removeEventListener("deviceorientation", onRelative, true);
+      window.removeEventListener("deviceorientationabsolute", onAbsolute, true);
       window.removeEventListener("orientationchange", recalibrateOnRotate);
       screen.orientation?.removeEventListener?.("change", recalibrateOnRotate);
     };
@@ -398,7 +422,7 @@ export default function RaceWheelPage() {
       const steerDelta = Math.abs(cur.steer - lastSent.steer);
       const elapsed = now - lastSentAt;
 
-      if (discreteChanged || (steerDelta >= 0.012 && elapsed >= 16)) {
+      if (discreteChanged || (steerDelta >= 0.002 && elapsed >= 8)) {
         if (flushTimer !== null) {
           window.clearTimeout(flushTimer);
           flushTimer = null;
@@ -407,11 +431,11 @@ export default function RaceWheelPage() {
         return;
       }
 
-      if (steerDelta > 0.002 && flushTimer === null) {
+      if (steerDelta > 0.001 && flushTimer === null) {
         flushTimer = window.setTimeout(() => {
           flushTimer = null;
           transmit();
-        }, Math.max(1, 16 - elapsed));
+        }, Math.max(1, 8 - elapsed));
       }
     };
 
@@ -610,10 +634,17 @@ export default function RaceWheelPage() {
   useEffect(() => {
     if (!sixMode || sixSeat === null || !code) return;
     let cancelled = false;
+    let timer = 0;
     let inFlight = false;
+    let dirty = false;
     const transmit = async () => {
-      if (inFlight || cancelled) return;
+      if (inFlight || cancelled) {
+        dirty = true;
+        return;
+      }
       inFlight = true;
+      dirty = false;
+      window.clearTimeout(timer);
       try {
         const response = await fetch("/api/race-six-relay", {
           method: "POST",
@@ -650,12 +681,22 @@ export default function RaceWheelPage() {
       } finally {
         inFlight = false;
       }
+      if (!cancelled) {
+        if (dirty) {
+          void transmit();
+        } else {
+          timer = window.setTimeout(transmit, 100);
+        }
+      }
+    };
+    notifyInputRef.current = () => {
+      void transmit();
     };
     void transmit();
-    const heartbeat = window.setInterval(transmit, 60);
     return () => {
       cancelled = true;
-      window.clearInterval(heartbeat);
+      notifyInputRef.current = () => {};
+      window.clearTimeout(timer);
     };
   }, [sixMode, sixSeat, code]);
 
@@ -1050,7 +1091,7 @@ export default function RaceWheelPage() {
           ))}
           <div
             className={`relative flex h-[86%] w-[86%] items-center justify-center rounded-full border transition-transform ${
-              dragging ? "duration-0" : "duration-200"
+              dragging || gyroEnabled ? "duration-0" : "duration-200"
             } ${
               connected
                 ? "border-cyan-300/30 shadow-[0_0_50px_rgba(34,211,238,0.16)]"

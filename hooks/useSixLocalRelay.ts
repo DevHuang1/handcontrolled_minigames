@@ -67,6 +67,59 @@ export function useSixLocalRelay({
     if (!enabled || !code) return;
     let cancelled = false;
     let timer = 0;
+    let eventSource: EventSource | null = null;
+    let polling = false;
+
+    const applyPayload = (data: { seats?: SixRelaySeat[] }) => {
+      if (cancelled) return;
+      const active = (data.seats ?? []).filter(
+        (seat) => seat && Number.isInteger(seat.seat),
+      );
+      setError(null);
+
+      for (const seat of active) {
+        const previous = lastInputAtRef.current.get(seat.seat) ?? 0;
+        if (seat.inputAt > previous) {
+          lastInputAtRef.current.set(seat.seat, seat.inputAt);
+          inputHandlerRef.current(seat.seat, {
+            t: "race-input",
+            steer: seat.input?.steer ?? 0,
+            throttle: seat.input?.throttle ?? 0,
+            brake: seat.input?.brake === true,
+            boost: seat.input?.boost === true,
+          });
+        }
+      }
+
+      const signature = active
+        .map(
+          (seat) =>
+            `${seat.seat}:${seat.ready}:${seat.gyro}:${seat.gyroReady}:${seat.carId ?? ""}`,
+        )
+        .join("|");
+      if (signature !== lastStatusKeyRef.current) {
+        lastStatusKeyRef.current = signature;
+        for (const seat of active) {
+          statusHandlerRef.current(seat.seat, {
+            t: "race-controller-status",
+            ready: seat.ready,
+            gyro: seat.gyro,
+            gyroReady: seat.gyroReady,
+            carId: seat.carId,
+          });
+        }
+      }
+
+      setSeats((previous) => {
+        const previousSignature = previous
+          .map(
+            (seat) =>
+              `${seat.seat}:${seat.ready}:${seat.gyro}:${seat.gyroReady}:${seat.carId ?? ""}`,
+          )
+          .join("|");
+        return previousSignature === signature ? previous : active;
+      });
+    };
 
     const poll = async () => {
       try {
@@ -76,67 +129,45 @@ export function useSixLocalRelay({
         );
         if (!response.ok) throw new Error("relay unavailable");
         const data = (await response.json()) as { seats?: SixRelaySeat[] };
-        if (cancelled) return;
-
-        const active = (data.seats ?? []).filter(
-          (seat) => seat && Number.isInteger(seat.seat),
-        );
-        setError(null);
-
-        for (const seat of active) {
-          const previous = lastInputAtRef.current.get(seat.seat) ?? 0;
-          if (seat.inputAt > previous) {
-            lastInputAtRef.current.set(seat.seat, seat.inputAt);
-            inputHandlerRef.current(seat.seat, {
-              t: "race-input",
-              steer: seat.input?.steer ?? 0,
-              throttle: seat.input?.throttle ?? 0,
-              brake: seat.input?.brake === true,
-              boost: seat.input?.boost === true,
-            });
-          }
-        }
-
-        const signature = active
-          .map(
-            (seat) =>
-              `${seat.seat}:${seat.ready}:${seat.gyro}:${seat.gyroReady}:${seat.carId ?? ""}`,
-          )
-          .join("|");
-        if (signature !== lastStatusKeyRef.current) {
-          lastStatusKeyRef.current = signature;
-          for (const seat of active) {
-            statusHandlerRef.current(seat.seat, {
-              t: "race-controller-status",
-              ready: seat.ready,
-              gyro: seat.gyro,
-              gyroReady: seat.gyroReady,
-              carId: seat.carId,
-            });
-          }
-        }
-
-        setSeats((previous) => {
-          const previousSignature = previous
-            .map(
-              (seat) =>
-                `${seat.seat}:${seat.ready}:${seat.gyro}:${seat.gyroReady}:${seat.carId ?? ""}`,
-            )
-            .join("|");
-          return previousSignature === signature ? previous : active;
-        });
+        applyPayload(data);
       } catch {
         if (!cancelled) {
           setError("Could not reach the six-player controller relay.");
           setSeats([]);
         }
       }
-      if (!cancelled) timer = window.setTimeout(poll, 50);
+      if (!cancelled && polling) timer = window.setTimeout(poll, 16);
     };
 
-    void poll();
+    if (typeof EventSource !== "undefined") {
+      eventSource = new EventSource(
+        `/api/race-six-relay?room=${encodeURIComponent(code)}&role=host&stream=1`,
+      );
+      eventSource.onmessage = (event) => {
+        try {
+          applyPayload(JSON.parse(event.data));
+        } catch {
+          // Ignore malformed SSE frames.
+        }
+      };
+      eventSource.onerror = () => {
+        if (cancelled) return;
+        eventSource?.close();
+        eventSource = null;
+        if (!polling) {
+          polling = true;
+          void poll();
+        }
+      };
+    } else {
+      polling = true;
+      void poll();
+    }
+
     return () => {
       cancelled = true;
+      polling = false;
+      eventSource?.close();
       window.clearTimeout(timer);
     };
   }, [enabled, code]);

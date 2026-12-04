@@ -1,11 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+
+export type MobileModePreference = "mobile" | "desktop" | null;
+
+const MOBILE_MODE_STORAGE_KEY = "sentio:mobileMode";
+const modeListeners = new Set<(pref: MobileModePreference) => void>();
 
 /**
  * Detects phones and touch-first tablets (including iPadOS Safari reporting a
- * Mac user-agent) so mobile players use built-in device gyro & touch pedals
- * directly instead of scanning a secondary phone-wheel QR code.
+ * Mac user-agent) so mobile players can opt into built-in gyro steering and
+ * mobile-optimized 3D graphics instead of scanning a phone-wheel QR code.
  */
 export function isMobileDevice(): boolean {
   if (typeof window === "undefined" || typeof navigator === "undefined") {
@@ -28,16 +33,91 @@ export function isMobileDevice(): boolean {
   return coarsePointer && navigator.maxTouchPoints > 0 && smallViewport;
 }
 
-/** SSR-safe hook that resolves to true on phones and touch tablets. */
-export function useIsMobileDevice(): boolean {
-  const [mobile, setMobile] = useState(false);
+export function getMobileModePreference(): MobileModePreference {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(MOBILE_MODE_STORAGE_KEY);
+    return raw === "mobile" || raw === "desktop" ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setMobileModePreference(pref: "mobile" | "desktop"): void {
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(MOBILE_MODE_STORAGE_KEY, pref);
+    } catch {
+      // Ignore storage failures (e.g. private browsing).
+    }
+  }
+  for (const listener of modeListeners) listener(pref);
+}
+
+export function subscribeMobileModePreference(
+  listener: (pref: MobileModePreference) => void,
+): () => void {
+  modeListeners.add(listener);
+  return () => {
+    modeListeners.delete(listener);
+  };
+}
+
+/**
+ * True when mobile optimizations (built-in gyro, 60 FPS lightweight 3D graphics,
+ * responsive mobile HUD) should be active. Honors explicit user preference first.
+ */
+export function isMobileOptimized(): boolean {
+  const pref = getMobileModePreference();
+  if (pref === "mobile") return true;
+  if (pref === "desktop") return false;
+  return isMobileDevice();
+}
+
+/**
+ * SSR-safe hook exposing detected mobile status, saved user preference,
+ * whether to show the "Are you on mobile?" prompt, and a setter.
+ */
+export function useMobileMode() {
+  const [detectedMobile, setDetectedMobile] = useState(false);
+  const [preference, setPreference] = useState<MobileModePreference>(null);
+  const [hydrated, setHydrated] = useState(false);
+
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
-      setMobile(isMobileDevice());
+      setDetectedMobile(isMobileDevice());
+      setPreference(getMobileModePreference());
+      setHydrated(true);
     });
-    return () => window.cancelAnimationFrame(frame);
+    const unsubscribe = subscribeMobileModePreference((next) => {
+      setPreference(next);
+    });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      unsubscribe();
+    };
   }, []);
-  return mobile;
+
+  const setMobileMode = useCallback((mode: "mobile" | "desktop") => {
+    setMobileModePreference(mode);
+  }, []);
+
+  const isMobile =
+    preference === "mobile" || (preference === null && detectedMobile);
+  const needsPrompt = hydrated && detectedMobile && preference === null;
+
+  return {
+    isMobile,
+    detectedMobile,
+    preference,
+    needsPrompt,
+    setMobileMode,
+  } as const;
+}
+
+/** SSR-safe hook that resolves to true when mobile mode is active. */
+export function useIsMobileDevice(): boolean {
+  return useMobileMode().isMobile;
 }
 
 export type MobileGyroPermissionResult =

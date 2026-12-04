@@ -94,6 +94,8 @@ export type RaceNitroPickup = {
   offset: number;
   /** Host timestamp when this pickup becomes available again. */
   respawnAt: number;
+  /** Per-car claim cooldown so pickups never disappear for other cars. */
+  claimedUntil?: WeakMap<RaceCarState, number>;
 };
 
 export type RaceSnapshot = {
@@ -911,34 +913,37 @@ export function createRaceNitroPickups(
   return pickups;
 }
 
-/** Collects any available N2O pickups touched by the given cars. */
+/**
+ * Collects any available N2O pickups touched by the given cars.
+ * Pickups stay active on the track after one car claims them so trailing cars
+ * can also grab them, while each individual car has a short per-pickup cooldown.
+ */
 export function stepRaceNitroPickups(
   pickups: RaceNitroPickup[],
   cars: readonly RaceCarState[],
   now: number,
+  onCollect?: (pickup: RaceNitroPickup, car: RaceCarState) => void,
 ): number {
   let collected = 0;
   const radiusSq = RACE_NITRO_PICKUP_RADIUS * RACE_NITRO_PICKUP_RADIUS;
   for (const pickup of pickups) {
     if (pickup.respawnAt > now) continue;
-    let closest: RaceCarState | null = null;
-    let closestDistance = radiusSq;
     for (const car of cars) {
       if (car.finished) continue;
+      const readyAt = pickup.claimedUntil?.get(car) ?? 0;
+      if (readyAt > now) continue;
       const dx = car.x - pickup.x;
       const dz = car.z - pickup.z;
-      const distanceSq = dx * dx + dz * dz;
-      if (distanceSq > closestDistance) continue;
-      closest = car;
-      closestDistance = distanceSq;
+      if (dx * dx + dz * dz > radiusSq) continue;
+      car.nitro = Math.min(
+        RACE_NITRO_MAX,
+        car.nitro + RACE_NITRO_PICKUP_AMOUNT,
+      );
+      if (!pickup.claimedUntil) pickup.claimedUntil = new WeakMap();
+      pickup.claimedUntil.set(car, now + RACE_NITRO_PICKUP_RESPAWN_MS);
+      collected += 1;
+      onCollect?.(pickup, car);
     }
-    if (!closest) continue;
-    closest.nitro = Math.min(
-      RACE_NITRO_MAX,
-      closest.nitro + RACE_NITRO_PICKUP_AMOUNT,
-    );
-    pickup.respawnAt = now + RACE_NITRO_PICKUP_RESPAWN_MS;
-    collected += 1;
   }
   return collected;
 }

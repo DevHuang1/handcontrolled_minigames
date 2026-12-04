@@ -96,19 +96,40 @@ export default function MobileGyroControls({
   useEffect(() => {
     if (!gyroActive || disabled) return;
     let seen = false;
+    let hasRelative = false;
     let disposed = false;
+    let rateBeta = 0;
+    let rateGamma = 0;
 
     const orientationAngle = () =>
       screen.orientation?.angle ??
       (window as Window & { orientation?: number }).orientation ??
       0;
 
-    const onOrientation = (event: DeviceOrientationEvent) => {
+    const onMotion = (event: DeviceMotionEvent) => {
+      const rot = event.rotationRate;
+      if (!rot) return;
+      if (typeof rot.beta === "number" && Number.isFinite(rot.beta)) {
+        rateBeta = rot.beta;
+      }
+      if (typeof rot.gamma === "number" && Number.isFinite(rot.gamma)) {
+        rateGamma = rot.gamma;
+      }
+    };
+
+    const handleOrientation = (
+      event: DeviceOrientationEvent,
+      isAbsolute: boolean,
+    ) => {
+      // Prefer the fast relative IMU stream; ignore compass-fused
+      // deviceorientationabsolute once relative events are arriving.
+      if (isAbsolute && hasRelative) return;
       const angle = orientationAngle();
       const axis = tiltAxisForOrientation(angle);
       const orientationFlip = tiltSignForOrientation(angle) < 0;
       const raw = axis === "beta" ? event.beta : event.gamma;
       if (raw === null || !Number.isFinite(raw)) return;
+      if (!isAbsolute) hasRelative = true;
       if (!seen) {
         seen = true;
         setGyroStatus("active");
@@ -117,30 +138,35 @@ export default function MobileGyroControls({
       if (gyroNeutralRef.current === null) {
         gyroNeutralRef.current = raw;
       }
-      const target = tiltToSteer(raw, gyroNeutralRef.current, {
+      const rate = axis === "beta" ? rateBeta : rateGamma;
+      const lead = Math.max(-6, Math.min(6, rate * 0.025));
+      gyroSteerRef.current = tiltToSteer(raw + lead, gyroNeutralRef.current, {
         sensitivity: gyroSensitivityToDegrees(sensitivityRef.current),
         invert: gyroInvertRef.current !== orientationFlip,
       });
-      gyroSteerRef.current += (target - gyroSteerRef.current) * 0.72;
       emitNow();
       const now = performance.now();
-      if (now - uiTickRef.current > 40) {
+      if (now - uiTickRef.current > 32) {
         uiTickRef.current = now;
         setSteerUi(gyroSteerRef.current);
       }
     };
 
+    const onRelative = (event: DeviceOrientationEvent) =>
+      handleOrientation(event, false);
+    const onAbsolute = (event: Event) =>
+      handleOrientation(event as DeviceOrientationEvent, true);
+
     const recalibrateOnRotate = () => {
       gyroNeutralRef.current = null;
       gyroSteerRef.current = 0;
+      rateBeta = 0;
+      rateGamma = 0;
     };
 
-    window.addEventListener("deviceorientation", onOrientation, true);
-    window.addEventListener(
-      "deviceorientationabsolute",
-      onOrientation as EventListener,
-      true,
-    );
+    window.addEventListener("devicemotion", onMotion, true);
+    window.addEventListener("deviceorientation", onRelative, true);
+    window.addEventListener("deviceorientationabsolute", onAbsolute, true);
     window.addEventListener("orientationchange", recalibrateOnRotate);
     screen.orientation?.addEventListener?.("change", recalibrateOnRotate);
 
@@ -154,12 +180,9 @@ export default function MobileGyroControls({
     return () => {
       disposed = true;
       window.clearTimeout(timeout);
-      window.removeEventListener("deviceorientation", onOrientation, true);
-      window.removeEventListener(
-        "deviceorientationabsolute",
-        onOrientation as EventListener,
-        true,
-      );
+      window.removeEventListener("devicemotion", onMotion, true);
+      window.removeEventListener("deviceorientation", onRelative, true);
+      window.removeEventListener("deviceorientationabsolute", onAbsolute, true);
       window.removeEventListener("orientationchange", recalibrateOnRotate);
       screen.orientation?.removeEventListener?.("change", recalibrateOnRotate);
     };

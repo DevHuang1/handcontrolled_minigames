@@ -285,7 +285,8 @@ export default function SixRaceArena({
     host.appendChild(renderer.domElement);
 
     const trackMeta = RACE_TRACKS[trackId];
-    const cameraFar = Math.max(560, trackMeta.maxExtent * 4.4);
+    const rawCameraFar = Math.max(560, trackMeta.maxExtent * 4.4);
+    const cameraFar = isMobile ? Math.min(rawCameraFar, 420) : rawCameraFar;
     const cameraAspect = isOnline ? width / height : width / 3 / (height / 2);
     const cameras = Array.from(
       { length: SIX_RACE_PLAYER_COUNT },
@@ -307,7 +308,7 @@ export default function SixRaceArena({
 
     const world = buildRacingWorld({ scene, trackId, envId });
     const nitroField = createRaceNitroPickupField({ scene, trackId });
-    const vfx = createRacingVfx({ scene, envId, lowPower: !isOnline });
+    const vfx = createRacingVfx({ scene, envId, lowPower: !isOnline || isMobile || quality.lowPower });
     const entrants = createSixRaceEntrants(trackId, carIds);
     let finishConfettiPlayed = false;
     let guestInit = false;
@@ -434,7 +435,7 @@ export default function SixRaceArena({
       if (!initialized || position.distanceToSquared(cameraDesired) > 45 * 45) {
         position.copy(cameraDesired);
       } else {
-        const follow = 1 - Math.exp(-(inIntro ? 12 : 7.5) * dt);
+        const follow = 1 - Math.exp(-(inIntro ? 12 : 14.5) * dt);
         position.x += (cameraDesired.x - position.x) * follow;
         position.y += (cameraDesired.y - position.y) * follow;
         position.z += (cameraDesired.z - position.z) * follow;
@@ -587,25 +588,20 @@ export default function SixRaceArena({
             stepSixRace(entrants, controls, slice, trackId, targetLaps);
             remaining -= slice;
           }
-          const pickupsActiveBefore = nitroField.pickups.map(
-            (pickup) => pickup.respawnAt <= now,
-          );
           const collected = stepRaceNitroPickups(
             nitroField.pickups,
             entrants.map((entrant) => entrant.car),
             now,
+            (pickup) => {
+              vfx.spawnNitroPickupBurst(
+                pickup.x,
+                getTrackRoadHeightAt(trackId, pickup.angle, pickup.x, pickup.z),
+                pickup.z,
+              );
+            },
           );
           if (collected > 0) {
             playRaceNitroPickup();
-            nitroField.pickups.forEach((pickup, idx) => {
-              if (pickupsActiveBefore[idx] && pickup.respawnAt > now) {
-                vfx.spawnNitroPickupBurst(
-                  pickup.x,
-                  getTrackRoadHeightAt(trackId, pickup.angle, pickup.x, pickup.z),
-                  pickup.z,
-                );
-              }
-            });
           }
           winner = sixRaceWinner(entrants);
           if (winner) goAt = goAt || now;
@@ -1065,7 +1061,7 @@ export default function SixRaceArena({
         </div>
       </div>
 
-      <div className="pointer-events-none absolute right-4 top-20 z-20 w-52 rounded-xl border border-white/10 bg-black/55 p-3 backdrop-blur-md">
+      <div className="pointer-events-none absolute right-4 top-20 z-20 hidden w-52 rounded-xl border border-white/10 bg-black/55 p-3 backdrop-blur-md md:block">
         <div className="font-mono text-[9px] uppercase tracking-[0.18em] text-white/40">
           Leaderboard
         </div>
@@ -1109,8 +1105,8 @@ export default function SixRaceArena({
           label: String(car.seat + 1),
           player: car.seat === activeSeat,
         }))}
-        className={`absolute right-4 z-20 w-36 sm:w-40 ${
-          isOnline ? "bottom-20" : "bottom-4"
+        className={`absolute right-4 z-20 ${
+          isMobile ? "bottom-44 w-24 sm:w-36" : isOnline ? "bottom-20 w-36 sm:w-40" : "bottom-4 w-36 sm:w-40"
         }`}
       />
 

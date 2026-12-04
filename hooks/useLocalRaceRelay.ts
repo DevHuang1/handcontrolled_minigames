@@ -48,6 +48,31 @@ export function useLocalRaceRelay({
     if (!enabled || !code) return;
     let cancelled = false;
     let timer = 0;
+    let eventSource: EventSource | null = null;
+    let polling = false;
+
+    const applyPayload = (data: {
+      phoneConnected?: boolean;
+      input?: {
+        steer?: number;
+        throttle?: number;
+        brake?: boolean;
+        boost?: boolean;
+      } | null;
+    }) => {
+      if (cancelled) return;
+      setConnected(Boolean(data.phoneConnected));
+      setError(null);
+      if (data.input) {
+        inputHandlerRef.current({
+          t: "race-input",
+          steer: data.input.steer ?? 0,
+          throttle: data.input.throttle ?? 0,
+          brake: data.input.brake === true,
+          boost: data.input.boost === true,
+        });
+      }
+    };
 
     const poll = async () => {
       try {
@@ -65,30 +90,45 @@ export function useLocalRaceRelay({
             boost?: boolean;
           } | null;
         };
-        if (cancelled) return;
-        setConnected(Boolean(data.phoneConnected));
-        setError(null);
-        if (data.input) {
-          inputHandlerRef.current({
-            t: "race-input",
-            steer: data.input.steer ?? 0,
-            throttle: data.input.throttle ?? 0,
-            brake: data.input.brake === true,
-            boost: data.input.boost === true,
-          });
-        }
+        applyPayload(data);
       } catch {
         if (!cancelled) {
           setConnected(false);
           setError("Could not reach the local phone-wheel relay.");
         }
       }
-      if (!cancelled) timer = window.setTimeout(poll, 20);
+      if (!cancelled && polling) timer = window.setTimeout(poll, 12);
     };
 
-    void poll();
+    if (typeof EventSource !== "undefined") {
+      eventSource = new EventSource(
+        `/api/race-relay?room=${encodeURIComponent(code)}&role=host&stream=1`,
+      );
+      eventSource.onmessage = (event) => {
+        try {
+          applyPayload(JSON.parse(event.data));
+        } catch {
+          // Ignore malformed SSE frames.
+        }
+      };
+      eventSource.onerror = () => {
+        if (cancelled) return;
+        eventSource?.close();
+        eventSource = null;
+        if (!polling) {
+          polling = true;
+          void poll();
+        }
+      };
+    } else {
+      polling = true;
+      void poll();
+    }
+
     return () => {
       cancelled = true;
+      polling = false;
+      eventSource?.close();
       window.clearTimeout(timer);
     };
   }, [enabled, code]);

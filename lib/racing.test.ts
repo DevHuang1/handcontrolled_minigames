@@ -375,11 +375,13 @@ describe("racing rules", () => {
     expect(car.speed).toBeLessThanOrEqual(RACE_MAX_SPEED + 0.01);
   });
 
-  it("fills the tank from track pickups and holds them for the respawn window", () => {
+  it("fills the tank from track pickups without disappearing for other cars", () => {
     const pickups = createRaceNitroPickups("neon-ring");
     expect(pickups.length).toBeGreaterThanOrEqual(6);
     const car = createRaceCar("w");
+    const car2 = createRaceCar("b");
     car.nitro = 10;
+    car2.nitro = 10;
     const first = pickups[0];
     car.x = first.x;
     car.z = first.z;
@@ -387,7 +389,15 @@ describe("racing rules", () => {
     expect(car.nitro).toBeCloseTo(
       Math.min(RACE_NITRO_MAX, 10 + RACE_NITRO_PICKUP_AMOUNT),
     );
+    expect(first.respawnAt).toBeLessThanOrEqual(1000);
+    // Same car is on cooldown, but a second car can immediately claim the same pad.
     expect(stepRaceNitroPickups(pickups, [car], 1100)).toBe(0);
+    car2.x = first.x;
+    car2.z = first.z;
+    expect(stepRaceNitroPickups(pickups, [car, car2], 1100)).toBe(1);
+    expect(car2.nitro).toBeCloseTo(
+      Math.min(RACE_NITRO_MAX, 10 + RACE_NITRO_PICKUP_AMOUNT),
+    );
     expect(stepRaceNitroPickups(pickups, [car], 1000 + 7000)).toBe(1);
   });
 

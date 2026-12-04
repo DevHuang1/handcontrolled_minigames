@@ -40,6 +40,7 @@ type RelayRoom = {
   snapshotAt: number;
   seats: Map<number, Seat>;
   updatedAt: number;
+  hostListeners: Set<(payload: string) => void>;
 };
 
 const ROOM_CODE = /^[A-Z0-9]{4,10}$/;
@@ -130,9 +131,11 @@ function ensureRoom(code: string, now: number): RelayRoom {
       snapshotAt: 0,
       seats: new Map(),
       updatedAt: now,
+      hostListeners: new Set(),
     };
     rooms.set(code, room);
   }
+  if (!room.hostListeners) room.hostListeners = new Set();
   room.updatedAt = now;
   return room;
 }
@@ -219,6 +222,45 @@ export async function GET(request: Request) {
 
   const room = ensureRoom(roomCode, now);
   room.hostSeenAt = now;
+  if (url.searchParams.get("stream") === "1") {
+    const encoder = new TextEncoder();
+    let listener: ((payload: string) => void) | null = null;
+    let heartbeat: ReturnType<typeof setInterval> | null = null;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const push = (json: string) => {
+          try {
+            controller.enqueue(encoder.encode(`data: ${json}\n\n`));
+          } catch {
+            if (listener) room.hostListeners.delete(listener);
+            if (heartbeat) clearInterval(heartbeat);
+          }
+        };
+        listener = push;
+        room.hostListeners.add(push);
+        push(JSON.stringify(hostPayload(room, now)));
+        heartbeat = setInterval(() => {
+          const t = Date.now();
+          room.hostSeenAt = t;
+          room.updatedAt = t;
+          pruneSeats(room, t);
+          push(JSON.stringify(hostPayload(room, t)));
+        }, 1000);
+      },
+      cancel() {
+        if (listener) room.hostListeners.delete(listener);
+        if (heartbeat) clearInterval(heartbeat);
+      },
+    });
+    return new Response(stream, {
+      headers: {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+        "X-Accel-Buffering": "no",
+      },
+    });
+  }
   return NextResponse.json(hostPayload(room, now), { headers: NO_STORE });
 }
 
@@ -403,6 +445,11 @@ export async function POST(request: Request) {
     if (typeof status.name === "string" && status.name.trim()) {
       seat.name = sanitizeName(status.name, seat.seat);
     }
+  }
+
+  if (room.hostListeners.size > 0) {
+    const serialized = JSON.stringify(hostPayload(room, now));
+    for (const notify of room.hostListeners) notify(serialized);
   }
 
   return NextResponse.json(

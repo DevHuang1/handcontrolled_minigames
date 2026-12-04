@@ -1,3 +1,4 @@
+import { isMobileOptimized } from "./mobileDevice";
 import {
   getResolutionPreset,
   type ResolutionPreset,
@@ -67,6 +68,18 @@ export function getRenderQuality(
       shadows: true,
       antialias: true,
       lowPower: false,
+    };
+  }
+
+  // Mobile optimization profile: skip shadow maps & MSAA, cap render scale at
+  // 0.9x, enable lightweight VFX, and keep a full 60 FPS target for low lag.
+  if (isMobileOptimized()) {
+    return {
+      pixelRatio: Math.min(dpr, 0.9),
+      frameIntervalMs: 1000 / 60,
+      shadows: false,
+      antialias: false,
+      lowPower: true,
     };
   }
 

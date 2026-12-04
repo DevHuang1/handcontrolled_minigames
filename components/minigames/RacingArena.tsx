@@ -373,7 +373,8 @@ export default function RacingArena({
     host.appendChild(renderer.domElement);
 
     const splitting = mode === "split";
-    const cameraFar = Math.max(560, trackMeta.maxExtent * 4.4);
+    const rawCameraFar = Math.max(560, trackMeta.maxExtent * 4.4);
+    const cameraFar = mobileMode ? Math.min(rawCameraFar, 420) : rawCameraFar;
     const cameraW = new THREE.PerspectiveCamera(
       56,
       splitting ? width / 2 / height : width / height,
@@ -404,7 +405,7 @@ export default function RacingArena({
     const vfx = createRacingVfx({
       scene,
       envId: envTheme.id,
-      lowPower: splitting && quality.pixelRatio <= 1,
+      lowPower: mobileMode || quality.lowPower || (splitting && quality.pixelRatio <= 1),
     });
 
     const carMeshes = {
@@ -529,7 +530,7 @@ export default function RacingArena({
       if (!initialized || position.distanceToSquared(cameraDesired) > 45 * 45) {
         position.copy(cameraDesired);
       } else {
-        const follow = 1 - Math.exp(-(inIntro ? 12 : 7.5) * dt);
+        const follow = 1 - Math.exp(-(inIntro ? 12 : 14.5) * dt);
         position.x += (cameraDesired.x - position.x) * follow;
         position.y += (cameraDesired.y - position.y) * follow;
         position.z += (cameraDesired.z - position.z) * follow;
@@ -624,25 +625,20 @@ export default function RacingArena({
             vfx.spawnSparks(cars.b.x, carYB, cars.b.z, maxWallHitB);
             cameraBShake = Math.max(cameraBShake, maxWallHitB * 0.42);
           }
-          const pickupsActiveBefore = nitroField.pickups.map(
-            (pickup) => pickup.respawnAt <= now,
-          );
           const collected = stepRaceNitroPickups(
             nitroField.pickups,
             [cars.w, cars.b],
             now,
+            (pickup) => {
+              vfx.spawnNitroPickupBurst(
+                pickup.x,
+                getTrackRoadHeightAt(effectiveTrackId, pickup.angle, pickup.x, pickup.z),
+                pickup.z,
+              );
+            },
           );
           if (collected > 0) {
             playRaceNitroPickup();
-            nitroField.pickups.forEach((pickup, idx) => {
-              if (pickupsActiveBefore[idx] && pickup.respawnAt > now) {
-                vfx.spawnNitroPickupBurst(
-                  pickup.x,
-                  getTrackRoadHeightAt(effectiveTrackId, pickup.angle, pickup.x, pickup.z),
-                  pickup.z,
-                );
-              }
-            });
           }
           winner = raceWinner(cars);
           if (winner) goAt = goAt || now;
@@ -1484,24 +1480,24 @@ export default function RacingArena({
             <RaceMiniMap
               trackId={effectiveTrackId}
               cars={miniCars}
-              className="absolute bottom-44 right-4 z-20 w-32 sm:w-36"
+              className={`absolute right-4 z-20 ${mobileMode ? "bottom-44 w-24 sm:w-32" : "bottom-44 w-32 sm:w-36"}`}
             />
 
             <div className="pointer-events-none absolute left-1/2 top-4 z-20 w-[min(88vw,42rem)] -translate-x-1/2">
-              <div className="mx-auto w-fit rounded-xl border border-cyan-400/20 bg-black/60 px-5 py-2 text-center backdrop-blur-md">
-                <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-zinc-400">
+              <div className="mx-auto w-fit rounded-xl border border-cyan-400/20 bg-black/60 px-3 py-1.5 text-center backdrop-blur-md sm:px-5 sm:py-2">
+                <div className="font-mono text-[9px] uppercase tracking-[0.18em] text-zinc-400 sm:text-[10px]">
                   {singleSprint
                     ? "Point-to-point sprint"
                     : mode === "split"
                       ? `Split screen · ${effectiveTargetLaps} ${effectiveTargetLaps === 1 ? "lap" : "laps"}`
                       : `First to ${effectiveTargetLaps} ${effectiveTargetLaps === 1 ? "lap" : "laps"}`}
                 </div>
-                <div className="mt-1 flex items-center justify-center gap-4 text-lg font-bold">
+                <div className="mt-0.5 flex items-center justify-center gap-3 text-sm font-bold sm:mt-1 sm:gap-4 sm:text-lg">
                   <span className="flex items-baseline gap-1.5 text-cyan-300">
                     <span>
                       {leftLabel} {leftScoreLabel}
                     </span>
-                    <span className="font-mono text-[10px] font-medium text-cyan-200/70">
+                    <span className="hidden font-mono text-[10px] font-medium text-cyan-200/70 sm:inline">
                       {carSpecW.name}
                     </span>
                   </span>
@@ -1510,7 +1506,7 @@ export default function RacingArena({
                     <span>
                       {rightLabel} {rightScoreLabel}
                     </span>
-                    <span className="font-mono text-[10px] font-medium text-rose-200/70">
+                    <span className="hidden font-mono text-[10px] font-medium text-rose-200/70 sm:inline">
                       {carSpecB.name}
                     </span>
                   </span>

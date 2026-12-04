@@ -16,7 +16,7 @@ import { useLocalRaceRelay } from "@/hooks/useLocalRaceRelay";
 import {
   needsGyroPermissionPrompt,
   requestMobileGyroPermission,
-  useIsMobileDevice,
+  useMobileMode,
 } from "@/lib/mobileDevice";
 import {
   DEFAULT_PLAYER_CAR,
@@ -856,6 +856,8 @@ function TrackAndEnvPicker({
         </div>
       </div>
 
+      <MobileModeToggleRow />
+
       {mapGalleryOpen && (
         <MapShowroom3D
           trackId={trackId}
@@ -868,12 +870,62 @@ function TrackAndEnvPicker({
   );
 }
 
+function MobileModeToggleRow() {
+  const { isMobile, setMobileMode } = useMobileMode();
+  return (
+    <div className="rounded-xl border border-white/10 bg-black/25 p-3">
+      <div className="mb-2 flex items-center justify-between">
+        <span className="font-mono text-[10px] uppercase tracking-[0.24em] text-white/55">
+          Device Mode
+        </span>
+        <span className="font-mono text-[10px] text-white/40">
+          {isMobile
+            ? "Built-in gyro · 60 FPS mobile graphics"
+            : "Keyboard / QR wheel · full graphics"}
+        </span>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            playUiClick();
+            setMobileMode("mobile");
+            setResolutionPreset("auto");
+          }}
+          className={`rounded-lg border px-3 py-2 font-mono text-[10px] font-bold uppercase tracking-[0.14em] transition ${
+            isMobile
+              ? "border-cyan-300/70 bg-cyan-400/15 text-cyan-200"
+              : "border-white/12 bg-white/[0.03] text-white/65 hover:border-white/25 hover:bg-white/[0.06]"
+          }`}
+        >
+          Mobile (Gyro + Fast GFX)
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            playUiClick();
+            setMobileMode("desktop");
+          }}
+          className={`rounded-lg border px-3 py-2 font-mono text-[10px] font-bold uppercase tracking-[0.14em] transition ${
+            !isMobile
+              ? "border-cyan-300/70 bg-cyan-400/15 text-cyan-200"
+              : "border-white/12 bg-white/[0.03] text-white/65 hover:border-white/25 hover:bg-white/[0.06]"
+          }`}
+        >
+          Desktop (Keyboard / QR)
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function RacingPage({
   onExit,
   initialInviteCode = null,
   onInviteCodeConsumed,
 }: RacingPageProps) {
-  const isMobile = useIsMobileDevice();
+  const { isMobile, needsPrompt: needsMobilePrompt, setMobileMode } =
+    useMobileMode();
   const [mobileGyroGranted, setMobileGyroGranted] = useState<boolean>(
     () => !needsGyroPermissionPrompt(),
   );
@@ -940,6 +992,12 @@ export default function RacingPage({
     () => {},
   );
   const inputSeqRef = useRef(0);
+  const lastMobileRelayAtRef = useRef(0);
+  const lastMobileRelayRef = useRef<{ throttle: number; brake: boolean; boost: boolean }>({
+    throttle: 0,
+    brake: false,
+    boost: false,
+  });
   const lastGuestInputSeqRef = useRef(0);
   const lastWheelInputSeqRef = useRef(0);
   const lastSplitSeqARef = useRef(0);
@@ -1851,35 +1909,87 @@ export default function RacingPage({
     />
   ) : null;
 
+  const mobilePromptOverlay = needsMobilePrompt ? (
+    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/80 p-4 backdrop-blur-md">
+      <div className="w-full max-w-md rounded-3xl border border-cyan-400/35 bg-[#070b14]/95 p-6 text-center text-white shadow-2xl">
+        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-cyan-400/30 bg-cyan-400/10 text-3xl">
+          📱
+        </div>
+        <div className="mt-3 font-mono text-[10px] uppercase tracking-[0.28em] text-cyan-300/80">
+          Mobile device detected
+        </div>
+        <h2 className="mt-1 text-2xl font-black tracking-tight text-white">
+          Playing on mobile?
+        </h2>
+        <p className="mt-2 text-xs leading-relaxed text-white/60">
+          Optimize for mobile to use built-in gyro steering (no QR code),
+          streamlined 60 FPS graphics, and touch-friendly controls.
+        </p>
+        <div className="mt-5 flex flex-col gap-2.5">
+          <Button
+            variant="accent"
+            onClick={() => {
+              playUiClick();
+              setMobileMode("mobile");
+              setResolutionPreset("auto");
+              if (needsGyroPermissionPrompt()) {
+                void handleEnableMobileGyro();
+              }
+            }}
+            className="h-12 w-full rounded-xl text-xs font-black uppercase tracking-[0.16em]"
+          >
+            Yes — Optimize for Mobile
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => {
+              playUiClick();
+              setMobileMode("desktop");
+            }}
+            className="h-11 w-full rounded-xl border-white/20 bg-white/5 text-xs font-semibold text-white/75"
+          >
+            No — Use Desktop Mode
+          </Button>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   if (screen === "garage") {
     return (
-      <CarShowroom3D
-        carW={selectedCarW}
-        carB={selectedCarB}
-        onCarWChange={setSelectedCarW}
-        onCarBChange={setSelectedCarB}
-        onContinue={() => {
-          setScreen("menu");
-          setMapGalleryOpen(true);
-        }}
-        onExit={handleExit}
-      />
+      <>
+        <CarShowroom3D
+          carW={selectedCarW}
+          carB={selectedCarB}
+          onCarWChange={setSelectedCarW}
+          onCarBChange={setSelectedCarB}
+          onContinue={() => {
+            setScreen("menu");
+            setMapGalleryOpen(true);
+          }}
+          onExit={handleExit}
+        />
+        {mobilePromptOverlay}
+      </>
     );
   }
 
   if (screen === "join") {
     return (
-      <RaceJoinRoom
-        key={pendingInviteCode ?? "manual-join"}
-        initialCode={pendingInviteCode}
-        defaultName={defaultName}
-        hostOrigin={hostOrigin ?? ""}
-        phase={phase}
-        error={multiplayerError}
-        onJoinTwoPlayer={joinOnlineRoom}
-        onJoinSixOnline={joinSixOnlineRoom}
-        onBack={backFromJoin}
-      />
+      <>
+        <RaceJoinRoom
+          key={pendingInviteCode ?? "manual-join"}
+          initialCode={pendingInviteCode}
+          defaultName={defaultName}
+          hostOrigin={hostOrigin ?? ""}
+          phase={phase}
+          error={multiplayerError}
+          onJoinTwoPlayer={joinOnlineRoom}
+          onJoinSixOnline={joinSixOnlineRoom}
+          onBack={backFromJoin}
+        />
+        {mobilePromptOverlay}
+      </>
     );
   }
 
@@ -2102,14 +2212,28 @@ export default function RacingPage({
                   controlsRef.current[onlinePlayer] = control;
                   sourceRef.current[onlinePlayer] = "relay";
                   if (color === "b" && peerConnected) {
-                    sendRelay({
-                      t: "race-input",
-                      seq: ++inputSeqRef.current,
-                      steer: control.steer,
-                      throttle: control.throttle,
-                      brake: control.brake,
-                      boost: control.boost === true,
-                    });
+                    const now = performance.now();
+                    const prev = lastMobileRelayRef.current;
+                    const discreteChanged =
+                      control.throttle !== prev.throttle ||
+                      control.brake !== prev.brake ||
+                      Boolean(control.boost) !== prev.boost;
+                    if (discreteChanged || now - lastMobileRelayAtRef.current >= 14) {
+                      lastMobileRelayAtRef.current = now;
+                      lastMobileRelayRef.current = {
+                        throttle: control.throttle,
+                        brake: control.brake,
+                        boost: control.boost === true,
+                      };
+                      sendRelay({
+                        t: "race-input",
+                        seq: ++inputSeqRef.current,
+                        steer: control.steer,
+                        throttle: control.throttle,
+                        brake: control.brake,
+                        boost: control.boost === true,
+                      });
+                    }
                   }
                 },
               }
@@ -2653,6 +2777,7 @@ export default function RacingPage({
           onExit={() => setScreen("menu")}
         />
         {mapGalleryOverlay}
+        {mobilePromptOverlay}
       </>
     );
   }
@@ -2889,6 +3014,7 @@ export default function RacingPage({
 
       {raceSetupOverlay}
       {mapGalleryOverlay}
+      {mobilePromptOverlay}
 
       <MultiplayerLobby
         open={lobbyOpen}

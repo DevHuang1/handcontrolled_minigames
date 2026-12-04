@@ -16,6 +16,7 @@ type RelayRoom = {
   input: RelayInput;
   inputAt: number;
   updatedAt: number;
+  listeners: Set<(payload: string) => void>;
 };
 
 const ROOM_CODE = /^[A-Z0-9]{4,10}$/;
@@ -71,9 +72,11 @@ function ensureRoom(code: string, now: number): RelayRoom {
       input: { steer: 0, throttle: 0, brake: false, boost: false },
       inputAt: 0,
       updatedAt: now,
+      listeners: new Set(),
     };
     rooms.set(code, room);
   }
+  if (!room.listeners) room.listeners = new Set();
   room.updatedAt = now;
   return room;
 }
@@ -115,6 +118,57 @@ export async function GET(request: Request) {
   const phoneConnected = now - room.phoneSeenAt <= PHONE_TIMEOUT_MS;
   if (!phoneConnected) {
     room.input = { steer: 0, throttle: 0, brake: false, boost: false };
+  }
+  if (url.searchParams.get("stream") === "1") {
+    const encoder = new TextEncoder();
+    let listener: ((payload: string) => void) | null = null;
+    let heartbeat: ReturnType<typeof setInterval> | null = null;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const push = (json: string) => {
+          try {
+            controller.enqueue(encoder.encode(`data: ${json}\n\n`));
+          } catch {
+            if (listener) room.listeners.delete(listener);
+            if (heartbeat) clearInterval(heartbeat);
+          }
+        };
+        listener = push;
+        room.listeners.add(push);
+        push(
+          JSON.stringify({
+            ok: true,
+            phoneConnected,
+            input: phoneConnected ? room.input : null,
+          }),
+        );
+        heartbeat = setInterval(() => {
+          const t = Date.now();
+          room.hostSeenAt = t;
+          room.updatedAt = t;
+          const connected = t - room.phoneSeenAt <= PHONE_TIMEOUT_MS;
+          push(
+            JSON.stringify({
+              ok: true,
+              phoneConnected: connected,
+              input: connected ? room.input : null,
+            }),
+          );
+        }, 1000);
+      },
+      cancel() {
+        if (listener) room.listeners.delete(listener);
+        if (heartbeat) clearInterval(heartbeat);
+      },
+    });
+    return new Response(stream, {
+      headers: {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+        "X-Accel-Buffering": "no",
+      },
+    });
   }
   return NextResponse.json(
     {
@@ -158,6 +212,14 @@ export async function POST(request: Request) {
     room.phoneSeenAt = now;
     room.input = sanitizeInput(value.input);
     room.inputAt = now;
+    if (room.listeners.size > 0) {
+      const serialized = JSON.stringify({
+        ok: true,
+        phoneConnected: true,
+        input: room.input,
+      });
+      for (const notify of room.listeners) notify(serialized);
+    }
   }
   return NextResponse.json(
     {
