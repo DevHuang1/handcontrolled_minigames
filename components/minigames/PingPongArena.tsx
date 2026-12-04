@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -22,6 +22,11 @@ import {
 } from "@/lib/arenaEnvironment3D";
 import { createHuman, createRobot } from "@/lib/avatarModels3D";
 import { createAvatarPresence } from "@/lib/avatarPresence3D";
+import {
+  createNetMeshTexture,
+  createRacketArenaVfx,
+  type ShotVisualStyle,
+} from "@/lib/racketArenaVfx3D";
 import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
 import {
   PONG_BALL_RADIUS,
@@ -33,6 +38,7 @@ import {
   PONG_WIN_SCORE,
   opponentOf,
   predictPongAiIntercept,
+  predictPongBounce,
   stepPongRally,
   type PongBallState,
   type PongColor,
@@ -75,41 +81,103 @@ type PingPongArenaProps = {
 const clamp = (value: number, min: number, max: number) =>
   Math.max(min, Math.min(max, value));
 
-function paddleMesh(color: number) {
+/**
+ * Pro 5-ply table tennis paddle with red/black dual rubber faces, laminated
+ * wood core, protective edge tape, flared ergonomic handle with inlaid stripe,
+ * and hit-flash emissive rim.
+ */
+function paddleMesh(primaryRubberHex: number, accentHex: number) {
   const group = new THREE.Group();
-  const rubber = new THREE.MeshStandardMaterial({
-    color,
+
+  const frontRubberMat = new THREE.MeshStandardMaterial({
+    color: primaryRubberHex,
+    roughness: 0.48,
+    metalness: 0.06,
+  });
+  const backRubberMat = new THREE.MeshStandardMaterial({
+    color: primaryRubberHex === 0xef4444 ? 0x111827 : 0xdc2626,
+    roughness: 0.48,
+    metalness: 0.06,
+  });
+  const woodCoreMat = new THREE.MeshStandardMaterial({
+    color: 0xd4a373,
     roughness: 0.62,
-    metalness: 0.05,
   });
-  const wood = new THREE.MeshStandardMaterial({
-    color: 0x8b5a2b,
-    roughness: 0.7,
+  const darkWoodMat = new THREE.MeshStandardMaterial({
+    color: 0x6b4226,
+    roughness: 0.68,
   });
-  const blade = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.27, 0.27, 0.04, 32),
-    rubber,
+  const edgeTapeMat = new THREE.MeshStandardMaterial({
+    color: accentHex,
+    emissive: accentHex,
+    emissiveIntensity: 0.25,
+    roughness: 0.3,
+    metalness: 0.35,
+  });
+
+  const bladeGroup = new THREE.Group();
+  bladeGroup.scale.set(1.06, 1.24, 1);
+
+  const woodCore = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.28, 0.28, 0.022, 36),
+    woodCoreMat,
   );
-  blade.rotation.x = Math.PI / 2;
-  blade.scale.set(1, 1, 1.25);
-  blade.castShadow = true;
-  const handle = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.26, 0.08), wood);
-  handle.position.y = -0.32;
+  woodCore.rotation.x = Math.PI / 2;
+  woodCore.castShadow = true;
+
+  const frontSheet = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.276, 0.276, 0.012, 36),
+    frontRubberMat,
+  );
+  frontSheet.rotation.x = Math.PI / 2;
+  frontSheet.position.z = 0.016;
+
+  const backSheet = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.276, 0.276, 0.012, 36),
+    backRubberMat,
+  );
+  backSheet.rotation.x = Math.PI / 2;
+  backSheet.position.z = -0.016;
+
+  const edgeRim = new THREE.Mesh(
+    new THREE.TorusGeometry(0.282, 0.016, 10, 36),
+    edgeTapeMat,
+  );
+
+  bladeGroup.add(woodCore, frontSheet, backSheet, edgeRim);
+
+  // Flared ergonomic wooden handle + center inlay stripe
+  const handle = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.042, 0.058, 0.32, 16),
+    darkWoodMat,
+  );
+  handle.scale.set(1.15, 1, 0.68);
+  handle.position.y = -0.44;
   handle.castShadow = true;
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.27, 0.018, 8, 32), wood);
-  rim.rotation.x = Math.PI / 2;
-  group.add(blade, handle, rim);
+
+  const inlay = new THREE.Mesh(
+    new THREE.BoxGeometry(0.022, 0.31, 0.072),
+    edgeTapeMat,
+  );
+  inlay.position.y = -0.44;
+
+  const collar = new THREE.Mesh(
+    new THREE.BoxGeometry(0.14, 0.06, 0.046),
+    woodCoreMat,
+  );
+  collar.position.y = -0.28;
+
+  group.add(bladeGroup, collar, handle, inlay);
+  group.userData.flashMat = edgeTapeMat;
   return group;
 }
 
 /**
  * 3D hand-controlled ping pong.
  *
- * The host (White) owns the ball simulation and streams snapshots at 20 Hz.
- * Black renders the snapshots with interpolation and sends its paddle X. The
- * local paddle is always near the camera (the guest's camera is on the other
- * side of the table). Practice mode runs the same physics with a simple AI
- * opponent.
+ * Host owns ball simulation and streams snapshots; guest interpolates and sends
+ * paddle X. Push forward or Left-Click / Spacebar to unleash a Power Smash;
+ * lateral swipes impart sidespin curve.
  */
 export default function PingPongArena({
   role,
@@ -141,6 +209,25 @@ export default function PingPongArena({
   const onLocalPaddleRef = useRef(onLocalPaddle);
   const onSnapshotRef = useRef(onSnapshot);
 
+  const [rallyCount, setRallyCount] = useState(0);
+  const [callout, setCallout] = useState<{ text: string; tone: "cyan" | "amber" | "rose" | "emerald" } | null>(null);
+  const calloutTimerRef = useRef<number | null>(null);
+
+  const triggerCallout = (
+    text: string,
+    tone: "cyan" | "amber" | "rose" | "emerald",
+  ) => {
+    setCallout({ text, tone });
+    if (calloutTimerRef.current !== null) {
+      window.clearTimeout(calloutTimerRef.current);
+    }
+    calloutTimerRef.current = window.setTimeout(() => {
+      setCallout(null);
+    }, 900);
+  };
+  const triggerCalloutRef = useRef(triggerCallout);
+  triggerCalloutRef.current = triggerCallout;
+
   const prevScoresRef = useRef(scores);
   const prevWinnerRef = useRef(winner);
   useEffect(() => {
@@ -168,6 +255,14 @@ export default function PingPongArena({
   useEffect(() => { onLocalPaddleRef.current = onLocalPaddle; }, [onLocalPaddle]);
   useEffect(() => { onSnapshotRef.current = onSnapshot; }, [onSnapshot]);
 
+  useEffect(() => {
+    return () => {
+      if (calloutTimerRef.current !== null) {
+        window.clearTimeout(calloutTimerRef.current);
+      }
+    };
+  }, []);
+
   const hand = useHandTracker({
     videoRef,
     enabled: true,
@@ -182,23 +277,30 @@ export default function PingPongArena({
     if (!width || !height) return;
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(44, width / height, 0.1, 100);
+    // Wider 54-degree championship camera so wide crosscourt angles & opponent stay in full view
+    const camera = new THREE.PerspectiveCamera(54, width / height, 0.1, 120);
     const localSign = playerColor === "w" ? 1 : -1;
+    const baseCamPos = new THREE.Vector3();
+    const camLookAt = new THREE.Vector3(0, 0.85, -localSign * 0.2);
     const placeCamera = () => {
       const aspect = host.clientWidth / Math.max(1, host.clientHeight);
       const framing = Math.min(
-        1.8,
-        Math.max(1, 1.38 / Math.max(0.45, aspect)),
+        1.75,
+        Math.max(0.96, 1.3 / Math.max(0.45, aspect)),
       );
-      camera.position.set(0, 7.2 * framing, localSign * 11.6 * framing);
-      camera.lookAt(0, 0.85, 0.25);
+      baseCamPos.set(0, 6.5 * framing, localSign * 12.6 * framing);
+      camera.position.copy(baseCamPos);
+      camera.lookAt(camLookAt);
     };
     placeCamera();
 
     let renderer: THREE.WebGLRenderer;
     const quality = getRenderQuality(1.5);
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: quality.antialias });
+      renderer = new THREE.WebGLRenderer({
+        antialias: quality.antialias,
+        powerPreference: "high-performance",
+      });
     } catch {
       try {
         renderer = new THREE.WebGLRenderer({ antialias: false });
@@ -208,8 +310,10 @@ export default function PingPongArena({
     }
     renderer.setPixelRatio(quality.pixelRatio);
     renderer.setSize(width, height);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
     renderer.shadowMap.enabled = quality.shadows;
-    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     host.appendChild(renderer.domElement);
 
     const arenaEnv = createArenaEnvironment(scene, "pong", {
@@ -217,10 +321,16 @@ export default function PingPongArena({
       floorY: -0.05,
     });
     const floorTex = createStudioFloorTexture("#09131e", "#1e3a5f");
+    const vfx = createRacketArenaVfx(scene, {
+      trailLength: 20,
+      trailRadius: 0.044,
+      markerRadius: 0.24,
+      lowPower: quality.lowPower,
+    });
 
-    scene.add(new THREE.AmbientLight(0xdbeafe, 0.45));
-    const key = new THREE.DirectionalLight(0xfff1d6, 2.3);
-    key.position.set(4, 9, 6);
+    scene.add(new THREE.AmbientLight(0xdbeafe, 0.5));
+    const key = new THREE.DirectionalLight(0xfff3dc, 2.5);
+    key.position.set(4, 11, 6);
     key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
     key.shadow.camera.left = -7;
@@ -228,20 +338,20 @@ export default function PingPongArena({
     key.shadow.camera.top = 7;
     key.shadow.camera.bottom = -7;
     scene.add(key);
-    const rim = new THREE.PointLight(0x38bdf8, 16, 26, 2);
-    rim.position.set(-5, 4, -4);
-    scene.add(rim);
-    const warmRim = new THREE.PointLight(0xf97316, 12, 24, 2);
-    warmRim.position.set(5, 4, 4);
+    const rimCyan = new THREE.PointLight(0x38bdf8, 22, 28, 1.8);
+    rimCyan.position.set(-5.5, 4.5, -4.5);
+    scene.add(rimCyan);
+    const warmRim = new THREE.PointLight(0xf97316, 16, 26, 1.8);
+    warmRim.position.set(5.5, 4.5, 4.5);
     scene.add(warmRim);
 
     const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(50, 50),
+      new THREE.PlaneGeometry(54, 54),
       new THREE.MeshStandardMaterial({
         color: floorTex ? 0xffffff : 0x0b1220,
         ...(floorTex ? { map: floorTex } : {}),
-        roughness: 0.85,
-        metalness: 0.1,
+        roughness: 0.82,
+        metalness: 0.12,
       }),
     );
     floor.rotation.x = -Math.PI / 2;
@@ -249,84 +359,153 @@ export default function PingPongArena({
     floor.receiveShadow = true;
     scene.add(floor);
 
+    // Championship table top + thick metallic apron + LED underglow strip
+    const tableW = PONG_TABLE_HALF_WIDTH * 2 + 0.14;
+    const tableL = PONG_TABLE_HALF_LENGTH * 2 + 0.14;
     const table = new THREE.Mesh(
-      new THREE.BoxGeometry(
-        PONG_TABLE_HALF_WIDTH * 2 + 0.12,
-        0.12,
-        PONG_TABLE_HALF_LENGTH * 2 + 0.12,
-      ),
+      new THREE.BoxGeometry(tableW, 0.1, tableL),
       new THREE.MeshStandardMaterial({
-        color: 0x134e4a,
-        roughness: 0.55,
-        metalness: 0.06,
+        color: 0x0f4c5c,
+        roughness: 0.42,
+        metalness: 0.1,
       }),
     );
-    table.position.y = PONG_TABLE_Y - 0.06;
+    table.position.y = PONG_TABLE_Y - 0.05;
     table.receiveShadow = true;
     table.castShadow = true;
     scene.add(table);
 
+    const apron = new THREE.Mesh(
+      new THREE.BoxGeometry(tableW - 0.16, 0.09, tableL - 0.16),
+      new THREE.MeshStandardMaterial({
+        color: 0x0f172a,
+        roughness: 0.4,
+        metalness: 0.72,
+      }),
+    );
+    apron.position.y = PONG_TABLE_Y - 0.145;
+    scene.add(apron);
+
+    const ledStrip = new THREE.Mesh(
+      new THREE.BoxGeometry(tableW - 0.12, 0.02, tableL - 0.12),
+      new THREE.MeshBasicMaterial({
+        color: 0x22d3ee,
+        transparent: true,
+        opacity: 0.55,
+      }),
+    );
+    ledStrip.position.y = PONG_TABLE_Y - 0.105;
+    scene.add(ledStrip);
+
+    // Crisp white table lines
     const lineMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
     const centerLine = new THREE.Mesh(
-      new THREE.BoxGeometry(0.025, 0.008, PONG_TABLE_HALF_LENGTH * 2),
+      new THREE.BoxGeometry(0.026, 0.008, PONG_TABLE_HALF_LENGTH * 2),
       lineMat,
     );
     centerLine.position.set(0, PONG_TABLE_Y + 0.006, 0);
     scene.add(centerLine);
     for (const sign of [-1, 1]) {
       const edge = new THREE.Mesh(
-        new THREE.BoxGeometry(PONG_TABLE_HALF_WIDTH * 2, 0.008, 0.025),
+        new THREE.BoxGeometry(PONG_TABLE_HALF_WIDTH * 2, 0.008, 0.03),
         lineMat,
       );
       edge.position.set(0, PONG_TABLE_Y + 0.006, sign * PONG_TABLE_HALF_LENGTH);
       scene.add(edge);
       const sideEdge = new THREE.Mesh(
-        new THREE.BoxGeometry(0.025, 0.008, PONG_TABLE_HALF_LENGTH * 2),
+        new THREE.BoxGeometry(0.03, 0.008, PONG_TABLE_HALF_LENGTH * 2),
         lineMat,
       );
       sideEdge.position.set(sign * PONG_TABLE_HALF_WIDTH, PONG_TABLE_Y + 0.006, 0);
       scene.add(sideEdge);
     }
 
+    // Pro tournament A-frame steel legs + horizontal cross-braces
+    const steelMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.35,
+      metalness: 0.78,
+    });
+    const padMat = new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.9 });
+    for (const sz of [-1, 1]) {
+      const zPos = sz * (PONG_TABLE_HALF_LENGTH - 0.45);
+      for (const sx of [-1, 1]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.72, 0.11), steelMat);
+        leg.position.set(sx * (PONG_TABLE_HALF_WIDTH - 0.35), 0.31, zPos);
+        leg.rotation.z = sx * 0.12;
+        leg.castShadow = true;
+        const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 0.04, 12), padMat);
+        pad.position.set(sx * (PONG_TABLE_HALF_WIDTH - 0.31), -0.03, zPos);
+        scene.add(leg, pad);
+      }
+      const brace = new THREE.Mesh(
+        new THREE.BoxGeometry(PONG_TABLE_HALF_WIDTH * 1.65, 0.06, 0.06),
+        steelMat,
+      );
+      brace.position.set(0, 0.24, zPos);
+      scene.add(brace);
+    }
+    const spine = new THREE.Mesh(
+      new THREE.BoxGeometry(0.07, 0.07, PONG_TABLE_HALF_LENGTH * 1.55),
+      steelMat,
+    );
+    spine.position.set(0, 0.24, 0);
+    scene.add(spine);
+
+    // Pro woven net + crisp white top tape + metallic C-clamps
+    const netTex = createNetMeshTexture(40, 8);
+    const netMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      ...(netTex ? { map: netTex, alphaTest: 0.05 } : { wireframe: true }),
+      transparent: true,
+      opacity: netTex ? 0.82 : 0.35,
+      side: THREE.DoubleSide,
+      roughness: 0.65,
+    });
     const net = new THREE.Mesh(
-      new THREE.PlaneGeometry(PONG_TABLE_HALF_WIDTH * 2, 0.32),
-      new THREE.MeshStandardMaterial({
-        color: 0xe2e8f0,
-        transparent: true,
-        opacity: 0.32,
-        side: THREE.DoubleSide,
-        wireframe: true,
-      }),
+      new THREE.PlaneGeometry(PONG_TABLE_HALF_WIDTH * 2 + 0.18, 0.32, 16, 4),
+      netMat,
     );
     net.position.set(0, PONG_TABLE_Y + 0.16, 0);
     scene.add(net);
+
+    const netTopTape = new THREE.Mesh(
+      new THREE.BoxGeometry(PONG_TABLE_HALF_WIDTH * 2 + 0.2, 0.036, 0.02),
+      new THREE.MeshStandardMaterial({
+        color: 0xf8fafc,
+        emissive: 0x38bdf8,
+        emissiveIntensity: 0.15,
+        roughness: 0.4,
+      }),
+    );
+    netTopTape.position.set(0, PONG_TABLE_Y + 0.32, 0);
+    scene.add(netTopTape);
+
+    const clampMat = new THREE.MeshStandardMaterial({
+      color: 0x94a3b8,
+      metalness: 0.85,
+      roughness: 0.24,
+    });
     for (const side of [-1, 1]) {
+      const px = side * (PONG_TABLE_HALF_WIDTH + 0.1);
       const post = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.02, 0.02, 0.38, 10),
-        new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.8, roughness: 0.3 }),
+        new THREE.CylinderGeometry(0.022, 0.022, 0.38, 12),
+        clampMat,
       );
-      post.position.set(side * PONG_TABLE_HALF_WIDTH, PONG_TABLE_Y + 0.19, 0);
-      scene.add(post);
+      post.position.set(px, PONG_TABLE_Y + 0.16, 0);
+      const cClamp = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.16, 0.1), steelMat);
+      cClamp.position.set(px - side * 0.03, PONG_TABLE_Y - 0.04, 0);
+      scene.add(post, cClamp);
     }
 
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        const leg = new THREE.Mesh(
-          new THREE.BoxGeometry(0.1, 0.7, 0.1),
-          new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 }),
-        );
-        leg.position.set(
-          sx * (PONG_TABLE_HALF_WIDTH - 0.15),
-          0.35,
-          sz * (PONG_TABLE_HALF_LENGTH - 0.25),
-        );
-        leg.castShadow = true;
-        scene.add(leg);
-      }
-    }
-
-    const localMesh = paddleMesh(playerColor === "w" ? 0xef4444 : 0x18181b);
-    const opponentMesh = paddleMesh(playerColor === "w" ? 0x18181b : 0xef4444);
+    const localMesh = paddleMesh(
+      playerColor === "w" ? 0xef4444 : 0x18181b,
+      playerColor === "w" ? 0x22d3ee : 0xfbbf24,
+    );
+    const opponentMesh = paddleMesh(
+      playerColor === "w" ? 0x18181b : 0xef4444,
+      playerColor === "w" ? 0xfbbf24 : 0x22d3ee,
+    );
     localMesh.position.set(0, 1.05, localSign * PONG_PADDLE_Z);
     opponentMesh.position.set(0, 1.05, -localSign * PONG_PADDLE_Z);
     scene.add(localMesh, opponentMesh);
@@ -334,10 +513,9 @@ export default function PingPongArena({
     // Animated 3D opponent avatar standing behind the far end of the table
     const opponentAvatar =
       role === "practice" ? createRobot("scout") : createHuman("cyber");
-    const avatarScale = role === "practice" ? 0.72 : 0.85;
+    const avatarScale = role === "practice" ? 0.74 : 0.86;
     opponentAvatar.scale.setScalar(avatarScale);
     opponentAvatar.position.set(0, 0, -localSign * (PONG_PADDLE_Z + 1.45));
-    // Robot faces +Z by default, human faces -Z by default; orient toward center
     opponentAvatar.rotation.y =
       role === "practice"
         ? localSign > 0
@@ -360,24 +538,26 @@ export default function PingPongArena({
     const oppHandLocal = new THREE.Vector3();
 
     const ballMat = new THREE.MeshStandardMaterial({
-      color: 0xfff7ed,
+      color: 0xfffbeb,
       emissive: 0xf59e0b,
-      emissiveIntensity: 0.35,
-      roughness: 0.4,
+      emissiveIntensity: 0.42,
+      roughness: 0.28,
+      metalness: 0.05,
     });
     const ballMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(PONG_BALL_RADIUS, 16, 12),
+      new THREE.SphereGeometry(PONG_BALL_RADIUS, 20, 14),
       ballMat,
     );
     ballMesh.castShadow = true;
     ballMesh.visible = false;
     scene.add(ballMesh);
+
     const ballShadow = new THREE.Mesh(
-      new THREE.CircleGeometry(0.1, 18),
+      new THREE.CircleGeometry(0.11, 20),
       new THREE.MeshBasicMaterial({
         color: 0x000000,
         transparent: true,
-        opacity: 0.38,
+        opacity: 0.4,
         depthWrite: false,
       }),
     );
@@ -395,7 +575,7 @@ export default function PingPongArena({
     let aiX = 0;
     let lastRallyKey = rallyKeyRef.current;
     let phase: "serve" | "rally" | "over" = "serve";
-    let serveAt = performance.now() + 900;
+    let serveAt = performance.now() + 850;
     let ball: PongBallState = {
       x: 0,
       y: 1.15,
@@ -413,12 +593,24 @@ export default function PingPongArena({
     let localVelocity = 0;
     let localDepthZ = 0;
     let localDepthVel = 0;
+    let currentRallyHits = 0;
+    let shotStyle: ShotVisualStyle = "normal";
+    let ballSpin = 0;
+
+    // Active smash & visual feedback timers
+    let smashQueuedUntil = 0;
+    let localSwingAnim = 0;
+    let oppSwingAnim = 0;
+    let localHitFlash = 0;
+    let oppHitFlash = 0;
+    let cameraShake = 0;
+    let netRipple = 0;
 
     function resetRally() {
       const serving = serverRef.current;
       const dir = serving === "w" ? 1 : -1;
       phase = "serve";
-      serveAt = performance.now() + 900;
+      serveAt = performance.now() + 850;
       ball = {
         x: 0,
         y: 1.15,
@@ -430,6 +622,12 @@ export default function PingPongArena({
       lastHitter = serving;
       bouncedOnReceiver = false;
       aiShotCount = 0;
+      currentRallyHits = 0;
+      setRallyCount(0);
+      shotStyle = "normal";
+      ballSpin = 0;
+      vfx.clearTrail();
+      vfx.setLandingMarker(false);
       ballMesh.visible = true;
       ballMesh.position.set(ball.x, ball.y, ball.z);
     }
@@ -441,10 +639,28 @@ export default function PingPongArena({
       return sign * (PONG_PADDLE_Z - depth);
     }
 
-    function pointTo(color: PongColor) {
+    function pointTo(color: PongColor, reason?: "net" | "own-side" | "out" | "missed") {
       if (phase === "over") return;
       phase = "over";
       ballMesh.visible = false;
+      vfx.setLandingMarker(false);
+      if (reason === "net") {
+        netRipple = 1;
+        vfx.spawnHitBurst(ball.x, PONG_TABLE_Y + 0.2, 0, {
+          color: 0xf43f5e,
+          count: 14,
+          scale: 0.85,
+        });
+        triggerCalloutRef.current("NET!", "rose");
+      } else if (reason === "out" || reason === "own-side") {
+        triggerCalloutRef.current(reason === "own-side" ? "OWN SIDE!" : "OUT!", "amber");
+      } else if (color === playerColor) {
+        vfx.spawnCelebration(ball.x, PONG_TABLE_Y + 0.35, clamp(ball.z, -2.2, 2.2), 0x34d399);
+        triggerCalloutRef.current(
+          shotStyle === "smash" ? "SMASH WINNER!" : "POINT!",
+          "emerald",
+        );
+      }
       onPointRef.current(color);
     }
 
@@ -470,8 +686,16 @@ export default function PingPongArena({
         }
       }
 
+      // Apply subtle Magnus sidespin curve during flight
+      if (Math.abs(ballSpin) > 0.05) {
+        ball.vx += ballSpin * dt * 0.45;
+        ballSpin *= Math.max(0, 1 - dt * 0.7);
+      }
+
       const rallyCtx = { ball, lastHitter, bouncedOnReceiver, aiShotCount };
-      const boost = clamp(localDepthVel * 0.35, 0, 1.45);
+      const nowMs = performance.now();
+      const rawBoost = clamp(localDepthVel * 0.38, 0, 1.45);
+      const boost = nowMs < smashQueuedUntil ? Math.max(rawBoost, 1.38) : rawBoost;
       const outcome = stepPongRally(rallyCtx, {
         dt,
         paddles: {
@@ -495,17 +719,58 @@ export default function PingPongArena({
       lastHitter = rallyCtx.lastHitter;
       bouncedOnReceiver = rallyCtx.bouncedOnReceiver;
       aiShotCount = rallyCtx.aiShotCount ?? aiShotCount;
+
       if (outcome.bouncedTable) {
         playPingPongBounce(Math.min(1, Math.hypot(ball.vx, ball.vy, ball.vz) / 9));
+        vfx.spawnHitBurst(ball.x, PONG_TABLE_Y + 0.02, ball.z, {
+          color: shotStyle === "smash" ? 0xf43f5e : 0x38bdf8,
+          flat: true,
+          count: shotStyle === "smash" ? 14 : 8,
+          scale: shotStyle === "smash" ? 0.9 : 0.62,
+          speed: 2.4,
+        });
       }
       if (outcome.hitBy) {
-        playPingPongPaddle(Math.min(1, Math.abs(ball.vz) / 9));
+        const isLocalHit = outcome.hitBy === playerColor;
+        const speedMag = Math.abs(ball.vz);
+        const hitterVel = isLocalHit ? localVelocity : remoteVelocity;
+        ballSpin = clamp(hitterVel * 0.42, -2.6, 2.6);
+        const isSmash = speedMag > 7.4 || (isLocalHit && boost > 1.0);
+        const isSpinDrive = !isSmash && Math.abs(ballSpin) > 1.2;
+
+        currentRallyHits += 1;
+        setRallyCount(currentRallyHits);
+        shotStyle = isSmash ? "smash" : isSpinDrive ? "drive" : "normal";
+
+        if (isLocalHit) {
+          localSwingAnim = 1;
+          localHitFlash = 1;
+          smashQueuedUntil = 0;
+          if (isSmash) {
+            cameraShake = 0.2;
+            triggerCalloutRef.current("POWER SMASH!", "rose");
+          } else if (isSpinDrive) {
+            triggerCalloutRef.current("SPIN DRIVE", "amber");
+          }
+        } else {
+          oppSwingAnim = 1;
+          oppHitFlash = 1;
+          if (isSmash) cameraShake = 0.14;
+        }
+
+        vfx.spawnHitBurst(ball.x, ball.y, ball.z, {
+          color: isSmash ? 0xf43f5e : isSpinDrive ? 0xfbbf24 : 0x38bdf8,
+          count: isSmash ? 20 : 12,
+          scale: isSmash ? 1.25 : 0.85,
+          speed: isSmash ? 4.4 : 2.8,
+        });
+        playPingPongPaddle(Math.min(1, speedMag / 9));
       }
       if (outcome.reason === "net") {
         playPingPongNet();
       }
       if (outcome.pointWinner) {
-        pointTo(outcome.pointWinner);
+        pointTo(outcome.pointWinner, outcome.reason);
       }
     }
 
@@ -525,10 +790,24 @@ export default function PingPongArena({
       return hit.x / (PONG_TABLE_HALF_WIDTH + 0.2);
     }
 
-    renderer.domElement.addEventListener("pointermove", (event) => {
+    const onPointerMove = (event: PointerEvent) => {
       const ndc = pointerNdc(event);
       if (ndc !== null) manualX = clamp(ndc, -1, 1);
-    });
+    };
+    const onPointerDown = () => {
+      smashQueuedUntil = performance.now() + 360;
+      localSwingAnim = Math.max(localSwingAnim, 0.65);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.code === "Space") {
+        event.preventDefault();
+        smashQueuedUntil = performance.now() + 360;
+        localSwingAnim = Math.max(localSwingAnim, 0.65);
+      }
+    };
+    renderer.domElement.addEventListener("pointermove", onPointerMove);
+    renderer.domElement.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
 
     let animationFrame = 0;
     let disposed = false;
@@ -551,11 +830,11 @@ export default function PingPongArena({
           -PONG_PADDLE_MAX_X,
           PONG_PADDLE_MAX_X,
         );
-        const follow = 1 - Math.exp(-16 * dt);
+        const follow = 1 - Math.exp(-26 * dt);
         localX += (target - localX) * follow;
-        const targetDepthZ = clamp((frame.depth - 0.5) * 0.44, -0.22, 0.24);
+        const targetDepthZ = clamp((frame.depth - 0.5) * 0.52, -0.24, 0.28);
         localDepthZ +=
-          (targetDepthZ - localDepthZ) * (1 - Math.exp(-12 * dt));
+          (targetDepthZ - localDepthZ) * (1 - Math.exp(-16 * dt));
         localDepthVel = frame.depthVelocity;
       } else if (manualX !== null) {
         const target = clamp(
@@ -563,15 +842,17 @@ export default function PingPongArena({
           -PONG_PADDLE_MAX_X,
           PONG_PADDLE_MAX_X,
         );
-        localX += (target - localX) * (1 - Math.exp(-10 * dt));
-        localDepthZ *= Math.exp(-8 * dt);
-        localDepthVel = 0;
+        // Snappy mouse response matching hand tracking
+        localX += (target - localX) * (1 - Math.exp(-26 * dt));
+        const lungeTarget = now < smashQueuedUntil ? 0.22 : 0;
+        localDepthZ += (lungeTarget - localDepthZ) * (1 - Math.exp(-18 * dt));
+        localDepthVel = now < smashQueuedUntil ? 3.5 : 0;
       }
       localVelocity = (localX - previousLocal) / Math.max(0.016, dt);
       previousLocal = localX;
       if (
         role === "guest" &&
-        now - lastSendAt > 45 &&
+        now - lastSendAt > 40 &&
         Math.abs(localX - lastSentX) > 0.002
       ) {
         lastSendAt = now;
@@ -588,16 +869,12 @@ export default function PingPongArena({
           bouncedOnReceiver,
         );
         if (intercept) {
-          // Scale movement to arrive in time instead of always using a fixed
-          // speed. Fast wide shots get a burst; slow lobs are met smoothly.
           const dx = intercept.x - aiX;
           const eta = Math.max(0.06, intercept.eta);
           const requiredSpeed = Math.abs(dx) / eta + 1.2;
           const aiSpeed = clamp(requiredSpeed, 6.5, 11.8);
           aiX += clamp(dx, -aiSpeed * dt, aiSpeed * dt);
         } else {
-          // No returnable ball: stay ready near the middle, shaded toward the
-          // ball instead of drifting to a stop or hugging one sideline.
           const readyX = clamp(
             ball.x * 0.24,
             -PONG_PADDLE_MAX_X * 0.55,
@@ -626,12 +903,17 @@ export default function PingPongArena({
         ballMesh.position.set(ball.x, ball.y, ball.z);
         ballShadow.position.set(ball.x, PONG_TABLE_Y + 0.012, ball.z);
         ballShadow.visible = ballMesh.visible && phase !== "over";
+        const ballH = Math.max(0, ball.y - PONG_TABLE_Y);
+        ballShadow.scale.setScalar(1 + ballH * 0.35);
+        (ballShadow.material as THREE.MeshBasicMaterial).opacity =
+          0.42 * Math.max(0.18, 1 - ballH * 0.4);
         if (ballMesh.visible && phase !== "over") {
-          ballMesh.rotation.x += dt * 6;
+          ballMesh.rotation.x += dt * (6 + Math.abs(ball.vz) * 1.4);
+          ballMesh.rotation.y += dt * ballSpin * 6;
         }
       } else if (snapshotRef.current) {
         const snap = snapshotRef.current;
-        const follow = 1 - Math.exp(-18 * dt);
+        const follow = 1 - Math.exp(-20 * dt);
         ball.x += (snap.ball.x - ball.x) * follow;
         ball.y += (snap.ball.y - ball.y) * follow;
         ball.z += (snap.ball.z - ball.z) * follow;
@@ -646,14 +928,86 @@ export default function PingPongArena({
         }
       }
 
+      // VFX trail, bounce target ring, and dynamic ball glow
+      const ballActive = ballMesh.visible && phase === "rally";
+      vfx.pushTrail(ball.x, ball.y, ball.z, shotStyle, ballActive);
+
+      if (ballActive && !bouncedOnReceiver && ball.vz * localSign > 0.1) {
+        const bounce = predictPongBounce(ball, localSign);
+        if (bounce) {
+          vfx.setLandingMarker(
+            true,
+            bounce.x,
+            PONG_TABLE_Y + 0.016,
+            bounce.z,
+            clamp(1 - bounce.eta / 0.85, 0, 1),
+          );
+        } else {
+          vfx.setLandingMarker(false);
+        }
+      } else {
+        vfx.setLandingMarker(false);
+      }
+
+      ballMat.emissive.setHex(
+        shotStyle === "smash" ? 0xf43f5e : shotStyle === "drive" ? 0xfbbf24 : 0xf59e0b,
+      );
+      ballMat.emissiveIntensity =
+        shotStyle === "smash" ? 1.15 : shotStyle === "drive" ? 0.72 : 0.42;
+
+      // Decay swing, hit-flash, net ripple, and camera shake
+      localSwingAnim = Math.max(0, localSwingAnim - dt * 5.5);
+      oppSwingAnim = Math.max(0, oppSwingAnim - dt * 5.5);
+      localHitFlash = Math.max(0, localHitFlash - dt * 4.8);
+      oppHitFlash = Math.max(0, oppHitFlash - dt * 4.8);
+      cameraShake = Math.max(0, cameraShake - dt * 1.5);
+      netRipple = Math.max(0, netRipple - dt * 2.4);
+
+      const localFlashMat = localMesh.userData.flashMat as THREE.MeshStandardMaterial | undefined;
+      if (localFlashMat) localFlashMat.emissiveIntensity = 0.25 + localHitFlash * 1.65;
+      const oppFlashMat = opponentMesh.userData.flashMat as THREE.MeshStandardMaterial | undefined;
+      if (oppFlashMat) oppFlashMat.emissiveIntensity = 0.25 + oppHitFlash * 1.65;
+
+      if (netRipple > 0.001) {
+        net.position.z = Math.sin(now * 0.06) * 0.045 * netRipple;
+        netTopTape.position.z = Math.sin(now * 0.06) * 0.03 * netRipple;
+      } else {
+        net.position.z = 0;
+        netTopTape.position.z = 0;
+      }
+
       arenaEnv.update(dt, now * 0.001);
+      vfx.update(dt, now * 0.001);
+
+      const localSwingAngle = Math.sin(localSwingAnim * Math.PI) * 0.48 * localSign;
       localMesh.position.x = localX;
       localMesh.position.z = localSign * (PONG_PADDLE_Z - localDepthZ);
-      localMesh.rotation.x = clamp(-localDepthVel * 0.14 * localSign, -0.35, 0.35);
+      localMesh.rotation.x =
+        clamp(-localDepthVel * 0.14 * localSign, -0.35, 0.35) - localSwingAngle;
+      localMesh.rotation.z = clamp(-localVelocity * 0.065 * localSign, -0.32, 0.32);
+
+      const oppSwingAngle = Math.sin(oppSwingAnim * Math.PI) * 0.48 * localSign;
       opponentMesh.position.x = remoteX;
+      opponentMesh.rotation.x = oppSwingAngle;
+      opponentMesh.rotation.z = clamp(remoteVelocity * 0.06 * localSign, -0.28, 0.28);
+
+      // Subtle dynamic camera tracking + smash impact shake
+      const desiredCamX = baseCamPos.x + clamp(ball.x * 0.16, -0.45, 0.45);
+      camera.position.x += (desiredCamX - camera.position.x) * (1 - Math.exp(-5 * dt));
+      const shakeX = cameraShake > 0 ? (Math.random() - 0.5) * cameraShake * 0.4 : 0;
+      const shakeY = cameraShake > 0 ? (Math.random() - 0.5) * cameraShake * 0.3 : 0;
+      camera.position.y = baseCamPos.y + shakeY;
+      camera.position.z = baseCamPos.z;
+      camera.position.x += shakeX;
+      camera.lookAt(
+        clamp(ball.x * 0.12, -0.32, 0.32),
+        camLookAt.y,
+        camLookAt.z,
+      );
 
       // Drive the 3D opponent avatar's stance, gaze, and paddle arm
-      opponentAvatar.position.x += (remoteX * 0.65 - opponentAvatar.position.x) * (1 - Math.exp(-8 * dt));
+      opponentAvatar.position.x +=
+        (remoteX * 0.65 - opponentAvatar.position.x) * (1 - Math.exp(-8 * dt));
       gaze.set(ball.x, ball.y, ball.z);
       opponentPresence.update(now * 0.001, dt, { lookAt: gaze });
       oppHandLocal.set(remoteX, 1.02, -localSign * PONG_PADDLE_Z);
@@ -666,7 +1020,7 @@ export default function PingPongArena({
       if (oppLen > 0.001) oppArm.quaternion.setFromUnitVectors(oppArmUp, oppArmDir.normalize());
 
       if (role === "host" || role === "practice") {
-        if (now - lastSnapshotAt > 50) {
+        if (now - lastSnapshotAt > 42) {
           lastSnapshotAt = now;
           onSnapshotRef.current({
             ball: { ...ball },
@@ -741,9 +1095,14 @@ export default function PingPongArena({
         delete (window as unknown as { __pongDebug?: unknown }).__pongDebug;
       }
       cancelAnimationFrame(animationFrame);
+      renderer.domElement.removeEventListener("pointermove", onPointerMove);
+      renderer.domElement.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
       observer.disconnect();
+      vfx.dispose();
       arenaEnv.dispose();
       floorTex?.dispose();
+      netTex?.dispose();
       renderer.domElement.remove();
       renderer.dispose();
       renderer.forceContextLoss();
@@ -779,7 +1138,7 @@ export default function PingPongArena({
         <Button variant="outline" onClick={onExit}>
           ← All Games
         </Button>
-        <Badge variant="info">Ping Pong · 3D hand arena</Badge>
+        <Badge variant="info">Ping Pong · 3D Pro Arena</Badge>
         <Badge variant={winner ? "warning" : "success"}>
           {winner ? `${winner === playerColor ? "You" : "Opponent"} win` : `First to ${PONG_WIN_SCORE}`}
         </Badge>
@@ -795,10 +1154,31 @@ export default function PingPongArena({
           <span className="text-xs text-zinc-500">—</span>
           <span className="text-rose-300 light:text-rose-700">{otherScore} {opponentName}</span>
         </div>
-        <div className="text-center text-[10px] uppercase tracking-[0.16em] text-zinc-500">
-          {winner ? "match over" : `${server === playerColor ? "You" : opponentName} serve`}
+        <div className="flex items-center justify-center gap-2 text-center text-[10px] uppercase tracking-[0.16em] text-zinc-400">
+          <span>{winner ? "match over" : `${server === playerColor ? "You" : opponentName} serve`}</span>
+          {rallyCount > 1 && !winner && (
+            <span className="rounded-full border border-cyan-400/35 bg-cyan-400/15 px-2 py-0.5 font-mono text-[9px] font-bold text-cyan-200">
+              Rally {rallyCount}
+            </span>
+          )}
         </div>
       </div>
+
+      {callout && !winner && (
+        <div
+          className={`pointer-events-none absolute left-1/2 top-24 z-30 -translate-x-1/2 rounded-full border px-4 py-1 font-mono text-xs font-black uppercase tracking-[0.22em] shadow-xl backdrop-blur-md ${
+            callout.tone === "rose"
+              ? "border-rose-400/60 bg-rose-500/20 text-rose-200"
+              : callout.tone === "amber"
+                ? "border-amber-400/60 bg-amber-500/20 text-amber-200"
+                : callout.tone === "emerald"
+                  ? "border-emerald-400/60 bg-emerald-500/20 text-emerald-200"
+                  : "border-cyan-400/60 bg-cyan-500/20 text-cyan-200"
+          }`}
+        >
+          {callout.text}
+        </div>
+      )}
 
       <div className="absolute right-4 top-4 z-20 w-44">
         <HandCamPreview
@@ -834,10 +1214,10 @@ export default function PingPongArena({
 
       <div className="pointer-events-none absolute bottom-4 left-4 z-20 max-w-[min(78vw,44rem)] rounded-xl border border-cyan-500/25 bg-black/60 px-4 py-3 backdrop-blur-md light:border-teal-300 light:bg-[#fffdf8]/90">
         <div className="text-[10px] uppercase tracking-[0.18em] text-cyan-300 light:text-teal-700">
-          Hand paddle
+          Hand paddle · Pro controls
         </div>
         <div className="mt-0.5 text-xs text-zinc-300 light:text-stone-700">
-          Move your hand left/right to cover the table. Mouse movement also works.
+          Swipe fast for <strong className="text-amber-300">Spin Curve</strong> · Push forward or Click / Space to <strong className="text-rose-300">Power Smash</strong>.
         </div>
         <div className="mt-1 text-[11px] text-zinc-500 light:text-stone-500">{statusMessage}</div>
       </div>

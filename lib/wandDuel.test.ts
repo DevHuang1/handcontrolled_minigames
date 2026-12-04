@@ -1,12 +1,22 @@
 import { describe, expect, it } from "vitest";
 import {
+  ALL_SPELLS,
+  DEFAULT_WAND_LOADOUT,
+  DRAIN_HEAL_AMOUNT,
   FROST_SHIELD_CHIP_DAMAGE,
+  PHOENIX_HEAL_AMOUNT,
+  REFLECT_DAMAGE,
+  SOLAR_SHIELD_CHIP_DAMAGE,
   SPELL_COOLDOWNS_MS,
   SPELL_DAMAGE,
   SPELL_HEAL_AMOUNT,
+  SURGE_HEAL_AMOUNT,
+  VOID_SHIELD_CHIP_DAMAGE,
   applySpell,
   chooseWandAiSpell,
+  emptySpellCooldowns,
   initialWandState,
+  parseSpellLoadout,
   parseWandEvent,
   parseWandState,
   spellForGlyph,
@@ -17,10 +27,13 @@ describe("wand duel rules", () => {
     const state = initialWandState();
     expect(state.health).toEqual({ w: 100, b: 100 });
     expect(state.shield).toEqual({ w: false, b: false });
+    expect(state.reflect).toEqual({ w: false, b: false });
+    expect(state.empowered).toEqual({ w: false, b: false });
     expect(state.winner).toBeNull();
   });
 
-  it("maps every glyph to its spell and keeps sensible cooldowns", () => {
+  it("maps every glyph to its default spell and supports custom loadouts", () => {
+    expect(ALL_SPELLS.length).toBe(12);
     expect(spellForGlyph("circle")).toBe("shield");
     expect(spellForGlyph("triangle")).toBe("bolt");
     expect(spellForGlyph("square")).toBe("frost");
@@ -34,6 +47,21 @@ describe("wand duel rules", () => {
     expect(SPELL_COOLDOWNS_MS.meteor).toBeGreaterThan(
       SPELL_COOLDOWNS_MS.bolt,
     );
+
+    const custom = parseSpellLoadout({
+      circle: "reflect",
+      triangle: "drain",
+      square: "void",
+      zigzag: "solar",
+      infinity: "surge",
+      spiral: "phoenix",
+    });
+    expect(spellForGlyph("circle", custom)).toBe("reflect");
+    expect(spellForGlyph("spiral", custom)).toBe("phoenix");
+    // Deduplicates invalid/duplicate entries cleanly
+    const deduped = parseSpellLoadout({ circle: "meteor", spiral: "meteor" });
+    expect(new Set(Object.values(deduped)).size).toBe(6);
+    expect(parseSpellLoadout("not-json")).toEqual(DEFAULT_WAND_LOADOUT);
   });
 
   it("applies a bolt and broadcasts the new health", () => {
@@ -47,7 +75,7 @@ describe("wand duel rules", () => {
     });
   });
 
-  it("makes a shield absorb one spell and break, while frost deals chip damage through shields", () => {
+  it("makes a shield absorb one spell and break, while frost/void/solar pierce shields", () => {
     const shielded = applySpell(initialWandState(), "b", "shield", 1, 1);
     expect(shielded.state.shield.b).toBe(true);
     expect(shielded.event?.spell).toBe("shield");
@@ -71,6 +99,66 @@ describe("wand duel rules", () => {
     });
     expect(frostHit.state.health.b).toBe(100 - FROST_SHIELD_CHIP_DAMAGE);
     expect(frostHit.state.shield.b).toBe(false);
+
+    // Solar Beam & Void Nova deal 8 chip damage through shields
+    const reshielded2 = applySpell(initialWandState(), "b", "shield", 5, 5);
+    const solarHit = applySpell(reshielded2.state, "w", "solar", 6, 6);
+    expect(solarHit.event?.damage).toBe(SOLAR_SHIELD_CHIP_DAMAGE);
+    expect(solarHit.state.shield.b).toBe(false);
+
+    const reshielded3 = applySpell(initialWandState(), "b", "shield", 7, 7);
+    const voidHit = applySpell(reshielded3.state, "w", "void", 8, 8);
+    expect(voidHit.event?.damage).toBe(VOID_SHIELD_CHIP_DAMAGE);
+    expect(voidHit.state.shield.b).toBe(false);
+  });
+
+  it("supports Mirror Ward reflect, Shadow Drain lifesteal, Arcane Surge empower, Void strip, and Phoenix Flame", () => {
+    // Mirror Ward blocks and reflects 10 dmg back
+    const warded = applySpell(initialWandState(), "b", "reflect", 1, 1);
+    expect(warded.state.shield.b).toBe(true);
+    expect(warded.state.reflect.b).toBe(true);
+    const bounced = applySpell(warded.state, "w", "meteor", 2, 2);
+    expect(bounced.event?.blocked).toBe(true);
+    expect(bounced.event?.damage).toBe(0);
+    expect(bounced.event?.reflectedDamage).toBe(REFLECT_DAMAGE);
+    expect(bounced.state.health.w).toBe(100 - REFLECT_DAMAGE);
+    expect(bounced.state.reflect.b).toBe(false);
+
+    // Shadow Drain deals 13 dmg and heals caster +7 HP
+    const drained = applySpell(bounced.state, "w", "drain", 3, 3);
+    expect(drained.state.health.b).toBe(100 - SPELL_DAMAGE.drain);
+    expect(drained.state.health.w).toBe(
+      100 - REFLECT_DAMAGE + DRAIN_HEAL_AMOUNT,
+    );
+    expect(drained.event?.healed).toBe(DRAIN_HEAL_AMOUNT);
+
+    // Arcane Surge empowers next spell (+50% dmg) and heals +5 HP
+    const surged = applySpell(drained.state, "w", "surge", 4, 4);
+    expect(surged.state.empowered.w).toBe(true);
+    expect(surged.event?.healed).toBe(
+      Math.min(SURGE_HEAL_AMOUNT, 100 - drained.state.health.w),
+    );
+    const empoweredBolt = applySpell(surged.state, "w", "bolt", 5, 5);
+    expect(empoweredBolt.event?.empoweredHit).toBe(true);
+    expect(empoweredBolt.event?.damage).toBe(Math.round(SPELL_DAMAGE.bolt * 1.5));
+    expect(empoweredBolt.state.empowered.w).toBe(false);
+
+    // Void Nova strips opponent's active Surge
+    const oppSurged = applySpell(initialWandState(), "b", "surge", 6, 6);
+    expect(oppSurged.state.empowered.b).toBe(true);
+    const stripped = applySpell(oppSurged.state, "w", "void", 7, 7);
+    expect(stripped.event?.strippedEmpower).toBe(true);
+    expect(stripped.state.empowered.b).toBe(false);
+
+    // Phoenix Flame deals heavy dmg and restores +6 HP
+    const hurtState = {
+      ...initialWandState(),
+      health: { w: 70, b: 100 },
+    };
+    const phoenix = applySpell(hurtState, "w", "phoenix", 8, 8);
+    expect(phoenix.state.health.b).toBe(100 - SPELL_DAMAGE.phoenix);
+    expect(phoenix.state.health.w).toBe(70 + PHOENIX_HEAL_AMOUNT);
+    expect(phoenix.event?.healed).toBe(PHOENIX_HEAL_AMOUNT);
   });
 
   it("heals missing health with Arcane Heal without exceeding max health", () => {
@@ -120,18 +208,16 @@ describe("wand duel rules", () => {
   });
 
   it("picks smart Wand Duel AI spells: shatters shields, heals low HP, and takes lethal", () => {
-    const zeroCooldowns = {
-      shield: 0,
-      bolt: 0,
-      frost: 0,
-      lightning: 0,
-      heal: 0,
-      meteor: 0,
-    };
+    const zeroCooldowns = emptySpellCooldowns();
     const now = 10_000;
+    const baseFlags = {
+      reflect: { w: false, b: false },
+      empowered: { w: false, b: false },
+    };
 
     // 1. Opponent shielded -> shatter with Frost Nova instead of wasting Meteor
     const oppShielded = {
+      ...baseFlags,
       health: { w: 80, b: 80 },
       shield: { w: true, b: false },
       winner: null,
@@ -144,6 +230,7 @@ describe("wand duel rules", () => {
     expect(
       chooseWandAiSpell(
         {
+          ...baseFlags,
           health: { w: 80, b: 80 },
           shield: { w: true, b: true },
           winner: null,
@@ -166,6 +253,7 @@ describe("wand duel rules", () => {
 
     // 3. Low HP -> heals when hurt
     const lowHp = {
+      ...baseFlags,
       health: { w: 80, b: 36 },
       shield: { w: false, b: false },
       winner: null,
@@ -174,6 +262,7 @@ describe("wand duel rules", () => {
 
     // 4. Lethal available -> finishes off low-HP unshielded opponent
     const lethalState = {
+      ...baseFlags,
       health: { w: 12, b: 40 },
       shield: { w: false, b: false },
       winner: null,
@@ -184,6 +273,7 @@ describe("wand duel rules", () => {
 
     // 5. Chip lethal through active shield with Frost Nova
     const chipLethal = {
+      ...baseFlags,
       health: { w: 5, b: 80 },
       shield: { w: true, b: false },
       winner: null,
@@ -191,23 +281,19 @@ describe("wand duel rules", () => {
     expect(chooseWandAiSpell(chipLethal, "b", zeroCooldowns, now)).toBe(
       "frost",
     );
+
+    // 6. Expanded AI loadout uses Void Nova against shields and Mirror Ward defensively
+    expect(
+      chooseWandAiSpell(oppShielded, "b", zeroCooldowns, now, {
+        allowedSpells: ["reflect", "drain", "void", "solar", "surge", "phoenix"],
+      }),
+    ).toBe("void");
   });
 
   it("anticipates the player's cooldowns and avoids feeding a ready shield", () => {
     const now = 20_000;
-    const ready = {
-      shield: 0,
-      bolt: 0,
-      frost: 0,
-      lightning: 0,
-      heal: 0,
-      meteor: 0,
-    };
-    const fullHealth = {
-      health: { w: 100, b: 100 },
-      shield: { w: false, b: false },
-      winner: null,
-    };
+    const ready = emptySpellCooldowns();
+    const fullHealth = initialWandState();
 
     // Player shield is ready -> bait with Bolt instead of donating Meteor.
     expect(
@@ -251,7 +337,13 @@ describe("wand duel rules", () => {
       chooseWandAiSpell(
         fullHealth,
         "b",
-        { ...ready, bolt: now - 100, frost: now - 100, heal: now - 100, shield: now - 100 },
+        {
+          ...ready,
+          bolt: now - 100,
+          frost: now - 100,
+          heal: now - 100,
+          shield: now - 100,
+        },
         now,
         { playerLastCastAt: { shield: 0 } },
       ),

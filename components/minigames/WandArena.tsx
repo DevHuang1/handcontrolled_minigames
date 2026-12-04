@@ -17,24 +17,31 @@ import {
   playWandImpact,
 } from "@/lib/audio";
 import { createArenaEnvironment } from "@/lib/arenaEnvironment3D";
-import { createHuman } from "@/lib/avatarModels3D";
 import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
 import { createGlyphRecognizerWorker } from "@/lib/glyphRecognizerClient";
 import {
-  GLYPHS,
   recognizeGlyphDetailed,
   type GlyphKind,
   type GlyphPoint,
 } from "@/lib/glyphs";
 import {
+  DEFAULT_WAND_LOADOUT,
+  GLYPH_SLOTS,
   SPELL_COOLDOWNS_MS,
   SPELL_META,
+  emptySpellCooldowns,
   spellForGlyph,
   type Spell,
+  type SpellLoadout,
   type WandColor,
   type WandEvent,
   type WandState,
 } from "@/lib/wandDuel";
+import {
+  createWandSanctum,
+  createWizardDuelist,
+} from "@/lib/wandModels3D";
+import { createWandVfx } from "@/lib/wandVfx3D";
 import type { GameResult } from "@/lib/puzzleProgress";
 
 type OnlineInfo = {
@@ -54,8 +61,10 @@ type WandArenaProps = {
   playerColor: WandColor;
   canCast: boolean;
   event: WandEvent | null;
+  loadout?: SpellLoadout;
   onCast: (spell: Spell) => void;
   onExit: () => void;
+  onChangeSpells?: () => void;
   onRematch: () => void;
   statusMessage: string;
   opponentName: string;
@@ -64,18 +73,23 @@ type WandArenaProps = {
 
 type StrokeMode = "hand" | "pointer" | null;
 
-function emptyCooldownRecord(): Record<Spell, number> {
-  return {
-    shield: 0,
-    bolt: 0,
-    frost: 0,
-    lightning: 0,
-    heal: 0,
-    meteor: 0,
-  };
-}
+type CombatPopup = {
+  id: number;
+  side: "player" | "opponent";
+  text: string;
+  color: string;
+};
 
-function GlyphIcon({ kind, color }: { kind: GlyphKind; color: string }) {
+const GLYPH_LABELS: Record<GlyphKind, string> = {
+  circle: "Circle",
+  triangle: "Triangle",
+  square: "Square",
+  zigzag: "Zigzag",
+  infinity: "Figure-8",
+  spiral: "Spiral",
+};
+
+export function GlyphIcon({ kind, color }: { kind: GlyphKind; color: string }) {
   return (
     <svg
       width="22"
@@ -103,13 +117,19 @@ function GlyphIcon({ kind, color }: { kind: GlyphKind; color: string }) {
   );
 }
 
+function hexStringToNumber(hex: string): number {
+  return parseInt(hex.replace("#", ""), 16);
+}
+
 export default function WandArena({
   state,
   playerColor,
   canCast,
   event,
+  loadout = DEFAULT_WAND_LOADOUT,
   onCast,
   onExit,
+  onChangeSpells,
   onRematch,
   statusMessage,
   opponentName,
@@ -122,15 +142,26 @@ export default function WandArena({
   const canCastRef = useRef(canCast);
   const onCastRef = useRef(onCast);
   const playerColorRef = useRef(playerColor);
+  const loadoutRef = useRef<SpellLoadout>(loadout);
   const triggerEventRef = useRef<(event: WandEvent) => void>(() => {});
   const castSpellRef = useRef<(glyph: GlyphKind) => void>(() => {});
-  const cooldownsRef = useRef<Record<Spell, number>>(emptyCooldownRecord());
+  const cooldownsRef = useRef<Record<Spell, number>>(emptySpellCooldowns());
+  const popupIdRef = useRef(0);
   const [cooldowns, setCooldowns] =
-    useState<Record<Spell, number>>(emptyCooldownRecord);
+    useState<Record<Spell, number>>(emptySpellCooldowns);
   const [clock, setClock] = useState(0);
+  const [popups, setPopups] = useState<CombatPopup[]>([]);
   const [feedback, setFeedback] = useState(
-    "Point your index finger (or drag mouse) to draw any of the 6 glyphs.",
+    "Point your index finger (or drag mouse) to draw any of your 6 equipped glyphs.",
   );
+
+  function pushPopup(side: "player" | "opponent", text: string, color: string) {
+    const id = ++popupIdRef.current;
+    setPopups((prev) => [...prev.slice(-4), { id, side, text, color }]);
+    window.setTimeout(() => {
+      setPopups((prev) => prev.filter((item) => item.id !== id));
+    }, 1150);
+  }
 
   const prevWinnerRef = useRef(state.winner);
   useEffect(() => {
@@ -151,10 +182,13 @@ export default function WandArena({
     playerColorRef.current = playerColor;
   }, [playerColor]);
   useEffect(() => {
+    loadoutRef.current = loadout;
+  }, [loadout]);
+  useEffect(() => {
     if (event) triggerEventRef.current(event);
   }, [event]);
   useEffect(() => {
-    const timer = window.setInterval(() => setClock(Date.now()), 500);
+    const timer = window.setInterval(() => setClock(Date.now()), 250);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -174,9 +208,11 @@ export default function WandArena({
 
     const scene = new THREE.Scene();
 
+    const baseCameraPos = new THREE.Vector3(0, 7.5, 15.2);
+    const cameraLookAt = new THREE.Vector3(0, 1.35, 0);
     const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 100);
-    camera.position.set(0, 7.6, 15.2);
-    camera.lookAt(0, 1.25, 0);
+    camera.position.copy(baseCameraPos);
+    camera.lookAt(cameraLookAt);
 
     const quality = getRenderQuality(1.5);
     let renderer: THREE.WebGLRenderer;
@@ -202,296 +238,131 @@ export default function WandArena({
       renderer,
       floorY: -0.2,
     });
+    const sanctum = createWandSanctum(scene);
+    const vfx = createWandVfx(scene);
 
-    scene.add(new THREE.AmbientLight(0x9fb4ff, 0.42));
-    const key = new THREE.DirectionalLight(0xd9e4ff, 2.2);
-    key.position.set(5, 10, 7);
+    scene.add(new THREE.AmbientLight(0x9fb4ff, 0.45));
+    const key = new THREE.DirectionalLight(0xe0ebff, 2.3);
+    key.position.set(5, 11, 7);
     key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
-    key.shadow.camera.left = -8;
-    key.shadow.camera.right = 8;
-    key.shadow.camera.top = 8;
-    key.shadow.camera.bottom = -8;
+    key.shadow.camera.left = -9;
+    key.shadow.camera.right = 9;
+    key.shadow.camera.top = 9;
+    key.shadow.camera.bottom = -9;
     scene.add(key);
-    const purple = new THREE.PointLight(0xa855f7, 26, 24, 2);
-    purple.position.set(-5, 4, -4);
-    scene.add(purple);
-    const cyan = new THREE.PointLight(0x22d3ee, 20, 22, 2);
-    cyan.position.set(5, 4, 4);
-    scene.add(cyan);
 
-    const floor = new THREE.Mesh(
-      new THREE.CylinderGeometry(9.0, 9.6, 0.35, 64),
-      new THREE.MeshStandardMaterial({
-        color: 0x161225,
-        roughness: 0.82,
-        metalness: 0.18,
-      }),
-    );
-    floor.position.y = -0.2;
-    floor.receiveShadow = true;
-    scene.add(floor);
+    const purpleLight = new THREE.PointLight(0xa855f7, 28, 26, 2);
+    purpleLight.position.set(-5.5, 4.5, -4.5);
+    scene.add(purpleLight);
+    const cyanLight = new THREE.PointLight(0x22d3ee, 22, 24, 2);
+    cyanLight.position.set(5.5, 4.5, 4.5);
+    scene.add(cyanLight);
 
-    const rune = new THREE.Mesh(
-      new THREE.TorusGeometry(7.2, 0.035, 8, 96),
-      new THREE.MeshStandardMaterial({
-        color: 0x818cf8,
-        emissive: 0x6366f1,
-        emissiveIntensity: 1.2,
-        roughness: 0.3,
-      }),
-    );
-    rune.rotation.x = -Math.PI / 2;
-    rune.position.y = 0.01;
-    scene.add(rune);
+    // Bespoke 3D Arcane Wizard Duelists & Ornate Wands
+    const playerDuelist = createWizardDuelist("player");
+    playerDuelist.rig.position.set(0, 0.02, 4.7);
+    scene.add(playerDuelist.rig);
 
-    const makeWand = (handGroup: THREE.Object3D, tint: number) => {
-      const wand = new THREE.Group();
-      const wood = new THREE.MeshStandardMaterial({
-        color: 0x3b2417,
-        roughness: 0.7,
-      });
-      const glow = new THREE.MeshStandardMaterial({
-        color: tint,
-        emissive: tint,
-        emissiveIntensity: 1.8,
-        roughness: 0.2,
-      });
-      const shaft = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.018, 0.026, 0.9, 10),
-        wood,
-      );
-      shaft.rotation.x = Math.PI / 2;
-      shaft.position.z = -0.42;
-      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 10), glow);
-      tip.position.z = -0.88;
-      wand.add(shaft, tip);
-      handGroup.add(wand);
-      return { tip, glow };
-    };
+    const opponentDuelist = createWizardDuelist("opponent");
+    opponentDuelist.rig.position.set(0, 0.02, -4.7);
+    opponentDuelist.rig.rotation.y = Math.PI;
+    scene.add(opponentDuelist.rig);
 
-    const playerRig = createHuman("scholar");
-    playerRig.position.set(0, 0, 4.7);
-    scene.add(playerRig);
-    const opponentRig = createHuman("scholar");
-    opponentRig.position.set(0, 0, -4.7);
-    opponentRig.rotation.y = Math.PI;
-    scene.add(opponentRig);
-
-    const playerWand = makeWand(
-      playerRig.userData.hand as THREE.Object3D,
-      0x67e8f9,
-    );
-    const opponentWand = makeWand(
-      opponentRig.userData.hand as THREE.Object3D,
-      0xf0abfc,
-    );
-
-    const playerIdle = playerRig.userData.idle as {
-      torso: THREE.Object3D;
-      head: THREE.Object3D;
-      eyeL: THREE.Object3D;
-      eyeR: THREE.Object3D;
-    };
-    const opponentIdle = opponentRig.userData.idle as {
-      torso: THREE.Object3D;
-      head: THREE.Object3D;
-      eyeL: THREE.Object3D;
-      eyeR: THREE.Object3D;
-    };
-    const playerShoulder = playerRig.userData.shoulder as THREE.Object3D;
-    const playerHand = playerRig.userData.hand as THREE.Group;
-    const playerArm = playerRig.userData.armMesh as THREE.Mesh;
-    const opponentShoulder = opponentRig.userData.shoulder as THREE.Object3D;
-    const opponentHand = opponentRig.userData.hand as THREE.Group;
-    const opponentArm = opponentRig.userData.armMesh as THREE.Mesh;
     const armUp = new THREE.Vector3(0, 1, 0);
     const armDir = new THREE.Vector3();
     const playerHandTarget = new THREE.Vector3(0.45, 1.38, -0.78);
     const opponentHandTarget = new THREE.Vector3(0.45, 1.38, -0.78);
-
-    const shieldMaterial = new THREE.MeshPhysicalMaterial({
-      color: 0x67e8f9,
-      emissive: 0x22d3ee,
-      emissiveIntensity: 0.7,
-      transparent: true,
-      opacity: 0.2,
-      roughness: 0.1,
-      metalness: 0.1,
-      side: THREE.DoubleSide,
-    });
-    const playerShield = new THREE.Mesh(
-      new THREE.SphereGeometry(1.15, 28, 20),
-      shieldMaterial.clone(),
-    );
-    playerShield.position.set(0, 1.25, 4.7);
-    playerShield.visible = false;
-    scene.add(playerShield);
-    const opponentShield = new THREE.Mesh(
-      new THREE.SphereGeometry(1.15, 28, 20),
-      shieldMaterial.clone(),
-    );
-    opponentShield.position.set(0, 1.25, -4.7);
-    opponentShield.visible = false;
-    scene.add(opponentShield);
-
-    // Reusable spell projectile mesh (re-tinted per spell: Fire Bolt / Frost Nova / Meteor)
-    const boltMat = new THREE.MeshStandardMaterial({
-      color: 0xfff1a8,
-      emissive: 0xf59e0b,
-      emissiveIntensity: 2.2,
-      roughness: 0.2,
-    });
-    const boltMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.14, 16, 12),
-      boltMat,
-    );
-    boltMesh.visible = false;
-    scene.add(boltMesh);
-
-    const lightningMat = new THREE.LineBasicMaterial({
-      color: 0xc4b5fd,
-      transparent: true,
-      opacity: 1,
-    });
-    const lightningLine = new THREE.Line(
-      new THREE.BufferGeometry(),
-      lightningMat,
-    );
-    lightningLine.visible = false;
-    scene.add(lightningLine);
-
-    const flashes: { mesh: THREE.Mesh; startedAt: number; scaleMax: number }[] =
-      [];
-    const flashGeo = new THREE.SphereGeometry(0.32, 16, 12);
-    function spawnFlash(
-      position: THREE.Vector3,
-      color: number,
-      scaleMax = 2.4,
-    ) {
-      const material = new THREE.MeshBasicMaterial({
-        color,
-        transparent: true,
-        opacity: 0.9,
-      });
-      const mesh = new THREE.Mesh(flashGeo, material);
-      mesh.position.copy(position);
-      scene.add(mesh);
-      flashes.push({ mesh, startedAt: performance.now(), scaleMax });
-    }
-
     const playerTip = new THREE.Vector3();
     const opponentTip = new THREE.Vector3();
-    const boltStart = new THREE.Vector3();
-    const boltEnd = new THREE.Vector3();
-    let boltStartedAt = 0;
-    let boltDuration = 420;
-    let boltArcHeight = 0.25;
-    let boltImpactColor = 0xf59e0b;
-    let boltActive = false;
-    let lightningStartedAt = 0;
-    let lightningActive = false;
-    let castPose: {
-      rig: "player" | "opponent";
-      startedAt: number;
-    } | null = null;
+    const playerBodyPos = new THREE.Vector3(0, 1.35, 4.7);
+    const opponentBodyPos = new THREE.Vector3(0, 1.35, -4.7);
+    const shakeOffset = new THREE.Vector3();
+
+    let castPose: { rig: "player" | "opponent"; startedAt: number } | null =
+      null;
+    let recoilPose: { rig: "player" | "opponent"; startedAt: number } | null =
+      null;
     let lastState: WandState | null = null;
 
-    function tips() {
-      playerWand.tip.getWorldPosition(playerTip);
-      opponentWand.tip.getWorldPosition(opponentTip);
+    function refreshTips() {
+      playerDuelist.wand.tip.getWorldPosition(playerTip);
+      opponentDuelist.wand.tip.getWorldPosition(opponentTip);
     }
-
-    function casterTips(by: WandColor) {
-      const local = by === playerColorRef.current;
-      return local ? playerTip : opponentTip;
-    }
-
-    function targetTips(by: WandColor) {
-      const local = by === playerColorRef.current;
-      return local ? opponentTip : playerTip;
-    }
-
-    let activeBoltSpell: Spell = "bolt";
-    let activeBoltBlocked = false;
 
     function triggerEvent(next: WandEvent) {
-      tips();
+      refreshTips();
       playWandCast(next.spell);
       const casterLocal = next.by === playerColorRef.current;
-      castPose = {
-        rig: casterLocal ? "player" : "opponent",
-        startedAt: performance.now(),
-      };
-      const caster = casterTips(next.by);
-      const target = targetTips(next.by);
+      const casterSide: "player" | "opponent" = casterLocal
+        ? "player"
+        : "opponent";
+      const targetSide: "player" | "opponent" = casterLocal
+        ? "opponent"
+        : "player";
+      const meta = SPELL_META[next.spell];
+      const spellHex = hexStringToNumber(meta.color);
 
+      castPose = { rig: casterSide, startedAt: performance.now() };
+      if (casterLocal) {
+        playerDuelist.wand.setSpellTint(spellHex, 2.2);
+      } else {
+        opponentDuelist.wand.setSpellTint(spellHex, 2.2);
+      }
+
+      const casterTip = casterLocal ? playerTip : opponentTip;
+      const targetTip = casterLocal ? opponentTip : playerTip;
+      const casterBody = casterLocal ? playerBodyPos : opponentBodyPos;
+      const targetBody = casterLocal ? opponentBodyPos : playerBodyPos;
+
+      // Self-cast popups immediately
       if (next.spell === "shield") {
-        spawnFlash(caster, 0x67e8f9, 2.8);
-        return;
-      }
-      if (next.spell === "heal") {
-        spawnFlash(
-          new THREE.Vector3(0, 1.35, casterLocal ? 4.7 : -4.7),
-          0x34d399,
-          3.4,
+        pushPopup(casterSide, "🛡️ SHIELD", "#38bdf8");
+      } else if (next.spell === "reflect") {
+        pushPopup(casterSide, "🪞 MIRROR WARD", "#e879f9");
+      } else if (next.spell === "heal" && next.healed) {
+        pushPopup(casterSide, `+${next.healed} HP`, "#34d399");
+      } else if (next.spell === "surge") {
+        pushPopup(
+          casterSide,
+          next.healed ? `⚡ ×1.5 · +${next.healed} HP` : "⚡ SURGE ×1.5",
+          "#2dd4bf",
         );
-        return;
-      }
-      if (next.spell === "bolt" || next.spell === "frost" || next.spell === "meteor") {
-        activeBoltSpell = next.spell;
-        activeBoltBlocked = next.blocked;
-        boltStart.copy(
-          next.spell === "meteor"
-            ? new THREE.Vector3(target.x, 7.2, target.z * 0.35)
-            : caster,
-        );
-        boltEnd.copy(target);
-        boltStartedAt = performance.now();
-        boltDuration = next.spell === "meteor" ? 560 : next.spell === "frost" ? 460 : 380;
-        boltArcHeight = next.spell === "meteor" ? 1.6 : next.spell === "frost" ? 0.55 : 0.22;
-        boltImpactColor =
-          next.spell === "frost"
-            ? 0x67e8f9
-            : next.spell === "meteor"
-              ? 0xfb7185
-              : 0xf59e0b;
-        boltMat.color.setHex(
-          next.spell === "frost"
-            ? 0xe0f2fe
-            : next.spell === "meteor"
-              ? 0xfda4af
-              : 0xfff1a8,
-        );
-        boltMat.emissive.setHex(boltImpactColor);
-        boltMesh.scale.setScalar(
-          next.spell === "meteor" ? 2.4 : next.spell === "frost" ? 1.45 : 1.0,
-        );
-        boltActive = true;
-        boltMesh.visible = true;
-        return;
       }
 
-      boltStart.copy(caster);
-      boltEnd.copy(target);
-      lightningStartedAt = performance.now();
-      lightningActive = true;
-      const points: THREE.Vector3[] = [];
-      for (let index = 0; index <= 14; index += 1) {
-        const t = index / 14;
-        const point = caster.clone().lerp(target, t);
-        if (index > 0 && index < 14) {
-          point.x += (Math.random() - 0.5) * 0.42;
-          point.y += (Math.random() - 0.5) * 0.28;
-          point.z += (Math.random() - 0.5) * 0.22;
-        }
-        points.push(point);
-      }
-      lightningLine.geometry.dispose();
-      lightningLine.geometry = new THREE.BufferGeometry().setFromPoints(points);
-      lightningLine.visible = true;
-      playWandImpact("lightning", next.blocked);
-      spawnFlash(target, next.blocked ? 0x67e8f9 : 0xc4b5fd, 3.0);
+      vfx.spawnSpell({
+        event: next,
+        casterLocal,
+        casterTip,
+        targetTip,
+        casterBody,
+        targetBody,
+        onImpact: () => {
+          playWandImpact(next.spell, next.blocked);
+          if (next.damage > 0) {
+            recoilPose = { rig: targetSide, startedAt: performance.now() };
+            const label = next.empoweredHit
+              ? `-${next.damage} ⚡`
+              : next.blocked
+                ? `-${next.damage} PIERCE`
+                : `-${next.damage}`;
+            pushPopup(targetSide, label, meta.color);
+          } else if (next.blocked) {
+            pushPopup(targetSide, "🛡️ BLOCKED", "#67e8f9");
+          }
+          if (next.reflectedDamage && next.reflectedDamage > 0) {
+            recoilPose = { rig: casterSide, startedAt: performance.now() };
+            pushPopup(
+              casterSide,
+              `🪞 REFLECT -${next.reflectedDamage}`,
+              "#e879f9",
+            );
+          }
+          if (next.healed && next.healed > 0 && next.target !== next.by) {
+            pushPopup(casterSide, `+${next.healed} HP`, "#34d399");
+          }
+        },
+      });
     }
     triggerEventRef.current = triggerEvent;
 
@@ -504,6 +375,7 @@ export default function WandArena({
     let pointerDown = false;
     let lastHandDrawAt = 0;
     let lastPreviewAt = 0;
+    let lastSparkAt = 0;
     let livePreview: { glyph: GlyphKind; score: number } | null = null;
     const dpr = quality.pixelRatio;
 
@@ -516,11 +388,6 @@ export default function WandArena({
     }
     resizeOverlay();
 
-    /**
-     * Isotropic normalization using the smaller viewport dimension so
-     * widescreen monitors never squash circles into ovals or squares into
-     * rectangles before recognition.
-     */
     function normalizeStrokeIsotropic(raw: GlyphPoint[]): GlyphPoint[] {
       const scale = Math.max(1, Math.min(host.clientWidth, host.clientHeight));
       return raw.map((point) => ({
@@ -571,7 +438,7 @@ export default function WandArena({
         );
         return;
       }
-      const spell = spellForGlyph(match.glyph);
+      const spell = spellForGlyph(match.glyph, loadoutRef.current);
       setFeedback(
         `Recognised ${SPELL_META[spell].emoji} ${SPELL_META[spell].label} (${Math.round(match.score * 100)}%).`,
       );
@@ -579,7 +446,7 @@ export default function WandArena({
     }
 
     function castGlyph(glyph: GlyphKind) {
-      const spell = spellForGlyph(glyph);
+      const spell = spellForGlyph(glyph, loadoutRef.current);
       const now = Date.now();
       const until = cooldownsRef.current[spell];
       if (!canCastRef.current || stateRef.current.winner) {
@@ -654,24 +521,29 @@ export default function WandArena({
       const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameAt) / 1000));
       lastFrameAt = now;
       const nowSec = now * 0.001;
-      arenaEnv.update(dt, nowSec);
-      rune.rotation.z += dt * 0.16;
 
+      arenaEnv.update(dt, nowSec);
+      sanctum.update(dt, nowSec);
+      playerDuelist.update(dt, nowSec);
+      opponentDuelist.update(dt, nowSec);
+      vfx.update(dt, now, nowSec);
+
+      // Sync shield / mirror ward / empower aura visuals
       if (stateRef.current !== lastState) {
         lastState = stateRef.current;
-        playerShield.visible = stateRef.current.shield[playerColorRef.current];
-        opponentShield.visible =
-          stateRef.current.shield[
-            playerColorRef.current === "w" ? "b" : "w"
-          ];
+        const me = playerColorRef.current;
+        const opp: WandColor = me === "w" ? "b" : "w";
+        vfx.updateShields(
+          stateRef.current.shield[me],
+          stateRef.current.reflect?.[me] ?? false,
+          stateRef.current.shield[opp],
+          stateRef.current.reflect?.[opp] ?? false,
+          stateRef.current.empowered?.[me] ?? false,
+          stateRef.current.empowered?.[opp] ?? false,
+        );
       }
-      const pulse = 1 + Math.sin(now * 0.004) * 0.04;
-      playerShield.scale.setScalar(pulse);
-      opponentShield.scale.setScalar(pulse);
 
       const frame = hand.frameRef.current;
-      // Allow brief gesture flicker ("none") while actively drawing so fast
-      // circular or spiral strokes aren't chopped mid-flight.
       const activelyPointing = frame.active && frame.gesture === "point";
       const continuingStroke =
         strokeMode === "hand" &&
@@ -680,18 +552,27 @@ export default function WandArena({
         now - lastHandDrawAt < 180;
       const drawing =
         (activelyPointing || continuingStroke) && strokeMode !== "pointer";
+      const activelyDrawingAny = drawing || pointerDown;
 
-      // Live 3D wand-arm aiming & breathing for both duelist avatars
+      // Live 3D wand-arm aiming, breathing & victory/defeat stance
       const breath = Math.sin(nowSec * 2.1);
       const blink = Math.abs(Math.sin(nowSec * 1.15)) > 0.985 ? 0.12 : 1;
-      playerIdle.eyeL.scale.y = 0.68 * blink;
-      playerIdle.eyeR.scale.y = 0.68 * blink;
-      opponentIdle.eyeL.scale.y = 0.68 * blink;
-      opponentIdle.eyeR.scale.y = 0.68 * blink;
-      playerIdle.torso.rotation.z = breath * 0.015;
-      opponentIdle.torso.rotation.z = -breath * 0.015;
+      playerDuelist.idle.eyeL.scale.y = 0.68 * blink;
+      playerDuelist.idle.eyeR.scale.y = 0.68 * blink;
+      opponentDuelist.idle.eyeL.scale.y = 0.68 * blink;
+      opponentDuelist.idle.eyeR.scale.y = 0.68 * blink;
+      playerDuelist.idle.torso.rotation.z = breath * 0.015;
+      opponentDuelist.idle.torso.rotation.z = -breath * 0.015;
 
-      if (frame.active) {
+      const winner = stateRef.current.winner;
+      const playerWon = winner !== null && winner === playerColorRef.current;
+      const opponentWon = winner !== null && winner !== playerColorRef.current;
+
+      if (playerWon) {
+        playerHandTarget.set(0.35, 2.25 + Math.sin(nowSec * 4) * 0.08, -0.55);
+      } else if (opponentWon) {
+        playerHandTarget.set(0.42, 0.95, -0.52);
+      } else if (frame.active) {
         playerHandTarget.set(
           0.35 + frame.tipNdcX * 0.62,
           1.45 + frame.tipNdcY * 0.48,
@@ -700,33 +581,78 @@ export default function WandArena({
       } else {
         playerHandTarget.set(0.45, 1.38 + breath * 0.04, -0.78);
       }
-      playerHand.position.lerp(playerHandTarget, 1 - Math.exp(-10 * dt));
-      armDir.subVectors(playerHand.position, playerShoulder.position);
+      playerDuelist.hand.position.lerp(
+        playerHandTarget,
+        1 - Math.exp(-10 * dt),
+      );
+      armDir.subVectors(
+        playerDuelist.hand.position,
+        playerDuelist.shoulder.position,
+      );
       const pLen = armDir.length();
-      playerArm.position
-        .copy(playerShoulder.position)
-        .add(playerHand.position)
+      playerDuelist.armMesh.position
+        .copy(playerDuelist.shoulder.position)
+        .add(playerDuelist.hand.position)
         .multiplyScalar(0.5);
-      playerArm.scale.set(1, Math.max(pLen, 0.01), 1);
+      playerDuelist.armMesh.scale.set(1, Math.max(pLen, 0.01), 1);
       if (pLen > 0.001) {
-        playerArm.quaternion.setFromUnitVectors(armUp, armDir.normalize());
+        playerDuelist.armMesh.quaternion.setFromUnitVectors(
+          armUp,
+          armDir.normalize(),
+        );
       }
 
-      opponentHandTarget.set(
-        0.45 + Math.sin(nowSec * 1.3) * 0.12,
-        1.4 + Math.cos(nowSec * 1.7) * 0.06,
-        -0.78,
+      if (opponentWon) {
+        opponentHandTarget.set(0.35, 2.25 + Math.sin(nowSec * 4) * 0.08, -0.55);
+      } else if (playerWon) {
+        opponentHandTarget.set(0.42, 0.95, -0.52);
+      } else {
+        opponentHandTarget.set(
+          0.45 + Math.sin(nowSec * 1.3) * 0.14,
+          1.42 + Math.cos(nowSec * 1.7) * 0.08,
+          -0.78,
+        );
+      }
+      opponentDuelist.hand.position.lerp(
+        opponentHandTarget,
+        1 - Math.exp(-6 * dt),
       );
-      opponentHand.position.lerp(opponentHandTarget, 1 - Math.exp(-6 * dt));
-      armDir.subVectors(opponentHand.position, opponentShoulder.position);
+      armDir.subVectors(
+        opponentDuelist.hand.position,
+        opponentDuelist.shoulder.position,
+      );
       const oLen = armDir.length();
-      opponentArm.position
-        .copy(opponentShoulder.position)
-        .add(opponentHand.position)
+      opponentDuelist.armMesh.position
+        .copy(opponentDuelist.shoulder.position)
+        .add(opponentDuelist.hand.position)
         .multiplyScalar(0.5);
-      opponentArm.scale.set(1, Math.max(oLen, 0.01), 1);
+      opponentDuelist.armMesh.scale.set(1, Math.max(oLen, 0.01), 1);
       if (oLen > 0.001) {
-        opponentArm.quaternion.setFromUnitVectors(armUp, armDir.normalize());
+        opponentDuelist.armMesh.quaternion.setFromUnitVectors(
+          armUp,
+          armDir.normalize(),
+        );
+      }
+
+      // Live 3D casting circle & wand-tip sparkles while drawing
+      refreshTips();
+      if (activelyDrawingAny) {
+        const previewSpell = livePreview
+          ? spellForGlyph(livePreview.glyph, loadoutRef.current)
+          : null;
+        const activeHex = previewSpell
+          ? hexStringToNumber(SPELL_META[previewSpell].color)
+          : 0xa78bfa;
+        playerDuelist.wand.setSpellTint(activeHex, 1.85);
+        vfx.setCastingCircle(true, playerTip, activeHex);
+        if (now - lastSparkAt > 45) {
+          lastSparkAt = now;
+          vfx.emitWandSpark(playerTip, activeHex);
+        }
+      } else {
+        vfx.setCastingCircle(false, playerTip, 0x38bdf8);
+        playerDuelist.wand.setSpellTint(0x38bdf8, 1.0);
+        opponentDuelist.wand.setSpellTint(0xe879f9, 1.0);
       }
 
       const w = host.clientWidth;
@@ -741,7 +667,9 @@ export default function WandArena({
           strokeMode = "hand";
         }
         const previous = stroke[stroke.length - 1];
-        const dist = previous ? Math.hypot(previous.x - tipX, previous.y - tipY) : 0;
+        const dist = previous
+          ? Math.hypot(previous.x - tipX, previous.y - tipY)
+          : 0;
         if (!previous || dist > 2.5) {
           stroke.push({ x: tipX, y: tipY });
           if (previous) playWandDrawSparkle(Math.min(1, dist / 24));
@@ -755,8 +683,7 @@ export default function WandArena({
         }
       }
 
-      // Live real-time spell preview while drawing. The template matcher runs
-      // in a worker so a long stroke never stalls the arena animation.
+      // Live real-time spell preview while drawing
       if (
         stroke.length >= 14 &&
         now - lastPreviewAt > 85 &&
@@ -788,41 +715,45 @@ export default function WandArena({
       if (ctx) {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-        // Draw live glowing wand fingertip cursor whenever hand is visible
+        // Live glowing wand fingertip cursor
         if (frame.active) {
           ctx.save();
           const previewColor = livePreview
-            ? SPELL_META[spellForGlyph(livePreview.glyph)].color
+            ? SPELL_META[spellForGlyph(livePreview.glyph, loadoutRef.current)]
+                .color
             : activelyPointing
               ? "#a78bfa"
               : "#38bdf8";
           ctx.beginPath();
-          ctx.arc(tipX, tipY, activelyPointing ? 9 : 12, 0, Math.PI * 2);
+          ctx.arc(tipX, tipY, activelyPointing ? 10 : 13, 0, Math.PI * 2);
           ctx.strokeStyle = previewColor;
           ctx.lineWidth = activelyPointing ? 2.5 : 1.5;
           if (!activelyPointing) ctx.setLineDash([4, 4]);
           ctx.shadowColor = previewColor;
-          ctx.shadowBlur = activelyPointing ? 16 : 6;
+          ctx.shadowBlur = activelyPointing ? 18 : 6;
           ctx.stroke();
 
           ctx.beginPath();
-          ctx.arc(tipX, tipY, activelyPointing ? 3.5 : 2.5, 0, Math.PI * 2);
+          ctx.arc(tipX, tipY, activelyPointing ? 4 : 2.5, 0, Math.PI * 2);
           ctx.fillStyle = "#ffffff";
           ctx.fill();
           ctx.restore();
         }
 
         if (stroke.length > 1) {
-          const trailColor = livePreview
-            ? SPELL_META[spellForGlyph(livePreview.glyph)].color
+          const previewSpell = livePreview
+            ? spellForGlyph(livePreview.glyph, loadoutRef.current)
+            : null;
+          const trailColor = previewSpell
+            ? SPELL_META[previewSpell].color
             : "#a78bfa";
           ctx.save();
           ctx.lineCap = "round";
           ctx.lineJoin = "round";
           ctx.shadowColor = trailColor;
-          ctx.shadowBlur = 20;
+          ctx.shadowBlur = 24;
           ctx.strokeStyle = trailColor;
-          ctx.lineWidth = 6;
+          ctx.lineWidth = 7;
           ctx.beginPath();
           ctx.moveTo(stroke[0].x, stroke[0].y);
           for (const point of stroke.slice(1)) {
@@ -830,16 +761,25 @@ export default function WandArena({
           }
           ctx.stroke();
 
-          // Bright white inner core for crisp wand-spark readability
+          // Crisp white arcane core
           ctx.shadowBlur = 0;
-          ctx.strokeStyle = "rgba(255,255,255,0.85)";
-          ctx.lineWidth = 2;
+          ctx.strokeStyle = "rgba(255,255,255,0.9)";
+          ctx.lineWidth = 2.2;
           ctx.stroke();
 
-          // Live spell recognition badge right above the stroke
-          if (livePreview) {
-            const spell = spellForGlyph(livePreview.glyph);
-            const meta = SPELL_META[spell];
+          // Trailing sparkle stars along the stroke
+          ctx.fillStyle = "#ffffff";
+          for (let i = 0; i < stroke.length; i += 6) {
+            const pt = stroke[i];
+            const r = 1.4 + ((i * 7) % 3) * 0.6;
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // Live spell recognition badge above the stroke
+          if (previewSpell) {
+            const meta = SPELL_META[previewSpell];
             const label = `${meta.emoji} ${meta.label} · release to cast`;
             let minY = Infinity;
             let avgX = 0;
@@ -855,7 +795,7 @@ export default function WandArena({
               16,
               Math.min(w - textW - 28, avgX - textW / 2 - 10),
             );
-            ctx.fillStyle = "rgba(9, 12, 20, 0.85)";
+            ctx.fillStyle = "rgba(9, 12, 20, 0.88)";
             ctx.strokeStyle = meta.color;
             ctx.lineWidth = 1.5;
             ctx.beginPath();
@@ -869,64 +809,38 @@ export default function WandArena({
         }
       }
 
+      // Cast lean & hit recoil animations
+      let playerLean = 0;
+      let opponentLean = 0;
       if (castPose) {
-        const elapsed = (now - castPose.startedAt) / 500;
+        const elapsed = (now - castPose.startedAt) / 460;
         if (elapsed >= 1) {
-          playerIdle.torso.rotation.x = 0;
-          playerIdle.head.rotation.x = 0;
-          opponentIdle.torso.rotation.x = 0;
-          opponentIdle.head.rotation.x = 0;
           castPose = null;
         } else {
-          const lean = Math.sin(elapsed * Math.PI) * 0.2;
-          if (castPose.rig === "player") {
-            playerIdle.torso.rotation.x = lean;
-            playerIdle.head.rotation.x = lean * 0.4;
-          } else {
-            opponentIdle.torso.rotation.x = lean;
-            opponentIdle.head.rotation.x = lean * 0.4;
-          }
+          const lean = Math.sin(elapsed * Math.PI) * 0.22;
+          if (castPose.rig === "player") playerLean += lean;
+          else opponentLean += lean;
         }
       }
-
-      if (boltActive) {
-        const t = Math.min(1, (now - boltStartedAt) / boltDuration);
-        boltMesh.position.copy(boltStart).lerp(boltEnd, t);
-        boltMesh.position.y += Math.sin(t * Math.PI) * boltArcHeight;
-        if (t >= 1) {
-          boltActive = false;
-          boltMesh.visible = false;
-          playWandImpact(activeBoltSpell, activeBoltBlocked);
-          spawnFlash(
-            boltEnd,
-            boltImpactColor,
-            boltImpactColor === 0xfb7185 ? 4.0 : 2.6,
-          );
-        }
-      }
-
-      if (lightningActive) {
-        const t = (now - lightningStartedAt) / 320;
-        lightningMat.opacity = Math.max(0, 1 - t);
-        if (t >= 1) {
-          lightningActive = false;
-          lightningLine.visible = false;
-        }
-      }
-
-      for (let index = flashes.length - 1; index >= 0; index -= 1) {
-        const flash = flashes[index];
-        const t = (now - flash.startedAt) / 380;
-        if (t >= 1) {
-          scene.remove(flash.mesh);
-          (flash.mesh.material as THREE.Material).dispose();
-          flashes.splice(index, 1);
+      if (recoilPose) {
+        const elapsed = (now - recoilPose.startedAt) / 360;
+        if (elapsed >= 1) {
+          recoilPose = null;
         } else {
-          flash.mesh.scale.setScalar(1 + t * flash.scaleMax);
-          (flash.mesh.material as THREE.MeshBasicMaterial).opacity =
-            0.9 * (1 - t);
+          const knock = -Math.sin(elapsed * Math.PI) * 0.26;
+          if (recoilPose.rig === "player") playerLean += knock;
+          else opponentLean += knock;
         }
       }
+      playerDuelist.idle.torso.rotation.x = playerLean;
+      playerDuelist.idle.head.rotation.x = playerLean * 0.4;
+      opponentDuelist.idle.torso.rotation.x = opponentLean;
+      opponentDuelist.idle.head.rotation.x = opponentLean * 0.4;
+
+      // Apply smooth camera trauma shake
+      vfx.getCameraShakeOffset(shakeOffset);
+      camera.position.copy(baseCameraPos).add(shakeOffset);
+      camera.lookAt(cameraLookAt);
 
       renderer.render(scene, camera);
     }
@@ -951,6 +865,8 @@ export default function WandArena({
       cancelAnimationFrame(animationFrame);
       observer.disconnect();
       arenaEnv.dispose();
+      sanctum.dispose();
+      vfx.dispose();
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerup", endPointer);
@@ -958,13 +874,6 @@ export default function WandArena({
       renderer.domElement.remove();
       renderer.dispose();
       renderer.forceContextLoss();
-      playerShield.material.dispose();
-      opponentShield.material.dispose();
-      shieldMaterial.dispose();
-      boltMat.dispose();
-      lightningMat.dispose();
-      lightningLine.geometry.dispose();
-      flashGeo.dispose();
       scene.traverse((object) => {
         if (object instanceof THREE.Mesh) {
           object.geometry.dispose();
@@ -984,13 +893,17 @@ export default function WandArena({
   const otherColor: WandColor = playerColor === "w" ? "b" : "w";
   const opponentHealth = state.health[otherColor];
   const myShield = state.shield[playerColor];
+  const myReflect = state.reflect?.[playerColor] ?? false;
+  const myEmpowered = state.empowered?.[playerColor] ?? false;
   const opponentShieldActive = state.shield[otherColor];
+  const opponentReflectActive = state.reflect?.[otherColor] ?? false;
+  const opponentEmpoweredActive = state.empowered?.[otherColor] ?? false;
   const winnerLabel =
     state.winner === null
       ? null
       : state.winner === playerColor
-        ? "You win"
-        : "You lose";
+        ? "Victory · You win the duel"
+        : "Defeat · Opponent wins";
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#05040c] text-zinc-100 light:bg-[#efe7d7] light:text-stone-900">
@@ -1001,56 +914,97 @@ export default function WandArena({
       />
 
       <div className="absolute left-4 top-4 z-20 flex flex-wrap items-center gap-2">
-        <Button variant="outline" onClick={onExit}>
+        <Button variant="outline" size="sm" onClick={onExit}>
           ← All Games
         </Button>
-        <Badge variant="accent" className="font-mono text-[10px]">
-          Wand Duel · 6-Spell Arena
-        </Badge>
+        {onChangeSpells && (
+          <Button variant="outline" size="sm" onClick={onChangeSpells}>
+            Spellbook
+          </Button>
+        )}
         <Button variant="outline" size="sm" onClick={onRematch}>
           Rematch
         </Button>
         <SoundToggleButton />
       </div>
 
+      {/* Top Health & Status HUD */}
       <div className="pointer-events-none absolute left-1/2 top-4 z-20 w-[min(70vw,36rem)] -translate-x-1/2">
-        <div className="sentio-card rounded-xl p-3">
-          <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.16em] text-zinc-400 light:text-stone-500">
+        <div className="sentio-card rounded-xl border border-zinc-700/60 bg-zinc-950/75 p-3 backdrop-blur-md">
+          <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.16em] text-zinc-400">
             <span>You</span>
+            <Badge variant="accent" className="font-mono text-[9px]">
+              Arcane Sanctum
+            </Badge>
             <span>{opponentName}</span>
           </div>
-          <div className="mt-1 grid grid-cols-2 gap-3">
+          <div className="mt-1.5 grid grid-cols-2 gap-3">
             <div>
-              <div className="h-2 overflow-hidden rounded-full bg-zinc-800 light:bg-stone-200">
+              <div className="h-2.5 overflow-hidden rounded-full bg-zinc-800">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all"
+                  className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-300"
                   style={{ width: `${myHealth}%` }}
                 />
               </div>
               <div
                 aria-label={`Your health ${myHealth}`}
-                className="mt-0.5 flex items-center gap-1 font-mono text-[10px] text-zinc-400"
+                className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-zinc-300"
               >
-                {myHealth} HP {myShield && <span title="Shield active">🛡️</span>}
+                <span>{myHealth} HP</span>
+                {myShield && (
+                  <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-[9px] text-cyan-300">
+                    {myReflect ? "🪞 Mirror" : "🛡️ Shield"}
+                  </span>
+                )}
+                {myEmpowered && (
+                  <span className="rounded bg-teal-500/20 px-1.5 py-0.5 text-[9px] text-teal-300">
+                    ⚡ ×1.5
+                  </span>
+                )}
               </div>
             </div>
             <div className="text-right">
-              <div className="h-2 overflow-hidden rounded-full bg-zinc-800 light:bg-stone-200">
+              <div className="h-2.5 overflow-hidden rounded-full bg-zinc-800">
                 <div
-                  className="ml-auto h-full rounded-full bg-gradient-to-l from-fuchsia-400 to-rose-400 transition-all"
+                  className="ml-auto h-full rounded-full bg-gradient-to-l from-fuchsia-400 to-rose-400 transition-all duration-300"
                   style={{ width: `${opponentHealth}%` }}
                 />
               </div>
               <div
                 aria-label={`Opponent health ${opponentHealth}`}
-                className="mt-0.5 flex items-center justify-end gap-1 font-mono text-[10px] text-zinc-400"
+                className="mt-1 flex flex-wrap items-center justify-end gap-1.5 font-mono text-[10px] text-zinc-300"
               >
-                {opponentShieldActive && <span title="Shield active">🛡️</span>}{" "}
-                {opponentHealth} HP
+                {opponentEmpoweredActive && (
+                  <span className="rounded bg-teal-500/20 px-1.5 py-0.5 text-[9px] text-teal-300">
+                    ⚡ ×1.5
+                  </span>
+                )}
+                {opponentShieldActive && (
+                  <span className="rounded bg-fuchsia-500/20 px-1.5 py-0.5 text-[9px] text-fuchsia-300">
+                    {opponentReflectActive ? "🪞 Mirror" : "🛡️ Shield"}
+                  </span>
+                )}
+                <span>{opponentHealth} HP</span>
               </div>
             </div>
           </div>
         </div>
+      </div>
+
+      {/* Floating Combat Text Popups */}
+      <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
+        {popups.map((popup, idx) => (
+          <div
+            key={popup.id}
+            style={{
+              color: popup.color,
+              top: popup.side === "opponent" ? `${28 + (idx % 3) * 4}%` : `${58 + (idx % 3) * 4}%`,
+            }}
+            className="absolute left-1/2 -translate-x-1/2 animate-bounce rounded-full border border-white/15 bg-black/70 px-3 py-1 font-mono text-sm font-bold tracking-wide shadow-lg backdrop-blur-sm"
+          >
+            {popup.text}
+          </div>
+        ))}
       </div>
 
       <div className="absolute right-4 top-4 z-20 w-44">
@@ -1080,57 +1034,68 @@ export default function WandArena({
       )}
 
       {winnerLabel && (
-        <div className="pointer-events-none absolute left-1/2 top-32 z-30 -translate-x-1/2 rounded-full border border-amber-400/60 bg-black/75 px-6 py-2 text-lg font-semibold text-amber-200 shadow-2xl backdrop-blur-md light:border-amber-500 light:bg-amber-50 light:text-amber-900">
+        <div className="pointer-events-none absolute left-1/2 top-28 z-30 -translate-x-1/2 rounded-full border border-amber-400/60 bg-black/80 px-6 py-2 text-lg font-semibold text-amber-200 shadow-2xl backdrop-blur-md">
           {winnerLabel}
         </div>
       )}
 
-      <div className="sentio-card absolute bottom-4 left-4 z-20 max-w-[min(86vw,54rem)] rounded-xl p-3">
+      {/* Equipped 6-Spell Deck Bar */}
+      <div className="sentio-card absolute bottom-4 left-4 z-20 max-w-[min(88vw,58rem)] rounded-xl border border-zinc-700/60 bg-zinc-950/80 p-3 backdrop-blur-md">
         <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-6">
-          {GLYPHS.map((glyph) => {
-            const spell = glyph.spell;
+          {GLYPH_SLOTS.map((glyphId) => {
+            const spell = loadout[glyphId];
+            const meta = SPELL_META[spell];
             const until = cooldowns[spell];
-            const remaining =
-              clock === 0 ? 0 : Math.max(0, Math.ceil((until - clock) / 1000));
+            const remainingMs = clock === 0 ? 0 : Math.max(0, until - clock);
+            const remaining = Math.ceil(remainingMs / 1000);
+            const totalCd = SPELL_COOLDOWNS_MS[spell];
+            const cdPct = remainingMs > 0 ? Math.min(100, (remainingMs / totalCd) * 100) : 0;
+
             return (
               <button
-                key={spell}
+                key={glyphId}
                 type="button"
-                title={`${glyph.blurb} — tap to cast instantly`}
-                onClick={() => castSpellRef.current(glyph.id)}
-                className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition hover:border-violet-300/60 hover:bg-violet-500/10 ${
+                title={`${GLYPH_LABELS[glyphId]} → ${meta.label}: ${meta.blurb}`}
+                onClick={() => castSpellRef.current(glyphId)}
+                className={`relative flex items-center gap-2 overflow-hidden rounded-lg border px-2.5 py-2 text-left transition hover:border-violet-400/70 hover:bg-violet-500/10 ${
                   remaining > 0
-                    ? "border-zinc-800 bg-zinc-950/50 opacity-55 light:border-stone-300/60 light:bg-stone-100/60"
-                    : "border-zinc-700/70 bg-zinc-900/70 light:border-stone-300 light:bg-white/80"
+                    ? "border-zinc-800 bg-zinc-950/60 opacity-60"
+                    : "border-zinc-700/70 bg-zinc-900/75"
                 }`}
               >
-                <GlyphIcon kind={glyph.id} color={glyph.color} />
+                {cdPct > 0 && (
+                  <div
+                    className="pointer-events-none absolute bottom-0 left-0 h-0.5 bg-violet-400/80 transition-all"
+                    style={{ width: `${cdPct}%` }}
+                  />
+                )}
+                <GlyphIcon kind={glyphId} color={meta.color} />
                 <div className="min-w-0">
-                  <div className="truncate font-mono text-[11px] font-semibold">
-                    {glyph.emoji} {glyph.label}
+                  <div className="truncate font-mono text-[11px] font-semibold text-zinc-100">
+                    {meta.emoji} {meta.label}
                   </div>
-                  <div className="truncate text-[10px] text-zinc-400 light:text-stone-500">
-                    {remaining > 0 ? `${remaining}s` : SPELL_META[spell].label}
+                  <div className="truncate text-[10px] text-zinc-400">
+                    {remaining > 0 ? `${remaining}s CD` : GLYPH_LABELS[glyphId]}
                   </div>
                 </div>
               </button>
             );
           })}
         </div>
-        <div className="mt-2 font-mono text-[11px] text-amber-300/90 light:text-amber-900">
+        <div className="mt-2 font-mono text-[11px] text-amber-300/90">
           {feedback}
         </div>
-        <div className="mt-0.5 text-[10px] text-zinc-400 light:text-stone-600">
-          {statusMessage} · or tap a spell card
+        <div className="mt-0.5 text-[10px] text-zinc-400">
+          {statusMessage} · draw a glyph or tap a spell card
         </div>
       </div>
 
-      <div className="pointer-events-none absolute bottom-4 right-4 z-20 hidden rounded-lg border border-zinc-700/60 bg-black/55 px-3 py-2 text-right font-mono text-[11px] text-zinc-400 backdrop-blur-sm xl:block light:border-stone-300 light:bg-[#fffdf8]/90 light:text-stone-600">
+      <div className="pointer-events-none absolute bottom-4 right-4 z-20 hidden rounded-lg border border-zinc-700/60 bg-black/60 px-3 py-2 text-right font-mono text-[11px] text-zinc-400 backdrop-blur-sm xl:block">
         <div>
-          {playerColor === "w" ? "You are White" : "You are Black"} · ✦
+          {playerColor === "w" ? "Archmage (White)" : "Sorcerer (Black)"} · ✦
         </div>
-        <div className="text-[10px] text-zinc-500 light:text-stone-500">
-          6 Arcane Glyphs Ready
+        <div className="text-[10px] text-zinc-500">
+          Custom 6-Spell Grimoire Active
         </div>
       </div>
     </div>

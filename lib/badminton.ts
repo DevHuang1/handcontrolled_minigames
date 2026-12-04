@@ -359,6 +359,34 @@ export function badmintonAiIntercept(
 }
 
 
+/**
+ * Projects where an in-flight shuttlecock will land on the court floor so the
+ * arena can display a subtle depth-perception target ring.
+ */
+export function predictBadmintonLanding(
+  shuttle: BadShuttleState,
+): { x: number; z: number; eta: number } | null {
+  if (Math.hypot(shuttle.vx, shuttle.vy, shuttle.vz) < 0.05) return null;
+  const s: BadShuttleState = { ...shuttle };
+  const dt = 1 / 90;
+  for (let step = 0; step < 360; step += 1) {
+    const prevZ = s.z;
+    advanceShuttle(s, dt);
+    const crossedNet = (prevZ > 0 && s.z <= 0) || (prevZ < 0 && s.z >= 0);
+    if (crossedNet && s.y < BAD_NET_HEIGHT) return null;
+    if (s.y <= BAD_SHUTTLE_FLOOR) {
+      if (
+        Math.abs(s.x) > BAD_COURT_HALF_WIDTH + 0.5 ||
+        Math.abs(s.z) > BAD_COURT_HALF_LENGTH + 0.6
+      ) {
+        return null;
+      }
+      return { x: s.x, z: s.z, eta: (step + 1) * dt };
+    }
+  }
+  return null;
+}
+
 export function initialBadScores(): BadScores {
   return { w: 0, b: 0 };
 }

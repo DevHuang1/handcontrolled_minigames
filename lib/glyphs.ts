@@ -35,7 +35,13 @@ export type SpellKind =
   | "frost"
   | "lightning"
   | "heal"
-  | "meteor";
+  | "meteor"
+  | "reflect"
+  | "drain"
+  | "solar"
+  | "surge"
+  | "void"
+  | "phoenix";
 
 export type GlyphPoint = { x: number; y: number };
 

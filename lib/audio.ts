@@ -1126,6 +1126,121 @@ export function playWandCast(spell: Spell) {
         });
         break;
       }
+      case "reflect": {
+        [659.25, 987.77, 1318.5, 1975.5].forEach((freq, i) => {
+          playTone(ctx, out, {
+            type: "triangle",
+            freqStart: freq,
+            freqEnd: freq * 1.06,
+            gain: 0.12,
+            duration: 0.26,
+            delay: i * 0.03,
+          });
+        });
+        break;
+      }
+      case "drain": {
+        playTone(ctx, out, {
+          type: "sine",
+          freqStart: 420,
+          freqEnd: 180,
+          gain: 0.18,
+          duration: 0.3,
+        });
+        playFilteredNoise(ctx, out, {
+          duration: 0.28,
+          filterType: "bandpass",
+          freqStart: 1600,
+          freqEnd: 480,
+          Q: 2.2,
+          gain: 0.2,
+          decayPower: 0.35,
+        });
+        break;
+      }
+      case "void": {
+        playTone(ctx, out, {
+          type: "sine",
+          freqStart: 220,
+          freqEnd: 65,
+          gain: 0.26,
+          duration: 0.38,
+        });
+        playTone(ctx, out, {
+          type: "triangle",
+          freqStart: 540,
+          freqEnd: 130,
+          gain: 0.12,
+          duration: 0.32,
+          delay: 0.04,
+        });
+        break;
+      }
+      case "solar": {
+        playTone(ctx, out, {
+          type: "sawtooth",
+          freqStart: 620,
+          freqEnd: 1240,
+          gain: 0.16,
+          duration: 0.34,
+        });
+        playTone(ctx, out, {
+          type: "sine",
+          freqStart: 880,
+          freqEnd: 1760,
+          gain: 0.18,
+          duration: 0.32,
+        });
+        playFilteredNoise(ctx, out, {
+          duration: 0.3,
+          filterType: "bandpass",
+          freqStart: 2200,
+          freqEnd: 4000,
+          Q: 1.5,
+          gain: 0.22,
+          decayPower: 0.32,
+        });
+        break;
+      }
+      case "surge": {
+        [392.0, 523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((freq, i) => {
+          playTone(ctx, out, {
+            type: "triangle",
+            freqStart: freq,
+            gain: 0.12,
+            duration: 0.24,
+            delay: i * 0.04,
+          });
+        });
+        break;
+      }
+      case "phoenix": {
+        playTone(ctx, out, {
+          type: "sawtooth",
+          freqStart: 280,
+          freqEnd: 880,
+          gain: 0.18,
+          duration: 0.34,
+        });
+        playTone(ctx, out, {
+          type: "triangle",
+          freqStart: 587.33,
+          freqEnd: 1174.66,
+          gain: 0.15,
+          duration: 0.38,
+          delay: 0.05,
+        });
+        playFilteredNoise(ctx, out, {
+          duration: 0.4,
+          filterType: "bandpass",
+          freqStart: 800,
+          freqEnd: 2600,
+          Q: 1.4,
+          gain: 0.28,
+          decayPower: 0.4,
+        });
+        break;
+      }
     }
   } catch {
     // Ignore audio errors
@@ -1139,7 +1254,7 @@ export function playWandImpact(spell: Spell, blocked: boolean) {
   const { ctx, out } = eng;
   try {
     if (blocked) {
-      // Crystalline shield deflection (extra shatter if frost broke it)
+      // Crystalline shield deflection (extra shatter if frost/void/solar broke it)
       playTone(ctx, out, {
         type: "sine",
         freqStart: 1180,
@@ -1147,7 +1262,7 @@ export function playWandImpact(spell: Spell, blocked: boolean) {
         gain: 0.2,
         duration: 0.18,
       });
-      if (spell === "frost") {
+      if (spell === "frost" || spell === "void" || spell === "solar") {
         playFilteredNoise(ctx, out, {
           duration: 0.16,
           filterType: "highpass",
@@ -1158,7 +1273,11 @@ export function playWandImpact(spell: Spell, blocked: boolean) {
       }
       return;
     }
-    const heavy = spell === "meteor" || spell === "lightning";
+    const heavy =
+      spell === "meteor" ||
+      spell === "lightning" ||
+      spell === "solar" ||
+      spell === "phoenix";
     playTone(ctx, out, {
       type: "triangle",
       freqStart: heavy ? 160 : 240,

@@ -491,6 +491,49 @@ export function stepPongRally(
   return { pointWinner: null, hitBy, bouncedTable: bouncedTable || undefined };
 }
 
+/**
+ * Projects where an incoming ball will bounce on the specified half of the
+ * table (`targetHalfSign`: +1 for White's side, -1 for Black's side) so the
+ * arena can render a live bounce target reticle.
+ */
+export function predictPongBounce(
+  ball: PongBallState,
+  targetHalfSign: 1 | -1,
+): { x: number; z: number; eta: number } | null {
+  if (ball.vz * targetHalfSign <= 0.05) return null;
+  let { x, y, z, vy } = ball;
+  const { vx, vz } = ball;
+  const dt = 1 / 90;
+  for (let step = 0; step < 320; step += 1) {
+    const prevZ = z;
+    vy -= PONG_GRAVITY * dt;
+    x += vx * dt;
+    y += vy * dt;
+    z += vz * dt;
+    const crossedNet = (prevZ > 0 && z <= 0) || (prevZ < 0 && z >= 0);
+    if (
+      crossedNet &&
+      y < PONG_TABLE_Y + PONG_NET_HEIGHT &&
+      Math.abs(x) <= PONG_TABLE_HALF_WIDTH + 0.08
+    ) {
+      return null;
+    }
+    if (
+      y <= PONG_TABLE_SURFACE_Y &&
+      vy < 0 &&
+      Math.abs(x) <= PONG_TABLE_HALF_WIDTH &&
+      Math.abs(z) <= PONG_TABLE_HALF_LENGTH
+    ) {
+      if (z * targetHalfSign > 0) {
+        return { x, z, eta: (step + 1) * dt };
+      }
+      return null;
+    }
+    if (Math.abs(x) > PONG_OUT_X || y < 0.02) return null;
+  }
+  return null;
+}
+
 export function initialPongScores(): PongScores {
   return { w: 0, b: 0 };
 }
