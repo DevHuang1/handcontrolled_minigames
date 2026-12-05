@@ -11,7 +11,8 @@ export type PongColor = "w" | "b";
 export type PongScores = { w: number; b: number };
 
 export type PongSnapshot = {
-  ball: { x: number; y: number; z: number };
+  /** Optional for relays created before authoritative spin was added. */
+  ball: { x: number; y: number; z: number; spin?: number };
   paddles: { w: number; b: number };
   scores: PongScores;
   server: PongColor;
@@ -44,6 +45,8 @@ export type PongBallState = {
   vx: number;
   vy: number;
   vz: number;
+  /** Signed sidespin; positive values curve toward +X. */
+  spin?: number;
 };
 
 export type PongPointReason =
@@ -349,6 +352,11 @@ export function stepPongRally(
   const { dt, paddles, paddlePlanes, paddleVelX, pushBoost, aiColor } =
     params;
 
+  // Bounded sidespin creates a readable curve instead of a purely ballistic
+  // shot. The optional field keeps old snapshots and test fixtures valid.
+  const spin = clamp(ball.spin ?? 0, -2.8, 2.8);
+  ball.spin = spin * Math.max(0, 1 - dt * 0.7);
+  ball.vx = clamp(ball.vx + spin * dt * 0.45, -PONG_MAX_VX, PONG_MAX_VX);
   ball.vy -= PONG_GRAVITY * dt;
   const previousZ = ball.z;
   ball.x += ball.vx * dt;
@@ -426,6 +434,11 @@ export function stepPongRally(
         ball.vx = aiShot.vx;
         ball.vy = aiShot.vy;
         ball.vz = aiShot.vz;
+        ball.spin = clamp(
+          (paddleVelX[color] - paddleVelX[oppColor]) * 0.22,
+          -2.4,
+          2.4,
+        );
       } else {
         const boost = clamp(pushBoost[color], 0, 1.5);
         const targetSign = color === "w" ? -1 : 1;
@@ -483,6 +496,7 @@ export function stepPongRally(
           -PONG_MAX_VX,
           PONG_MAX_VX,
         );
+        ball.spin = clamp(ball.spin * 0.25 + clampedSwipe * 0.42, -2.6, 2.6);
       }
       ctx.lastHitter = color;
       ctx.bouncedOnReceiver = false;
@@ -600,7 +614,14 @@ export function parsePongSnapshot(raw: unknown): PongSnapshot | null {
       ? Math.floor(value.rallyKey)
       : 0;
   return {
-    ball: { x: ball.x as number, y: ball.y as number, z: ball.z as number },
+    ball: {
+      x: ball.x as number,
+      y: ball.y as number,
+      z: ball.z as number,
+      ...(typeof ball.spin === "number" && Number.isFinite(ball.spin)
+        ? { spin: clamp(ball.spin, -2.8, 2.8) }
+        : {}),
+    },
     paddles: { w: paddles.w as number, b: paddles.b as number },
     scores: {
       w: Math.max(0, Math.floor(scores.w as number)),

@@ -583,6 +583,7 @@ export default function PingPongArena({
       vx: 0,
       vy: 0,
       vz: 0,
+      spin: 0,
     };
     let lastHitter: PongColor = serverRef.current;
     let bouncedOnReceiver = false;
@@ -618,6 +619,7 @@ export default function PingPongArena({
         vx: 0,
         vy: 0,
         vz: 0,
+        spin: 0,
       };
       lastHitter = serving;
       bouncedOnReceiver = false;
@@ -684,12 +686,6 @@ export default function PingPongArena({
         } else {
           return;
         }
-      }
-
-      // Apply subtle Magnus sidespin curve during flight
-      if (Math.abs(ballSpin) > 0.05) {
-        ball.vx += ballSpin * dt * 0.45;
-        ballSpin *= Math.max(0, 1 - dt * 0.7);
       }
 
       const rallyCtx = { ball, lastHitter, bouncedOnReceiver, aiShotCount };
@@ -908,7 +904,7 @@ export default function PingPongArena({
           0.42 * Math.max(0.18, 1 - ballH * 0.4);
         if (ballMesh.visible && phase !== "over") {
           ballMesh.rotation.x += dt * (6 + Math.abs(ball.vz) * 1.4);
-          ballMesh.rotation.y += dt * ballSpin * 6;
+          ballMesh.rotation.y += dt * (ball.spin ?? 0) * 6;
         }
       } else if (snapshotRef.current) {
         const snap = snapshotRef.current;
@@ -916,6 +912,7 @@ export default function PingPongArena({
         ball.x += (snap.ball.x - ball.x) * follow;
         ball.y += (snap.ball.y - ball.y) * follow;
         ball.z += (snap.ball.z - ball.z) * follow;
+        ball.spin = snap.ball.spin ?? 0;
         ballMesh.visible = !snap.winner;
         ballMesh.position.set(ball.x, ball.y, ball.z);
         ballShadow.position.set(ball.x, PONG_TABLE_Y + 0.012, ball.z);
@@ -1022,7 +1019,12 @@ export default function PingPongArena({
         if (now - lastSnapshotAt > 42) {
           lastSnapshotAt = now;
           onSnapshotRef.current({
-            ball: { ...ball },
+            ball: {
+              x: ball.x,
+              y: ball.y,
+              z: ball.z,
+              spin: ball.spin,
+            },
             paddles: {
               w: playerColor === "w" ? localX : remoteX,
               b: playerColor === "w" ? remoteX : localX,

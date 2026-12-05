@@ -136,6 +136,8 @@ type HudState = {
   bNitro: number;
   wBoosting: boolean;
   bBoosting: boolean;
+  wDrafting: boolean;
+  bDrafting: boolean;
   countdownMs: number;
   winner: RaceColor | null;
   showGo: boolean;
@@ -153,6 +155,8 @@ const EMPTY_HUD: HudState = {
   bNitro: 0,
   wBoosting: false,
   bBoosting: false,
+  wDrafting: false,
+  bDrafting: false,
   countdownMs: RACE_PRE_RACE_MS,
   winner: null,
   showGo: false,
@@ -619,7 +623,11 @@ export default function RacingArena({
               slice,
               RACE_MAX_SPEED * carSpecW.speedMul,
               effectiveTrackId,
-              { accelMul: carSpecW.accelMul, steerMul: carSpecW.steerMul },
+              {
+                accelMul: carSpecW.accelMul,
+                steerMul: carSpecW.steerMul,
+                draftFrom: cars.b,
+              },
               effectiveTargetLaps,
             );
             const hitB = stepRaceCar(
@@ -629,7 +637,11 @@ export default function RacingArena({
               (role === "practice" ? RACE_AI_MAX_SPEED : RACE_MAX_SPEED) *
                 carSpecB.speedMul,
               effectiveTrackId,
-              { accelMul: carSpecB.accelMul, steerMul: carSpecB.steerMul },
+              {
+                accelMul: carSpecB.accelMul,
+                steerMul: carSpecB.steerMul,
+                draftFrom: cars.w,
+              },
               effectiveTargetLaps,
             );
             const localWallHit = mode === "split" ? Math.max(hitW, hitB) : playerColor === "w" ? hitW : hitB;
@@ -778,7 +790,11 @@ export default function RacingArena({
                   slice,
                   RACE_MAX_SPEED * spec.speedMul,
                   effectiveTrackId,
-                  { accelMul: spec.accelMul, steerMul: spec.steerMul },
+                  {
+                    accelMul: spec.accelMul,
+                    steerMul: spec.steerMul,
+                    draftFrom: cars[playerColor === "w" ? "b" : "w"],
+                  },
                   effectiveTargetLaps,
                 );
                 remaining -= slice;
@@ -1255,6 +1271,8 @@ export default function RacingArena({
         bNitro: cars.b.nitro,
         wBoosting: boostingW,
         bBoosting: boostingB,
+        wDrafting: cars.w.drafting === true,
+        bDrafting: cars.b.drafting === true,
         countdownMs,
         winner,
         showGo,
@@ -1268,7 +1286,7 @@ export default function RacingArena({
         nextHud.countdownMs / 100,
       )}|${nextHud.winner}|${nextHud.showGo}|${nextHud.leader}|${Math.round(
         nextHud.wNitro,
-      )}|${Math.round(nextHud.bNitro)}|${nextHud.wBoosting}|${nextHud.bBoosting}`;
+      )}|${Math.round(nextHud.bNitro)}|${nextHud.wBoosting}|${nextHud.bBoosting}|${nextHud.wDrafting}|${nextHud.bDrafting}`;
       if (key !== hudKeyRef.current) {
         hudKeyRef.current = key;
         setHud(nextHud);
@@ -1555,6 +1573,9 @@ export default function RacingArena({
                 }`}
               >
                 {Math.round((playerColor === "w" ? hud.wSpeed : hud.bSpeed) * 3.6)} km/h
+                {(playerColor === "w" ? hud.wDrafting : hud.bDrafting) && (
+                  <span className="ml-2 text-amber-300">DRAFT</span>
+                )}
               </div>
             )}
 

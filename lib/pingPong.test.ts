@@ -343,4 +343,32 @@ describe("pingPong helpers", () => {
     }
     expect(hits).toBeGreaterThanOrEqual(8);
   });
+
+  it("applies bounded sidespin as lateral acceleration and damps it", () => {
+    const ctx: PongRallyContext = {
+      ball: {
+        x: 0,
+        y: 1.15,
+        z: 1.5,
+        vx: 0,
+        vy: 2.15,
+        vz: -4.35,
+        spin: 2.6,
+      },
+      lastHitter: "w",
+      bouncedOnReceiver: false,
+    };
+    const before = ctx.ball.vx;
+    stepPongRally(ctx, {
+      dt: 1 / 120,
+      paddles: { w: 0, b: 0 },
+      paddlePlanes: { w: PONG_PADDLE_Z, b: -PONG_PADDLE_Z },
+      paddleVelX: { w: 0, b: 0 },
+      pushBoost: { w: 0, b: 0 },
+      aiColor: null,
+    });
+    expect(ctx.ball.vx).toBeGreaterThan(before);
+    expect(ctx.ball.spin).toBeLessThan(2.6);
+    expect(ctx.ball.spin).toBeGreaterThan(0);
+  });
 });

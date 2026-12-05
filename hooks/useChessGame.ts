@@ -983,7 +983,13 @@ export function useChessGame(
       appendHistoryMove(move, nextFen, playerMoveProvenance(now));
 
       const reward = judgeMoveReward(move, chess);
-      if (reward) onMoveReward?.(reward);
+      if (reward) {
+        // Keep the tactical cause visible in the board status as well as the
+        // transient XP toast, so a player can understand why the move mattered
+        // even if the toast has already left the screen.
+        setStatusMessage(`${reward.label} ${reward.san} — ${reward.detail}`);
+        onMoveReward?.(reward);
+      }
 
       if (updateGameOutcome(chess)) {
         return true;

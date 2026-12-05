@@ -409,4 +409,43 @@ describe("racing rules", () => {
       expect(car.stats).toEqual({ speed: 4, accel: 4, grip: 4 });
     }
   });
+
+
+  it("grants a bounded slipstream only when tucked behind the rival", () => {
+    const car = createRaceCar("w");
+    const rival = createRaceCar("b");
+    car.heading = 0;
+    car.x = 0;
+    car.z = 0;
+    car.speed = 20;
+    rival.x = 0;
+    rival.z = 8;
+    stepRaceCar(
+      car,
+      { steer: 0, throttle: 1, brake: false, at: 0 },
+      0.1,
+      RACE_MAX_SPEED,
+      "neon-ring",
+      { draftFrom: rival },
+    );
+    expect(car.drafting).toBe(true);
+    const draftedSpeed = car.speed;
+
+    const wide = createRaceCar("w");
+    wide.heading = 0;
+    wide.x = 0;
+    wide.z = 0;
+    wide.speed = 20;
+    rival.x = 10;
+    stepRaceCar(
+      wide,
+      { steer: 0, throttle: 1, brake: false, at: 0 },
+      0.1,
+      RACE_MAX_SPEED,
+      "neon-ring",
+      { draftFrom: rival },
+    );
+    expect(wide.drafting).toBe(false);
+    expect(draftedSpeed).toBeGreaterThan(wide.speed);
+  });
 });

@@ -64,6 +64,8 @@ export type RaceCarState = {
   progress: number;
   finished: boolean;
   finishAt: number | null;
+  /** True when the car is receiving a clean, tactical draft. */
+  drafting?: boolean;
 };
 
 export type RaceCarSnapshot = {
@@ -78,6 +80,7 @@ export type RaceCarSnapshot = {
   progress: number;
   finished: boolean;
   finishAt: number | null;
+  drafting?: boolean;
 };
 
 export type RaceNitroPickupSnapshot = {
@@ -136,6 +139,11 @@ export const RACE_NITRO_BOOST_ACCEL = 30;
 export const RACE_NITRO_PICKUP_AMOUNT = 32;
 export const RACE_NITRO_PICKUP_RADIUS = 2.75;
 export const RACE_NITRO_PICKUP_RESPAWN_MS = 6500;
+export const RACE_DRAFT_RANGE = 13;
+export const RACE_DRAFT_MIN_GAP = 2.2;
+export const RACE_DRAFT_LATERAL = 4.8;
+export const RACE_DRAFT_ACCEL = 7.5;
+export const RACE_DRAFT_SPEED_MUL = 1.08;
 
 export const RACE_TRACK_RX = 285;
 export const RACE_TRACK_RZ = 195;
@@ -858,6 +866,7 @@ export function createRaceCar(
     progress: 0,
     finished: false,
     finishAt: null,
+    drafting: false,
   };
 }
 
@@ -991,7 +1000,11 @@ export function stepRaceCar(
   dt: number,
   maxSpeed = RACE_MAX_SPEED,
   trackId: RaceTrackId = DEFAULT_RACE_TRACK,
-  handling: { accelMul?: number; steerMul?: number } = {},
+  handling: {
+    accelMul?: number;
+    steerMul?: number;
+    draftFrom?: RaceCarState;
+  } = {},
   targetLaps = RACE_LAPS,
 ): number {
   if (car.finished) return 0;
@@ -1001,11 +1014,31 @@ export function stepRaceCar(
   const accelMul = handling.accelMul ?? 1;
   const steerMul = handling.steerMul ?? 1;
 
+  let drafting = false;
+  const draftFrom = handling.draftFrom;
+  if (draftFrom && !draftFrom.finished) {
+    const dx = draftFrom.x - car.x;
+    const dz = draftFrom.z - car.z;
+    const forwardX = Math.sin(car.heading);
+    const forwardZ = Math.cos(car.heading);
+    const ahead = dx * forwardX + dz * forwardZ;
+    const lateral = Math.abs(dx * forwardZ - dz * forwardX);
+    drafting =
+      ahead >= RACE_DRAFT_MIN_GAP &&
+      ahead <= RACE_DRAFT_RANGE &&
+      lateral <= RACE_DRAFT_LATERAL &&
+      car.speed > 8;
+  }
+  car.drafting = drafting;
+
   const boosting =
     control.boost === true && !control.brake && car.nitro > 0.001;
-  const speedLimit = boosting ? maxSpeed * RACE_NITRO_BOOST_SPEED_MUL : maxSpeed;
+  const speedLimit = boosting
+    ? maxSpeed * RACE_NITRO_BOOST_SPEED_MUL
+    : maxSpeed * (drafting ? RACE_DRAFT_SPEED_MUL : 1);
 
   car.speed += throttle * RACE_ACCEL * accelMul * dt;
+  if (drafting && !boosting) car.speed += RACE_DRAFT_ACCEL * dt;
   if (boosting) car.speed += RACE_NITRO_BOOST_ACCEL * dt;
   if (control.brake) car.speed -= RACE_BRAKE * dt;
   car.speed -= car.speed * RACE_DRAG * dt;
@@ -1334,6 +1367,7 @@ export function carToSnapshot(car: RaceCarState): RaceCarSnapshot {
     progress: car.progress,
     finished: car.finished,
     finishAt: car.finishAt,
+    drafting: car.drafting,
   };
 }
 
@@ -1359,6 +1393,7 @@ export function carFromSnapshot(
     progress: snapshot.progress,
     finished: snapshot.finished,
     finishAt: snapshot.finishAt,
+    drafting: snapshot.drafting === true,
   };
 }
 
@@ -1404,6 +1439,7 @@ export function parseRaceSnapshot(raw: unknown): RaceSnapshot | null {
         typeof car.finishAt === "number" && Number.isFinite(car.finishAt)
           ? car.finishAt
           : null,
+      drafting: car.drafting === true,
     };
   };
   const w = parseCar(cars.w);
