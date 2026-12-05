@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "build": "iron-rift-v1",
+  "signalingUrl": "",
+  "iceTransportPolicy": "all"
+}
