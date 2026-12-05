@@ -1,0 +1,15 @@
+<slide id="cover">
+  <background type="image" src="/Users/yuza/handcontrolled_minigames/manus-slides/sentio-emotion-adaptive-chess-ar-mxasvabv-14af10ba/assets/cover-curved-corner.jpg" fit="cover"/>
+  <text id="title" x="64" y="64" width="1104" height="360" font="display" color="on-dark" line-height="0.88" anchor="top" autofit="shrink">
+    <p><strong>HALVARD</strong></p>
+    <p><strong>QUARTER</strong></p>
+  </text>
+  <shape id="label-pad" type="rect" x="40" y="572" width="288" height="60">
+    <fill type="gradient" direction="90">
+      <stop offset="0%" color="#43568BEB"/>
+      <stop offset="100%" color="#45598EEB"/>
+    </fill>
+  </shape>
+  <text id="label" x="64" y="592" width="240" height="20" font="label" color="on-dark" wrap="false"><strong>RIVERSIDE EAST · 2026</strong></text>
+  <text id="subtitle" x="64" y="636" width="560" height="40" font="subtitle" color="on-dark" wrap="false">214 homes around a river garden</text>
+</slide>

@@ -1,0 +1,34 @@
+<slide id="p10_table_modes">
+  <background color="bg"/>
+  <text id="running-head" x="64" y="36" width="800" height="20" font="label" color="ink" wrap="false"><strong>KAIROS</strong> — THE GAME LIBRARY</text>
+  <text id="page-no" x="1136" y="36" width="80" height="20" font="label" color="ink" align="right" wrap="false"><strong>10</strong></text>
+  <shape id="head-rule" type="line" x="64" y="68" width="1152" height="0" stroke="line" stroke-width="1"/>
+  <table id="mix-table" x="64" y="100" width="688" height="428" columns="232,112,176,168" rows="48,76,76,76,76,76" font="table" color="ink" align="left">
+    <tr color="muted"><td><p font="table"><strong>Arena</strong></p></td><td><p font="table"><strong>Players</strong></p></td><td><p font="table"><strong>Primary input</strong></p></td><td align="right"><p font="table"><strong>Availability</strong></p></td></tr>
+    <tr><td><p font="table">3D Hand Chess</p></td><td><p font="table">1–2</p></td><td><p font="table">Hand, voice</p></td><td align="right"><p font="table">Adaptive</p></td></tr>
+    <tr><td><p font="table">2D Chess</p></td><td><p font="table">1–2</p></td><td><p font="table">Mouse, voice</p></td><td align="right"><p font="table">Adaptive</p></td></tr>
+    <tr color="primary"><td><p font="table"><strong>Checkers</strong></p></td><td><p font="table"><strong>1–2</strong></p></td><td><p font="table"><strong>Hand, mouse</strong></p></td><td align="right"><p font="table"><strong>AI · online</strong></p></td></tr>
+    <tr><td><p font="table">Wand Duel</p></td><td><p font="table">2</p></td><td><p font="table">Gesture glyphs</p></td><td align="right"><p font="table">Online</p></td></tr>
+    <tr><td><p font="table">Arcade sports</p></td><td><p font="table">1–2</p></td><td><p font="table">Hand, mouse</p></td><td align="right"><p font="table">Online · AI</p></td></tr>
+  </table>
+  <shape id="header-rule" type="rect" x="64" y="148" width="688" height="3" fill="ink"/>
+  <shape id="total-rule" type="line" x="64" y="536" width="688" height="0" stroke="line" stroke-width="1"/>
+  <table id="total-table" x="64" y="544" width="688" height="76" columns="232,112,176,168" rows="76" font="table" color="ink" align="left">
+    <tr><td><p font="table"><strong>All arenas</strong></p></td><td><p font="table"><strong>8</strong></p></td><td><p font="table"><strong>Any input</strong></p></td><td align="right"><p font="table"><strong>Local · online</strong></p></td></tr>
+  </table>
+  <shape id="panel" type="rect" x="816" y="68" width="464" height="652" fill="primary"/>
+  <text id="title" x="848" y="100" width="368" height="88" font="title" color="on-dark" line-height="1.0" autofit="shrink">
+    <p><strong>EIGHT ARENAS,</strong></p>
+    <p><strong>ONE LIBRARY</strong></p>
+  </text>
+  <text id="hero-num" x="842" y="232" width="374" height="118" font="statement" color="on-dark" line-height="1.0" wrap="false"><strong>8</strong></text>
+  <text id="hero-label" x="848" y="340" width="368" height="24" font="caption" color="on-dark" wrap="false">playable arenas in one session</text>
+  <shape id="k1-rule" type="line" x="848" y="420" width="368" height="0" stroke="accent" stroke-width="1"/>
+  <text id="k1-num" x="848" y="432" width="200" height="60" font="num" color="on-dark" line-height="1.0" anchor="bottom" wrap="false">6</text>
+  <text id="k1-label" x="1016" y="464" width="200" height="24" font="caption" color="on-dark" align="right" line-height="1.0" anchor="bottom" wrap="false">hand-tracked arenas</text>
+  <shape id="k2-rule" type="line" x="848" y="506" width="368" height="0" stroke="accent" stroke-width="1"/>
+  <text id="k2-num" x="848" y="518" width="200" height="60" font="num" color="on-dark" line-height="1.0" anchor="bottom" wrap="false">1–2</text>
+  <text id="k2-label" x="1016" y="550" width="200" height="24" font="caption" color="on-dark" align="right" line-height="1.0" anchor="bottom" wrap="false">players per arena</text>
+  <shape id="k-end-rule" type="line" x="848" y="592" width="368" height="0" stroke="accent" stroke-width="1"/>
+  <text id="footer" x="64" y="672" width="600" height="20" font="label" color="muted" wrap="false">Product overview · Kairos Arena</text>
+</slide>

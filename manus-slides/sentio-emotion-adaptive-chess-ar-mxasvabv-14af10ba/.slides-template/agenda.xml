@@ -1,0 +1,29 @@
+<slide id="agenda">
+  <background color="bg"/>
+  <text id="running-head" x="64" y="36" width="800" height="20" font="label" color="ink" wrap="false"><strong>HALVARD QUARTER</strong> — CONTENTS</text>
+  <text id="page-no" x="1136" y="36" width="80" height="20" font="label" color="ink" align="right" wrap="false"><strong>02</strong></text>
+  <shape id="head-rule" type="line" x="64" y="68" width="1152" height="0" stroke="line" stroke-width="1"/>
+  <text id="title" x="64" y="100" width="640" height="88" font="title" color="ink" line-height="1.0" autofit="shrink">
+    <p><strong>WHAT THIS</strong></p>
+    <p><strong>BRIEF COVERS</strong></p>
+  </text>
+  <shape id="c1-rule" type="line" x="64" y="236" width="352" height="0" stroke="line" stroke-width="1"/>
+  <text id="c1-num" x="64" y="252" width="160" height="60" font="num" color="primary" wrap="false">01</text>
+  <text id="c1-name" x="64" y="320" width="352" height="80" font="subtitle" color="ink" line-height="1.2">Site and vision</text>
+  <shape id="c2-rule" type="line" x="464" y="236" width="352" height="0" stroke="line" stroke-width="1"/>
+  <text id="c2-num" x="464" y="252" width="160" height="60" font="num" color="primary" wrap="false">02</text>
+  <text id="c2-name" x="464" y="320" width="352" height="80" font="subtitle" color="ink" line-height="1.2">Architecture and landscape</text>
+  <shape id="c3-rule" type="line" x="864" y="236" width="352" height="0" stroke="line" stroke-width="1"/>
+  <text id="c3-num" x="864" y="252" width="160" height="60" font="num" color="primary" wrap="false">03</text>
+  <text id="c3-name" x="864" y="320" width="352" height="80" font="subtitle" color="ink" line-height="1.2">Residences and specification</text>
+  <shape id="c4-rule" type="line" x="64" y="436" width="352" height="0" stroke="line" stroke-width="1"/>
+  <text id="c4-num" x="64" y="452" width="160" height="60" font="num" color="primary" wrap="false">04</text>
+  <text id="c4-name" x="64" y="520" width="352" height="80" font="subtitle" color="ink" line-height="1.2">Location and connections</text>
+  <shape id="c5-rule" type="line" x="464" y="436" width="352" height="0" stroke="line" stroke-width="1"/>
+  <text id="c5-num" x="464" y="452" width="160" height="60" font="num" color="primary" wrap="false">05</text>
+  <text id="c5-name" x="464" y="520" width="352" height="80" font="subtitle" color="ink" line-height="1.2">Market evidence</text>
+  <shape id="c6-rule" type="line" x="864" y="436" width="352" height="0" stroke="line" stroke-width="1"/>
+  <text id="c6-num" x="864" y="452" width="160" height="60" font="num" color="primary" wrap="false">06</text>
+  <text id="c6-name" x="864" y="520" width="352" height="80" font="subtitle" color="ink" line-height="1.2">Programme and next steps</text>
+  <text id="footer" x="64" y="672" width="600" height="20" font="label" color="muted" wrap="false">Sample data · Illustrative project</text>
+</slide>

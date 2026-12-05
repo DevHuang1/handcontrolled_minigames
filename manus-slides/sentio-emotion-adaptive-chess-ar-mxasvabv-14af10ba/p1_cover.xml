@@ -1,0 +1,15 @@
+<slide id="p1_cover">
+  <background type="image" src="/Users/yuza/handcontrolled_minigames/manus-slides/sentio-emotion-adaptive-chess-ar-mxasvabv-14af10ba/assets/generated/cover-sky-monument-a4613bdda2ea.jpg" fit="cover"/>
+  <text id="title" x="64" y="64" width="600" height="380" font="display-s" color="on-dark" line-height="0.88" anchor="top" autofit="shrink">
+    <p><strong>KAIROS</strong></p>
+    <p><strong>ARENA</strong></p>
+  </text>
+  <shape id="label-pad" type="rect" x="40" y="572" width="288" height="60">
+    <fill type="gradient" direction="90">
+      <stop offset="0%" color="#43568BEB"/>
+      <stop offset="100%" color="#45598EEB"/>
+    </fill>
+  </shape>
+  <text id="label" x="64" y="592" width="240" height="20" font="label" color="on-dark" wrap="false"><strong>ADAPTIVE CHESS · 2026</strong></text>
+  <text id="subtitle" x="64" y="636" width="560" height="40" font="subtitle" color="on-dark" wrap="false">Chess that reads how you feel</text>
+</slide>

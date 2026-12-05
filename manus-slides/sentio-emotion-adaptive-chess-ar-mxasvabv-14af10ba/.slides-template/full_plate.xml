@@ -1,0 +1,14 @@
+<slide id="full_plate">
+  <background color="bg"/>
+  <text id="running-head" x="64" y="36" width="800" height="20" font="label" color="ink" wrap="false"><strong>HALVARD QUARTER</strong> — ARCHITECTURE &amp; LANDSCAPE</text>
+  <text id="page-no" x="1136" y="36" width="80" height="20" font="label" color="ink" align="right" wrap="false"><strong>07</strong></text>
+  <shape id="head-rule" type="line" x="64" y="68" width="1152" height="0" stroke="line" stroke-width="1"/>
+  <image id="plate" src="/Users/yuza/handcontrolled_minigames/manus-slides/sentio-emotion-adaptive-chess-ar-mxasvabv-14af10ba/assets/full-plate-river-frontage-67d95282737d.webp" x="0" y="84" width="1280" height="548" fit="cover"/>
+  <shape id="title-block" type="rect" x="0" y="524" width="752" height="108" fill="bg"/>
+  <text id="title" x="64" y="548" width="640" height="88" font="title" color="ink" line-height="1.0" autofit="shrink">
+    <p><strong>A 240-METRE</strong></p>
+    <p><strong>RIVER FRONTAGE</strong></p>
+  </text>
+  <text id="footer" x="64" y="672" width="600" height="20" font="label" color="muted" wrap="false">Sample data · Illustrative project</text>
+  <text id="plate-caption" x="816" y="670" width="400" height="24" font="caption" color="muted" align="right" wrap="false">Plate 3 — River frontage from the east bank</text>
+</slide>

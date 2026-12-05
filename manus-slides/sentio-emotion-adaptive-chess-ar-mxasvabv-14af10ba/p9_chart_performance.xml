@@ -1,0 +1,24 @@
+<slide id="p9_chart_performance">
+  <background color="primary"/>
+  <text id="running-head" x="64" y="36" width="800" height="20" font="label" color="on-dark" wrap="false"><strong>KAIROS</strong> — ADAPTIVE SCALING</text>
+  <text id="page-no" x="1136" y="36" width="80" height="20" font="label" color="on-dark" align="right" wrap="false"><strong>09</strong></text>
+  <shape id="head-rule" type="line" x="64" y="68" width="1152" height="0" stroke="accent" stroke-width="1"/>
+  <text id="title" x="64" y="100" width="640" height="88" font="title" color="on-dark" line-height="1.0" autofit="shrink">
+    <p><strong>THE CALMER YOU ARE,</strong></p>
+    <p><strong>THE HARDER IT PLAYS</strong></p>
+  </text>
+  <shape id="legend-1-swatch" type="line" x="922" y="136" width="24" height="0" stroke="chart-1" stroke-width="3"/>
+  <text id="legend-1" x="954" y="124" width="114" height="24" font="chart" color="on-dark" wrap="false">Engine ELO</text>
+  <shape id="legend-2-swatch" type="line" x="1088" y="136" width="24" height="0" stroke="chart-2" stroke-width="3"/>
+  <text id="legend-2" x="1120" y="124" width="96" height="24" font="chart" color="on-dark" wrap="false">Depth, ply</text>
+  <text id="chart-label" x="64" y="204" width="320" height="24" font="caption" color="on-dark" wrap="false">Engine ELO and search depth</text>
+  <chart id="rent-chart" type="line" x="64" y="236" width="1152" height="348" font="chart" text-size="16" text-color="on-dark" gridline-color="#E6E0D433" categories="Stressed,Frustrated,Calm,Neutral,Focused,Confident" color="chart-1,chart-2" legend="none" y-min="1000" y-max="3400" y2-min="0" y2-max="12" marker="true" marker-size="7" line-width="3">
+    <series name="Engine ELO" values="1320,1320,1600,2000,2600,3190"/>
+    <series name="Depth, ply" values="1,2,4,6,8,10" axis="secondary"/>
+  </chart>
+  <shape id="callout-pad" type="rect" x="128" y="258" width="360" height="124" fill="primary"/>
+  <text id="callout-num" x="144" y="260" width="320" height="88" font="figure" color="on-dark" line-height="1.0" wrap="false"><strong>+142%</strong></text>
+  <text id="callout-label" x="144" y="350" width="320" height="24" font="caption" color="on-dark" wrap="false">engine ELO, stressed to confident</text>
+  <text id="note" x="64" y="604" width="1152" height="34" font="body" color="on-dark" wrap="false">Six profiles, one position: depth 1 to 10 plies, ELO 1320 to 3190.</text>
+  <text id="footer" x="64" y="672" width="600" height="20" font="label" color="on-dark" wrap="false">Product overview · Kairos Arena</text>
+</slide>

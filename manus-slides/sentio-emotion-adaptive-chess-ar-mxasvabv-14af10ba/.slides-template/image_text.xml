@@ -1,0 +1,24 @@
+<slide id="image_text">
+  <background color="bg"/>
+  <text id="running-head" x="64" y="36" width="800" height="20" font="label" color="ink" wrap="false"><strong>HALVARD QUARTER</strong> — ARCHITECTURE &amp; LANDSCAPE</text>
+  <text id="page-no" x="1136" y="36" width="80" height="20" font="label" color="ink" align="right" wrap="false"><strong>04</strong></text>
+  <shape id="head-rule" type="line" x="64" y="68" width="1152" height="0" stroke="line" stroke-width="1"/>
+  <text id="title" x="64" y="100" width="640" height="88" font="title" color="ink" line-height="1.0" autofit="shrink">
+    <p><strong>CURVED STONE,</strong></p>
+    <p><strong>DEEP TERRACES</strong></p>
+  </text>
+  <icon id="p1-icon" name="brick-wall" x="64" y="256" width="28" height="28" color="primary"/>
+  <text id="p1-text" x="112" y="252" width="560" height="68" font="body" color="ink" line-height="1.4">Honed travertine façades, cut from a single quarry bed.</text>
+  <icon id="p2-icon" name="sun" x="64" y="376" width="28" height="28" color="primary"/>
+  <text id="p2-text" x="112" y="372" width="560" height="68" font="body" color="ink" line-height="1.4">Terraces up to 3.2 m deep shade every living room.</text>
+  <icon id="p3-icon" name="sprout" x="64" y="496" width="28" height="28" color="primary"/>
+  <text id="p3-text" x="112" y="492" width="560" height="68" font="body" color="ink" line-height="1.4">Planted edges soften each floor and screen the balustrades.</text>
+  <image id="plate" src="/Users/yuza/handcontrolled_minigames/manus-slides/sentio-emotion-adaptive-chess-ar-mxasvabv-14af10ba/assets/image-text-facade-b27d3cae33b8.webp" x="816" y="100" width="400" height="500" fit="cover"/>
+  <text id="plate-caption" x="816" y="616" width="264" height="24" font="caption" color="muted" wrap="false">Plate 1 — South façade at dusk</text>
+  <shape id="scale-1" type="rect" x="1096" y="622" width="40" height="6" fill="ink"/>
+  <shape id="scale-2" type="rect" x="1136" y="622" width="40" height="6" fill="none" stroke="ink" stroke-width="1"/>
+  <shape id="scale-3" type="rect" x="1176" y="622" width="40" height="6" fill="ink"/>
+  <text id="scale-0" x="1088" y="634" width="24" height="20" font="label" color="muted" wrap="false">0</text>
+  <text id="scale-max" x="1156" y="634" width="60" height="20" font="label" color="muted" align="right" wrap="false">10 m</text>
+  <text id="footer" x="64" y="672" width="600" height="20" font="label" color="muted" wrap="false">Sample data · Illustrative project</text>
+</slide>

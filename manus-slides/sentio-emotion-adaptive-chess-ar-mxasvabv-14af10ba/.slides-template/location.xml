@@ -1,0 +1,36 @@
+<slide id="location">
+  <background color="bg"/>
+  <text id="running-head" x="64" y="36" width="800" height="20" font="label" color="ink" wrap="false"><strong>HALVARD QUARTER</strong> — LOCATION &amp; CONNECTIONS</text>
+  <text id="page-no" x="1136" y="36" width="80" height="20" font="label" color="ink" align="right" wrap="false"><strong>08</strong></text>
+  <shape id="head-rule" type="line" x="64" y="68" width="1152" height="0" stroke="line" stroke-width="1"/>
+  <text id="col-label" x="400" y="100" width="160" height="20" font="label" color="muted" align="right" wrap="false"><strong>WALKING TIME</strong></text>
+  <icon id="d1-icon" name="train-front" x="64" y="142" width="44" height="44" color="primary"/>
+  <text id="d1-name" x="128" y="142" width="290" height="44" font="body" color="ink" anchor="middle" wrap="false">Quay metro station</text>
+  <text id="d1-time" x="432" y="142" width="128" height="44" font="subtitle" color="primary" align="right" anchor="middle" wrap="false"><strong>4 min</strong></text>
+  <shape id="d1-link" type="line" x="576" y="164" width="148" height="176" stroke="line" stroke-width="1"/>
+  <icon id="d2-icon" name="trees" x="64" y="234" width="44" height="44" color="primary"/>
+  <text id="d2-name" x="128" y="234" width="290" height="44" font="body" color="ink" anchor="middle" wrap="false">Riverside park</text>
+  <text id="d2-time" x="432" y="234" width="128" height="44" font="subtitle" color="primary" align="right" anchor="middle" wrap="false"><strong>2 min</strong></text>
+  <shape id="d2-link" type="line" x="576" y="256" width="148" height="84" stroke="line" stroke-width="1"/>
+  <icon id="d3-icon" name="graduation-cap" x="64" y="326" width="44" height="44" color="primary"/>
+  <text id="d3-name" x="128" y="326" width="290" height="44" font="body" color="ink" anchor="middle" wrap="false">Primary school</text>
+  <text id="d3-time" x="432" y="326" width="128" height="44" font="subtitle" color="primary" align="right" anchor="middle" wrap="false"><strong>9 min</strong></text>
+  <shape id="d3-link" type="line" x="576" y="348" width="148" height="-8" stroke="line" stroke-width="1"/>
+  <icon id="d4-icon" name="shopping-basket" x="64" y="418" width="44" height="44" color="primary"/>
+  <text id="d4-name" x="128" y="418" width="290" height="44" font="body" color="ink" anchor="middle" wrap="false">Market hall</text>
+  <text id="d4-time" x="432" y="418" width="128" height="44" font="subtitle" color="primary" align="right" anchor="middle" wrap="false"><strong>6 min</strong></text>
+  <shape id="d4-link" type="line" x="576" y="440" width="148" height="-100" stroke="line" stroke-width="1"/>
+  <image id="map" src="/Users/yuza/handcontrolled_minigames/manus-slides/sentio-emotion-adaptive-chess-ar-mxasvabv-14af10ba/assets/location-aerial-map-a38f2e13cda8.webp" x="736" y="100" width="480" height="480" fit="cover"/>
+  <shape id="origin" type="rect" x="724" y="334" width="12" height="12" fill="primary"/>
+  <text id="plate-caption" x="736" y="596" width="340" height="24" font="caption" color="muted" wrap="false">Plate 4 — Site from above, north at top</text>
+  <shape id="scale-1" type="rect" x="1096" y="602" width="40" height="6" fill="ink"/>
+  <shape id="scale-2" type="rect" x="1136" y="602" width="40" height="6" fill="none" stroke="ink" stroke-width="1"/>
+  <shape id="scale-3" type="rect" x="1176" y="602" width="40" height="6" fill="ink"/>
+  <text id="scale-0" x="1088" y="614" width="24" height="20" font="label" color="muted" wrap="false">0</text>
+  <text id="scale-max" x="1146" y="614" width="70" height="20" font="label" color="muted" align="right" wrap="false">300 m</text>
+  <text id="title" x="64" y="548" width="640" height="88" font="title" color="ink" line-height="1.0" autofit="shrink">
+    <p><strong>EVERYTHING WITHIN</strong></p>
+    <p><strong>A TEN-MINUTE WALK</strong></p>
+  </text>
+  <text id="footer" x="64" y="672" width="600" height="20" font="label" color="muted" wrap="false">Sample data · Illustrative project</text>
+</slide>

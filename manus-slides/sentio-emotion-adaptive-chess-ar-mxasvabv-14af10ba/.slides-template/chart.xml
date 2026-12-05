@@ -1,0 +1,24 @@
+<slide id="chart">
+  <background color="primary"/>
+  <text id="running-head" x="64" y="36" width="800" height="20" font="label" color="on-dark" wrap="false"><strong>HALVARD QUARTER</strong> — MARKET EVIDENCE</text>
+  <text id="page-no" x="1136" y="36" width="80" height="20" font="label" color="on-dark" align="right" wrap="false"><strong>09</strong></text>
+  <shape id="head-rule" type="line" x="64" y="68" width="1152" height="0" stroke="accent" stroke-width="1"/>
+  <text id="title" x="64" y="100" width="640" height="88" font="title" color="on-dark" line-height="1.0" autofit="shrink">
+    <p><strong>RIVERSIDE PRIME</strong></p>
+    <p><strong>OUTPACES THE CITY</strong></p>
+  </text>
+  <shape id="legend-1-swatch" type="line" x="922" y="136" width="24" height="0" stroke="chart-1" stroke-width="3"/>
+  <text id="legend-1" x="954" y="124" width="114" height="24" font="chart" color="on-dark" wrap="false">Prime riverside</text>
+  <shape id="legend-2-swatch" type="line" x="1088" y="136" width="24" height="0" stroke="chart-2" stroke-width="3"/>
+  <text id="legend-2" x="1120" y="124" width="96" height="24" font="chart" color="on-dark" wrap="false">City average</text>
+  <text id="chart-label" x="64" y="204" width="320" height="24" font="caption" color="on-dark" wrap="false">Annual rent, $ per sq ft</text>
+  <chart id="rent-chart" type="line" x="64" y="236" width="1152" height="348" font="chart" text-size="16" text-color="on-dark" gridline-color="#E6E0D433" categories="2020,2021,2022,2023,2024,2025,2026" color="chart-1,chart-2" legend="none" y-min="30" y-max="60" marker="true" marker-size="7" line-width="3">
+    <series name="Prime riverside" values="41.2,42.0,44.8,47.5,49.9,52.6,54.0"/>
+    <series name="City average" values="36.0,36.4,37.9,39.6,40.8,42.1,43.0"/>
+  </chart>
+  <shape id="callout-pad" type="rect" x="128" y="258" width="360" height="124" fill="primary"/>
+  <text id="callout-num" x="144" y="260" width="320" height="88" font="figure" color="on-dark" line-height="1.0" wrap="false"><strong>+31%</strong></text>
+  <text id="callout-label" x="144" y="350" width="320" height="24" font="caption" color="on-dark" wrap="false">prime riverside rent, 2020–2026</text>
+  <text id="note" x="64" y="604" width="1152" height="34" font="body" color="on-dark" wrap="false">Prime riverside rents grew 12 points faster than the city average.</text>
+  <text id="footer" x="64" y="672" width="600" height="20" font="label" color="on-dark" wrap="false">Sample data · Illustrative project</text>
+</slide>

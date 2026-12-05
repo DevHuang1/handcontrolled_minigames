@@ -1,0 +1,18 @@
+<slide id="closing">
+  <background color="primary"/>
+  <text id="closing-statement" x="64" y="100" width="1100" height="184" font="statement" color="on-dark" line-height="0.92" autofit="shrink">
+    <p><strong>COME AND</strong></p>
+    <p><strong>WALK THE SITE</strong></p>
+  </text>
+  <shape id="r1-rule" type="line" x="64" y="420" width="1152" height="0" stroke="accent" stroke-width="1"/>
+  <text id="r1-label" x="64" y="443" width="220" height="20" font="label" color="on-dark" wrap="false"><strong>VIEWINGS</strong></text>
+  <text id="r1-value" x="320" y="435" width="860" height="34" font="body" color="on-dark" wrap="false">Thursday to Sunday, by appointment</text>
+  <shape id="r2-rule" type="line" x="64" y="484" width="1152" height="0" stroke="accent" stroke-width="1"/>
+  <text id="r2-label" x="64" y="507" width="220" height="20" font="label" color="on-dark" wrap="false"><strong>SALES SUITE</strong></text>
+  <text id="r2-value" x="320" y="499" width="860" height="34" font="body" color="on-dark" wrap="false">12 Quay Street, Riverside East</text>
+  <shape id="r3-rule" type="line" x="64" y="548" width="1152" height="0" stroke="accent" stroke-width="1"/>
+  <text id="r3-label" x="64" y="571" width="220" height="20" font="label" color="on-dark" wrap="false"><strong>CONTACT</strong></text>
+  <text id="r3-value" x="320" y="563" width="860" height="34" font="body" color="on-dark" wrap="false">sales@example.com · +1 212 555-0142</text>
+  <shape id="r-end-rule" type="line" x="64" y="612" width="1152" height="0" stroke="accent" stroke-width="1"/>
+  <text id="footer" x="64" y="672" width="600" height="20" font="label" color="on-dark" wrap="false">Sample data · Illustrative project</text>
+</slide>

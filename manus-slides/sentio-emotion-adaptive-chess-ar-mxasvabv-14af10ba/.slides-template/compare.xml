@@ -1,0 +1,36 @@
+<slide id="compare">
+  <background color="bg"/>
+  <text id="running-head" x="64" y="36" width="800" height="20" font="label" color="ink" wrap="false"><strong>HALVARD QUARTER</strong> — RESIDENCES &amp; SPECIFICATION</text>
+  <text id="page-no" x="1136" y="36" width="80" height="20" font="label" color="ink" align="right" wrap="false"><strong>06</strong></text>
+  <shape id="head-rule" type="line" x="64" y="68" width="1152" height="0" stroke="line" stroke-width="1"/>
+  <text id="title" x="64" y="100" width="640" height="88" font="title" color="ink" line-height="1.0" autofit="shrink">
+    <p><strong>TWO WAYS TO LIVE</strong></p>
+    <p><strong>BY THE RIVER</strong></p>
+  </text>
+  <shape id="divider" type="line" x="640" y="236" width="0" height="388" stroke="line" stroke-width="1"/>
+  <shape id="a-bar" type="rect" x="64" y="236" width="528" height="3" fill="ink"/>
+  <text id="a-eyebrow" x="64" y="252" width="400" height="20" font="label" color="muted" wrap="false"><strong>BLOCKS A + B</strong></text>
+  <text id="a-head" x="64" y="278" width="528" height="40" font="subtitle" color="ink" wrap="false"><strong>Garden residences</strong></text>
+  <icon id="a1-icon" name="bed-double" x="64" y="351" width="28" height="28" color="primary"/>
+  <text id="a1-text" x="112" y="348" width="480" height="34" font="body" color="ink" wrap="false">One to three bedrooms</text>
+  <icon id="a2-icon" name="trees" x="64" y="415" width="28" height="28" color="primary"/>
+  <text id="a2-text" x="112" y="412" width="480" height="34" font="body" color="ink" wrap="false">Opens onto the garden court</text>
+  <icon id="a3-icon" name="ruler" x="64" y="479" width="28" height="28" color="primary"/>
+  <text id="a3-text" x="112" y="476" width="480" height="34" font="body" color="ink" wrap="false">52–138 m² internal area</text>
+  <shape id="a-rule" type="line" x="64" y="548" width="528" height="0" stroke="line" stroke-width="1"/>
+  <text id="a-price" x="64" y="560" width="300" height="60" font="num" color="ink" line-height="1.0" anchor="bottom" wrap="false">$520k</text>
+  <text id="a-price-label" x="392" y="590" width="200" height="24" font="caption" color="muted" align="right" line-height="1.0" anchor="bottom" wrap="false">guide price from</text>
+  <shape id="b-bar" type="rect" x="688" y="236" width="528" height="3" fill="primary"/>
+  <text id="b-eyebrow" x="688" y="252" width="400" height="20" font="label" color="muted" wrap="false"><strong>BLOCK C</strong></text>
+  <text id="b-head" x="688" y="278" width="528" height="40" font="subtitle" color="primary" wrap="false"><strong>River penthouses</strong></text>
+  <icon id="b1-icon" name="bed-double" x="688" y="351" width="28" height="28" color="primary"/>
+  <text id="b1-text" x="736" y="348" width="480" height="34" font="body" color="ink" wrap="false">Three or four bedrooms</text>
+  <icon id="b2-icon" name="waves" x="688" y="415" width="28" height="28" color="primary"/>
+  <text id="b2-text" x="736" y="412" width="480" height="34" font="body" color="ink" wrap="false">Full-width river terrace</text>
+  <icon id="b3-icon" name="ruler" x="688" y="479" width="28" height="28" color="primary"/>
+  <text id="b3-text" x="736" y="476" width="480" height="34" font="body" color="ink" wrap="false">186–240 m² internal area</text>
+  <shape id="b-rule" type="line" x="688" y="548" width="528" height="0" stroke="line" stroke-width="1"/>
+  <text id="b-price" x="688" y="560" width="300" height="60" font="num" color="primary" line-height="1.0" anchor="bottom" wrap="false">$2.95m</text>
+  <text id="b-price-label" x="1016" y="590" width="200" height="24" font="caption" color="muted" align="right" line-height="1.0" anchor="bottom" wrap="false">guide price from</text>
+  <text id="footer" x="64" y="672" width="600" height="20" font="label" color="muted" wrap="false">Sample data · Illustrative project</text>
+</slide>

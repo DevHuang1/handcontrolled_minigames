@@ -1,0 +1,10 @@
+<slide id="p3_section_engine">
+  <background color="primary"/>
+  <text id="section-no" x="56" y="52" width="360" height="230" font="big" color="on-dark" wrap="false">01</text>
+  <shape id="section-rule" type="line" x="64" y="340" width="1152" height="0" stroke="accent" stroke-width="1"/>
+  <text id="section-name" x="64" y="372" width="960" height="184" font="statement" color="on-dark" line-height="0.92" autofit="shrink">
+    <p><strong>THE ADAPTIVE</strong></p>
+    <p><strong>ENGINE</strong></p>
+  </text>
+  <text id="section-desc" x="64" y="584" width="720" height="72" font="body" color="on-dark" line-height="1.4">Every 2.2 seconds a facial reading becomes a Stockfish strength profile.</text>
+</slide>

@@ -1,0 +1,31 @@
+<slide id="p5_metrics">
+  <background color="bg"/>
+  <text id="running-head" x="64" y="36" width="800" height="20" font="label" color="ink" wrap="false"><strong>KAIROS</strong> — THE ARENA AT A GLANCE</text>
+  <text id="page-no" x="1136" y="36" width="80" height="20" font="label" color="ink" align="right" wrap="false"><strong>05</strong></text>
+  <shape id="head-rule" type="line" x="64" y="68" width="1152" height="0" stroke="line" stroke-width="1"/>
+  <image id="plate" src="/Users/yuza/handcontrolled_minigames/manus-slides/sentio-emotion-adaptive-chess-ar-mxasvabv-14af10ba/assets/generated/plate-courtyard-board-501e4262d8c8.jpg" x="64" y="100" width="720" height="480" fit="cover"/>
+  <text id="plate-caption" x="64" y="596" width="520" height="24" font="caption" color="muted" wrap="false">Plate 2 — The stone board at first light</text>
+  <shape id="scale-1" type="rect" x="664" y="602" width="40" height="6" fill="ink"/>
+  <shape id="scale-2" type="rect" x="704" y="602" width="40" height="6" fill="none" stroke="ink" stroke-width="1"/>
+  <shape id="scale-3" type="rect" x="744" y="602" width="40" height="6" fill="ink"/>
+  <text id="scale-0" x="656" y="614" width="24" height="20" font="label" color="muted" wrap="false">0</text>
+  <text id="scale-max" x="724" y="614" width="60" height="20" font="label" color="muted" align="right" wrap="false">30 m</text>
+  <text id="title" x="848" y="100" width="368" height="88" font="title" color="ink" line-height="1.0" autofit="shrink">
+    <p><strong>ONE BOARD,</strong></p>
+    <p><strong>EIGHT ARENAS</strong></p>
+  </text>
+  <shape id="l1-rule" type="line" x="848" y="236" width="368" height="0" stroke="line" stroke-width="1"/>
+  <text id="l1-num" x="848" y="248" width="200" height="60" font="num" color="primary" line-height="1.0" anchor="bottom" wrap="false">3,190</text>
+  <text id="l1-label" x="1016" y="278" width="200" height="24" font="caption" color="muted" align="right" line-height="1.0" anchor="bottom" wrap="false">peak engine ELO</text>
+  <shape id="l2-rule" type="line" x="848" y="322" width="368" height="0" stroke="line" stroke-width="1"/>
+  <text id="l2-num" x="848" y="334" width="200" height="60" font="num" color="primary" line-height="1.0" anchor="bottom" wrap="false">2.2 s</text>
+  <text id="l2-label" x="1016" y="364" width="200" height="24" font="caption" color="muted" align="right" line-height="1.0" anchor="bottom" wrap="false">face sample interval</text>
+  <shape id="l3-rule" type="line" x="848" y="408" width="368" height="0" stroke="line" stroke-width="1"/>
+  <text id="l3-num" x="848" y="420" width="200" height="60" font="num" color="primary" line-height="1.0" anchor="bottom" wrap="false">8</text>
+  <text id="l3-label" x="1016" y="450" width="200" height="24" font="caption" color="muted" align="right" line-height="1.0" anchor="bottom" wrap="false">playable arenas</text>
+  <shape id="l4-rule" type="line" x="848" y="494" width="368" height="0" stroke="line" stroke-width="1"/>
+  <text id="l4-num" x="848" y="506" width="200" height="60" font="num" color="primary" line-height="1.0" anchor="bottom" wrap="false">6</text>
+  <text id="l4-label" x="1016" y="536" width="200" height="24" font="caption" color="muted" align="right" line-height="1.0" anchor="bottom" wrap="false">emotion profiles</text>
+  <shape id="l-end-rule" type="line" x="848" y="580" width="368" height="0" stroke="line" stroke-width="1"/>
+  <text id="footer" x="64" y="672" width="600" height="20" font="label" color="muted" wrap="false">Product overview · Kairos Arena</text>
+</slide>

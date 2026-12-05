@@ -1,0 +1,32 @@
+<design>
+  <size width="1280" height="720"></size>
+  <color name="bg" value="#E6E0D4"/>
+  <color name="ink" value="#1C1B19"/>
+  <color name="muted" value="#5F5A52"/>
+  <color name="primary" value="#2D3E8C"/>
+  <color name="secondary" value="#7A6F60"/>
+  <color name="accent" value="#8E9BD0"/>
+  <color name="line" value="#1C1B19"/>
+  <color name="on-dark" value="#E6E0D4"/>
+  <color name="chart-1" value="#E6E0D4"/>
+  <color name="chart-2" value="#8E9BD0"/>
+  <color name="chart-3" value="#D8B47A"/>
+  <color name="chart-4" value="#C3CBEA"/>
+  <font name="display" family="Instrument Sans" size="180"/>
+  <font name="display-m" family="Instrument Sans" size="156"/>
+  <font name="display-s" family="Instrument Sans" size="136"/>
+  <font name="big" family="Instrument Sans" size="192"/>
+  <font name="statement" family="Instrument Sans" size="96"/>
+  <font name="statement-m" family="Instrument Sans" size="84"/>
+  <font name="statement-s" family="Instrument Sans" size="73"/>
+  <font name="figure" family="Instrument Sans" size="72"/>
+  <font name="num" family="Instrument Sans" size="48"/>
+  <font name="title" family="Instrument Sans" size="36"/>
+  <font name="title-s" family="Instrument Sans" size="31"/>
+  <font name="subtitle" family="Instrument Sans" size="28"/>
+  <font name="body" family="Instrument Sans" size="24"/>
+  <font name="table" family="Instrument Sans" size="18"/>
+  <font name="caption" family="Instrument Sans" size="16"/>
+  <font name="chart" family="Instrument Sans" size="16"/>
+  <font name="label" family="Instrument Sans" size="14"/>
+</design>

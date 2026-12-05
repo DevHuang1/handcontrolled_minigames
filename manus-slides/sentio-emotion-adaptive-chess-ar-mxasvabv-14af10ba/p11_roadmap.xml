@@ -1,0 +1,40 @@
+<slide id="p11_roadmap">
+  <background color="bg"/>
+  <text id="running-head" x="64" y="36" width="800" height="20" font="label" color="ink" wrap="false"><strong>KAIROS</strong> — PROGRAMME &amp; NEXT STEPS</text>
+  <text id="page-no" x="1136" y="36" width="80" height="20" font="label" color="ink" align="right" wrap="false"><strong>11</strong></text>
+  <shape id="head-rule" type="line" x="64" y="68" width="1152" height="0" stroke="line" stroke-width="1"/>
+  <text id="title" x="64" y="100" width="640" height="88" font="title" color="ink" line-height="1.0" autofit="shrink">
+    <p><strong>FIVE STAGES,</strong></p>
+    <p><strong>ONE ARENA</strong></p>
+  </text>
+  <icon id="s1-icon" name="brain" x="64" y="252" width="44" height="44" color="primary"/>
+  <shape id="s1-arrow" type="line" x="124" y="274" width="160" height="0" stroke="line" stroke-width="1" arrow-end="arrow"/>
+  <text id="s1-date" x="64" y="320" width="208" height="60" font="num" color="primary" wrap="false">Q1 2026</text>
+  <text id="s1-name" x="64" y="392" width="208" height="68" font="body" color="ink" line-height="1.4"><strong>Emotion engine</strong></text>
+  <text id="s1-note" x="64" y="468" width="208" height="24" font="caption" color="muted" wrap="false">Shipped to players</text>
+  <icon id="s2-icon" name="mic" x="300" y="252" width="44" height="44" color="primary"/>
+  <shape id="s2-arrow" type="line" x="360" y="274" width="160" height="0" stroke="line" stroke-width="1" arrow-end="arrow"/>
+  <text id="s2-date" x="300" y="320" width="208" height="60" font="num" color="primary" wrap="false">Q2 2026</text>
+  <text id="s2-name" x="300" y="392" width="208" height="68" font="body" color="ink" line-height="1.4"><strong>Voice and Prolog</strong></text>
+  <text id="s2-note" x="300" y="468" width="208" height="24" font="caption" color="muted" wrap="false">Burmese and English</text>
+  <icon id="s3-icon" name="hand" x="536" y="252" width="44" height="44" color="primary"/>
+  <shape id="s3-arrow" type="line" x="596" y="274" width="160" height="0" stroke="line" stroke-width="1" arrow-end="arrow"/>
+  <text id="s3-date" x="536" y="320" width="208" height="60" font="num" color="primary" wrap="false">Q3 2026</text>
+  <text id="s3-name" x="536" y="392" width="208" height="68" font="body" color="ink" line-height="1.4"><strong>3D hand arenas</strong></text>
+  <text id="s3-note" x="536" y="468" width="208" height="24" font="caption" color="muted" wrap="false">Eight arenas live</text>
+  <icon id="s4-icon" name="users" x="772" y="252" width="44" height="44" color="secondary"/>
+  <shape id="s4-arrow" type="line" x="832" y="274" width="160" height="0" stroke="line" stroke-width="1" arrow-end="arrow"/>
+  <text id="s4-date" x="772" y="320" width="208" height="60" font="num" color="secondary" wrap="false">Q4 2026</text>
+  <text id="s4-name" x="772" y="392" width="208" height="68" font="body" color="ink" line-height="1.4"><strong>Online rooms</strong></text>
+  <text id="s4-note" x="772" y="468" width="208" height="24" font="caption" color="muted" wrap="false">Face-to-face play</text>
+  <icon id="s5-icon" name="rocket" x="1008" y="252" width="44" height="44" color="secondary"/>
+  <text id="s5-date" x="1008" y="320" width="208" height="60" font="num" color="secondary" wrap="false">Q1 2027</text>
+  <text id="s5-name" x="1008" y="392" width="208" height="68" font="body" color="ink" line-height="1.4"><strong>Public beta</strong></text>
+  <text id="s5-note" x="1008" y="468" width="208" height="24" font="caption" color="muted" wrap="false">Open sign-ups</text>
+  <shape id="legend-rule" type="line" x="64" y="548" width="1152" height="0" stroke="line" stroke-width="1"/>
+  <shape id="legend-done" type="rect" x="64" y="572" width="12" height="12" fill="primary"/>
+  <text id="legend-done-label" x="88" y="566" width="110" height="24" font="caption" color="muted" wrap="false">Completed</text>
+  <shape id="legend-plan" type="rect" x="212" y="572" width="12" height="12" fill="secondary"/>
+  <text id="legend-plan-label" x="236" y="566" width="110" height="24" font="caption" color="muted" wrap="false">Planned</text>
+  <text id="footer" x="64" y="672" width="600" height="20" font="label" color="muted" wrap="false">Indicative programme · Kairos Arena</text>
+</slide>

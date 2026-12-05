@@ -1,0 +1,10 @@
+<slide id="section">
+  <background color="primary"/>
+  <text id="section-no" x="56" y="52" width="360" height="230" font="big" color="on-dark" wrap="false">02</text>
+  <shape id="section-rule" type="line" x="64" y="340" width="1152" height="0" stroke="accent" stroke-width="1"/>
+  <text id="section-name" x="64" y="372" width="960" height="184" font="statement" color="on-dark" line-height="0.92" autofit="shrink">
+    <p><strong>ARCHITECTURE</strong></p>
+    <p><strong>&amp; LANDSCAPE</strong></p>
+  </text>
+  <text id="section-desc" x="64" y="584" width="720" height="72" font="body" color="on-dark" line-height="1.4">Three stone blocks step down to the river around a shared garden.</text>
+</slide>
