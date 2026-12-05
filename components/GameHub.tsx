@@ -11,6 +11,7 @@ export type PlayableGameId =
   | "pong"
   | "airHockey"
   | "badminton"
+  | "ironRift"
   | "racing";
 
 type GameCatalogEntry = {
@@ -45,6 +46,18 @@ const GAME_CATALOG: GameCatalogEntry[] = [
       id: "chess2d",
       label: "Classic 2D Board",
     },
+  },
+  {
+    id: "ironRift",
+    title: "Iron Rift Arena",
+    emoji: "⚡",
+    category: "FPS · 3v3 QR Arena",
+    controls: "Keyboard & mouse · phone gun controller · touch fallback",
+    blurb:
+      "A cinematic industrial 3v3 FPS arena. Scan the desktop QR code to pair a phone as your gun controller, then fight across the Iron Rift yard.",
+    cover: "/minigames/iron-rift.svg",
+    accent: "#ff795f",
+    accentSoft: "rgba(255, 121, 95, 0.18)",
   },
   {
     id: "racing",

@@ -94,6 +94,7 @@ import { Chess, type Square } from "chess.js";
 import TopBar from "@/components/TopBar";
 import BoardWorkspace from "@/components/BoardWorkspace";
 import GameHub, { type PlayableGameId } from "@/components/GameHub";
+import IronRiftPage from "@/components/minigames/IronRiftPage";
 
 const GAME_LABELS: Record<PlayableGameId, string> = {
   chess3d: "3D Hand Chess",
@@ -103,6 +104,7 @@ const GAME_LABELS: Record<PlayableGameId, string> = {
   pong: "Ping Pong",
   airHockey: "Air Hockey",
   badminton: "Badminton",
+  ironRift: "Iron Rift Arena",
   racing: "Neon GP",
 };
 
@@ -1699,6 +1701,8 @@ export default function ChessPage() {
               onSixCodeConsumed={() => setSixInviteCode(null)}
             />
           </div>
+        ) : activeGame === "ironRift" ? (
+          <IronRiftPage onExit={() => setActiveGame(null)} />
         ) : (
           <BoardWorkspace
             evaluation={evaluation}

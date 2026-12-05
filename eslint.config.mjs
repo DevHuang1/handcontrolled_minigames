@@ -22,6 +22,8 @@ const eslintConfig = defineConfig([
     ".presentation-build/**",
     // Vendored MediaPipe WASM runtime copied from node_modules before dev/build.
     "public/mediapipe/**",
+    // Standalone production bundle embedded from the Iron Rift game project.
+    "public/iron-rift/**",
   ]),
   {
     // app/page.tsx intentionally reads refs for display (move history,
