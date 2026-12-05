@@ -7,7 +7,6 @@ export type PlayableGameId =
   | "chess3d"
   | "chess2d"
   | "checkers"
-  | "oddParts"
   | "wand"
   | "pong"
   | "airHockey"
@@ -70,18 +69,6 @@ const GAME_CATALOG: GameCatalogEntry[] = [
     cover: "/minigames/checkers.svg",
     accent: "#34d399",
     accentSoft: "rgba(52, 211, 153, 0.18)",
-  },
-  {
-    id: "oddParts",
-    title: "Odd Parts",
-    emoji: "⚙️",
-    category: "Puzzle · Repair Under Pressure",
-    controls: "Click a part · Rotate with ← → · Place in its socket",
-    blurb:
-      "A repair game for machines that should not have been assembled. Match every strange part to its socket before the unstable core overloads.",
-    cover: "/minigames/odd-parts.svg",
-    accent: "#fbbf24",
-    accentSoft: "rgba(251, 191, 36, 0.18)",
   },
   {
     id: "wand",

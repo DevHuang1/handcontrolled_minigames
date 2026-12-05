@@ -99,7 +99,6 @@ const GAME_LABELS: Record<PlayableGameId, string> = {
   chess3d: "3D Hand Chess",
   chess2d: "2D Chess",
   checkers: "Checkers",
-  oddParts: "Odd Parts",
   wand: "Wand Duel",
   pong: "Ping Pong",
   airHockey: "Air Hockey",
@@ -135,14 +134,6 @@ const CheckersPage = dynamicWithRetry(
   () => (
     <div className="grid flex-1 place-items-center p-6 text-sm text-text-muted">
       Loading Checkers…
-    </div>
-  ),
-);
-const OddPartsPage = dynamicWithRetry(
-  () => import("@/components/minigames/OddPartsPage"),
-  () => (
-    <div className="grid flex-1 place-items-center p-6 text-sm text-text-muted">
-      Loading Odd Parts…
     </div>
   ),
 );
@@ -1665,10 +1656,6 @@ export default function ChessPage() {
               initialInviteCode={multiplayerInviteCode}
               onInviteCodeConsumed={() => setMultiplayerInviteCode(null)}
             />
-          </div>
-        ) : activeGame === "oddParts" ? (
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            <OddPartsPage onExit={() => setActiveGame(null)} />
           </div>
         ) : activeGame === "wand" ? (
           <div className="min-h-0 flex-1 overflow-y-auto">
