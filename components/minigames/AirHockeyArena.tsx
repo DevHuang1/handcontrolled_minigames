@@ -217,6 +217,7 @@ export default function AirHockeyArena({
     onStream: online?.onStream,
     marginX: 0.12,
     marginY: 0.12,
+    pointerLeadMs: 46,
   });
 
   useEffect(() => {

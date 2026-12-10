@@ -3,6 +3,7 @@ import {
   classifyGeometryGesture,
   classifyHandGesture,
   createGestureSmoother,
+  fingerExtensionScores,
   mapCameraToNdc,
   type LandmarkPoint,
 } from "./handGesture";
@@ -76,6 +77,27 @@ describe("classifyGeometryGesture", () => {
     expect(classifyGeometryGesture(palm).gesture).toBe("palm");
     expect(classifyGeometryGesture(fist).gesture).toBe("fist");
     expect(classifyGeometryGesture(point).gesture).toBe("point");
+  });
+
+  it("scores extended fingers near 1 and curled fingers near 0", () => {
+    const palm = makeHand({
+      extended: { index: true, middle: true, ring: true, pinky: true },
+    });
+    const fist = makeHand({
+      extended: { index: false, middle: false, ring: false, pinky: false },
+    });
+    const palmScores = fingerExtensionScores(palm);
+    const fistScores = fingerExtensionScores(fist);
+    for (const key of ["index", "middle", "ring", "pinky"] as const) {
+      expect(palmScores[key]).toBeGreaterThan(0.8);
+      expect(fistScores[key]).toBeLessThan(0.35);
+    }
+    expect(fingerExtensionScores(undefined)).toEqual({
+      index: 0,
+      middle: 0,
+      ring: 0,
+      pinky: 0,
+    });
   });
 
   it("stays rotation-invariant when pointing sideways or downward", () => {
@@ -155,5 +177,20 @@ describe("createGestureSmoother", () => {
     expect(smoother.update("none", 0, 66)).toBe("point");
     expect(smoother.update("point", 0.8, 99)).toBe("point");
     expect(smoother.update("none", 0, 350)).toBe("none");
+  });
+
+  it("enters immediately on a single confident frame", () => {
+    const smoother = createGestureSmoother();
+    expect(smoother.update("point", 0.95, 0)).toBe("point");
+  });
+
+  it("recency decay stops stale weak frames from accumulating into entry", () => {
+    const smoother = createGestureSmoother();
+    expect(smoother.update("point", 0.6, 0)).toBe("none");
+    // 180ms later the first frame has faded to ~22% weight, so the pair
+    // (which would have summed to 1.2 under uniform weighting) stays out.
+    expect(smoother.update("point", 0.6, 180)).toBe("none");
+    expect(smoother.update("point", 0.6, 213)).toBe("none");
+    expect(smoother.update("point", 0.6, 246)).toBe("point");
   });
 });

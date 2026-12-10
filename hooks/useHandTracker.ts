@@ -51,6 +51,9 @@ export type HandTrackerFrame = {
   /** Smoothed screen-space cursor velocity in NDC units/second. */
   velocityX: number;
   velocityY: number;
+  /** Predicted fingertip velocity in NDC units/second (wand drawing/swipes). */
+  tipVelocityX: number;
+  tipVelocityY: number;
   /** Approximate inference + render latency in milliseconds. */
   latencyMs: number;
   handCount: number;
@@ -185,6 +188,7 @@ export function useHandTracker({
   onStream,
   marginX = 0.14,
   marginY = 0.14,
+  pointerLeadMs = 34,
 }: {
   videoRef: RefObject<HTMLVideoElement | null>;
   enabled?: boolean;
@@ -198,6 +202,8 @@ export function useHandTracker({
    */
   marginX?: number;
   marginY?: number;
+  /** Palm prediction lead in ms. Sports call sites raise it for snappier paddles. */
+  pointerLeadMs?: number;
 }) {
   const onStreamRef = useRef(onStream);
   useEffect(() => {
@@ -217,6 +223,8 @@ export function useHandTracker({
     quality: 0,
     velocityX: 0,
     velocityY: 0,
+    tipVelocityX: 0,
+    tipVelocityY: 0,
     latencyMs: 0,
     handCount: 0,
     landmarks: null,
@@ -257,7 +265,24 @@ export function useHandTracker({
     const palmFilterY = new OneEuroFilter(PALM_FILTER_OPTIONS);
     const tipFilterX = new OneEuroFilter(TIP_FILTER_OPTIONS);
     const tipFilterY = new OneEuroFilter(TIP_FILTER_OPTIONS);
-    const pointerPredictor: PointerPredictor = createPointerPredictor();
+    const pointerPredictor: PointerPredictor = createPointerPredictor({
+      leadMs: pointerLeadMs,
+      maxLead: 0.085,
+    });
+    const tipPredictor: PointerPredictor = createPointerPredictor({
+      leadMs: 26,
+      maxLead: 0.06,
+    });
+    let lastRawCenter: { x: number; y: number } | null = null;
+
+    function resetPositionFilters() {
+      palmFilterX.reset();
+      palmFilterY.reset();
+      tipFilterX.reset();
+      tipFilterY.reset();
+      pointerPredictor.reset();
+      tipPredictor.reset();
+    }
     const spanGuard = { value: 0, ready: false, rejects: 0 };
 
     function resetFilters() {
@@ -266,6 +291,8 @@ export function useHandTracker({
       tipFilterX.reset();
       tipFilterY.reset();
       pointerPredictor.reset();
+      tipPredictor.reset();
+      lastRawCenter = null;
       depthTracker.reset();
       spanGuard.ready = false;
       spanGuard.rejects = 0;
@@ -397,6 +424,8 @@ export function useHandTracker({
             quality: 0,
             velocityX: 0,
             velocityY: 0,
+            tipVelocityX: 0,
+            tipVelocityY: 0,
             latencyMs: 0,
             handCount: count,
             landmarks: null,
@@ -457,6 +486,16 @@ export function useHandTracker({
       const center = candidate.center;
       const indexTip = selectedHand[8] ?? center;
 
+      // A >0.32 frame-to-frame teleport (hand re-entering far away, tracker
+      // swap) should snap the position filters instead of gliding across.
+      if (
+        lastRawCenter &&
+        Math.hypot(center.x - lastRawCenter.x, center.y - lastRawCenter.y) > 0.32
+      ) {
+        resetPositionFilters();
+      }
+      lastRawCenter = { x: center.x, y: center.y };
+
       const smoothX = palmFilterX.filter(center.x, now);
       const smoothY = palmFilterY.filter(center.y, now);
       const smoothTipX = tipFilterX.filter(indexTip.x, now);
@@ -466,6 +505,7 @@ export function useHandTracker({
       const palmNdc = mapCameraToNdc(smoothX, smoothY, marginX, marginY);
       const tipNdc = mapCameraToNdc(smoothTipX, smoothTipY, marginX, marginY);
       const pointer = pointerPredictor.update(palmNdc.ndcX, palmNdc.ndcY, now);
+      const tipPointer = tipPredictor.update(tipNdc.ndcX, tipNdc.ndcY, now);
       const aspectRatio =
         video.videoWidth > 0 && video.videoHeight > 0
           ? video.videoWidth / video.videoHeight
@@ -522,8 +562,8 @@ export function useHandTracker({
         active: true,
         ndcX: pointer.x,
         ndcY: pointer.y,
-        tipNdcX: tipNdc.ndcX,
-        tipNdcY: tipNdc.ndcY,
+        tipNdcX: tipPointer.x,
+        tipNdcY: tipPointer.y,
         depth: depthSample.depth,
         depthVelocity: depthSample.depthVelocity,
         distanceMeters: depthSample.distanceMeters,
@@ -532,6 +572,8 @@ export function useHandTracker({
         quality,
         velocityX: pointer.vx,
         velocityY: pointer.vy,
+        tipVelocityX: tipPointer.vx,
+        tipVelocityY: tipPointer.vy,
         latencyMs: Math.round(inferenceMs + 1000 / 60),
         handCount: count,
         landmarks: selectedHand.map((pt) => ({ x: pt.x, y: pt.y })),
@@ -621,6 +663,8 @@ export function useHandTracker({
         quality: 0,
         velocityX: 0,
         velocityY: 0,
+        tipVelocityX: 0,
+        tipVelocityY: 0,
         latencyMs: 0,
         handCount: 0,
         landmarks: null,
@@ -631,7 +675,7 @@ export function useHandTracker({
       setGesture("none");
       setHandCount(0);
     };
-  }, [enabled, videoRef, marginX, marginY]);
+  }, [enabled, videoRef, marginX, marginY, pointerLeadMs]);
 
   return {
     frameRef,

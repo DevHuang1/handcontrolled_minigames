@@ -126,6 +126,7 @@ export default function CheckersArena({
     onStream: online?.onStream,
     marginX: 0.1,
     marginY: 0.1,
+    pointerLeadMs: 24,
   });
 
   const prevStateRef = useRef(state);

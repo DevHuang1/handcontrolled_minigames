@@ -409,6 +409,7 @@ export default function BadmintonArena({
     onStream: online?.onStream,
     marginX: 0.12,
     marginY: 0.08,
+    pointerLeadMs: 46,
   });
 
   useEffect(() => {

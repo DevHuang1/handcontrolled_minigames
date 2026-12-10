@@ -658,7 +658,7 @@ export default function WandArena({
         strokeMode === "hand" &&
         frame.active &&
         frame.gesture === "none" &&
-        now - lastHandDrawAt < 180;
+        now - lastHandDrawAt < 110;
       const drawing =
         (activelyPointing || continuingStroke) && strokeMode !== "pointer";
       const activelyDrawingAny = drawing || pointerDown;

@@ -294,6 +294,7 @@ export default function PingPongArena({
     enabled: true,
     onStream: online?.onStream,
     marginX: 0.12,
+    pointerLeadMs: 46,
   });
 
   useEffect(() => {

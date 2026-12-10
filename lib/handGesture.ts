@@ -118,7 +118,14 @@ type FingerState = {
   ratio: number;
   palmRatio: number;
   straightness: number;
+  /** Continuous extension score in [0, 1] blending reach, straightness, palm distance. */
+  score: number;
 };
+
+function smoothstep(edge0: number, edge1: number, value: number): number {
+  const t = Math.min(1, Math.max(0, (value - edge0) / Math.max(1e-6, edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
 
 function computePalmCenter3D(
   landmarks: ReadonlyArray<LandmarkPoint>,
@@ -171,7 +178,81 @@ function evaluateFinger(
     mcpToTip < palmSize * 0.44 ||
     (palmRatio < 1.02 && straightness < 0.22);
 
-  return { extended, curled, ratio, palmRatio, straightness };
+  const score = Math.min(
+    1,
+    Math.max(
+      0,
+      0.45 * smoothstep(1.02, 1.3, ratio) +
+        0.35 * smoothstep(0.05, 0.55, straightness) +
+        0.2 * smoothstep(0.85, 1.3, palmRatio),
+    ),
+  );
+
+  return { extended, curled, ratio, palmRatio, straightness, score };
+}
+
+export type FingerExtensionScores = {
+  index: number;
+  middle: number;
+  ring: number;
+  pinky: number;
+};
+
+function evaluateAllFingers(
+  pts: ReadonlyArray<LandmarkPoint>,
+  useZ: boolean,
+  aspectX: number,
+): { states: FingerState[]; palmSize: number } | null {
+  const palmSize = dist3D(pts[0], pts[9], useZ, aspectX);
+  if (palmSize < 1e-4) return null;
+  const palmCenter = computePalmCenter3D(pts);
+  const states = FINGERS.map((finger) =>
+    evaluateFinger(pts, palmCenter, finger, palmSize, useZ, aspectX),
+  );
+  return { states, palmSize };
+}
+
+function resolveLandmarkSet(
+  landmarks: ReadonlyArray<LandmarkPoint> | undefined,
+  options?: ClassifyOptions,
+): { pts: ReadonlyArray<LandmarkPoint>; useZ: boolean; aspectX: number } | null {
+  const hasWorld =
+    Boolean(options?.worldLandmarks) &&
+    (options?.worldLandmarks?.length ?? 0) >= 21;
+  const pts = hasWorld ? options!.worldLandmarks! : landmarks;
+  if (!pts || pts.length < 21) return null;
+  return {
+    pts,
+    useZ: hasWorld,
+    aspectX: hasWorld ? 1 : (options?.aspectRatio ?? 1),
+  };
+}
+
+/**
+ * Continuous per-finger extension scores in [0, 1] (0 = fully curled,
+ * 1 = fully extended). Borderline poses — a relaxed middle finger while
+ * pointing, a half-open pinky on a palm — land in between instead of
+ * collapsing to the binary extended/curled states.
+ */
+export function fingerExtensionScores(
+  landmarks: ReadonlyArray<LandmarkPoint> | undefined,
+  options?: ClassifyOptions,
+): FingerExtensionScores {
+  const resolved = resolveLandmarkSet(landmarks, options);
+  if (!resolved) return { index: 0, middle: 0, ring: 0, pinky: 0 };
+  const evaluated = evaluateAllFingers(
+    resolved.pts,
+    resolved.useZ,
+    resolved.aspectX,
+  );
+  if (!evaluated) return { index: 0, middle: 0, ring: 0, pinky: 0 };
+  const [index, middle, ring, pinky] = evaluated.states;
+  return {
+    index: index.score,
+    middle: middle.score,
+    ring: ring.score,
+    pinky: pinky.score,
+  };
 }
 
 /**
@@ -183,24 +264,50 @@ export function classifyGeometryGesture(
   landmarks: ReadonlyArray<LandmarkPoint> | undefined,
   options?: ClassifyOptions,
 ): { gesture: HandGesture; score: number } {
-  const hasWorld =
-    Boolean(options?.worldLandmarks) &&
-    (options?.worldLandmarks?.length ?? 0) >= 21;
-  const pts = hasWorld ? options!.worldLandmarks! : landmarks;
-  if (!pts || pts.length < 21) {
-    return { gesture: "none", score: 0 };
-  }
-
-  const useZ = hasWorld;
-  const aspectX = hasWorld ? 1 : (options?.aspectRatio ?? 1);
-  const palmSize = dist3D(pts[0], pts[9], useZ, aspectX);
-  if (palmSize < 1e-4) return { gesture: "none", score: 0 };
-
-  const palmCenter = computePalmCenter3D(pts);
-  const states = FINGERS.map((finger) =>
-    evaluateFinger(pts, palmCenter, finger, palmSize, useZ, aspectX),
+  const resolved = resolveLandmarkSet(landmarks, options);
+  if (!resolved) return { gesture: "none", score: 0 };
+  const evaluated = evaluateAllFingers(
+    resolved.pts,
+    resolved.useZ,
+    resolved.aspectX,
   );
+  if (!evaluated) return { gesture: "none", score: 0 };
+  const states = evaluated.states;
   const [index, middle, ring, pinky] = states;
+
+  // Continuous-score rules first: they accept borderline poses the binary
+  // states reject (relaxed supporting fingers while pointing, a half-open
+  // pinky on a palm, a fist whose fingers wrap at slightly uneven angles)
+  // and grade confidence by the margin instead of a flat 0.78/0.92.
+  const scores = states.map((state) => state.score);
+  const avgScore = scores.reduce((total, score) => total + score, 0) / 4;
+  const maxOtherScore = Math.max(middle.score, ring.score, pinky.score);
+  const avgOtherScore = (middle.score + ring.score + pinky.score) / 3;
+
+  if (
+    index.score >= 0.62 &&
+    index.score >= maxOtherScore + 0.18 &&
+    avgOtherScore <= 0.5
+  ) {
+    return {
+      gesture: "point",
+      score: Math.min(0.95, 0.6 + index.score * 0.35),
+    };
+  }
+  if (
+    avgScore >= 0.62 &&
+    index.score >= 0.55 &&
+    middle.score >= 0.55 &&
+    scores.filter((score) => score >= 0.6).length >= 3
+  ) {
+    return { gesture: "palm", score: Math.min(0.95, Math.max(0.62, avgScore)) };
+  }
+  if (avgScore <= 0.32 && Math.max(...scores) <= 0.5) {
+    return {
+      gesture: "fist",
+      score: Math.min(0.95, 0.62 + (0.32 - avgScore) * 1.1),
+    };
+  }
   const extendedCount = states.filter((s) => s.extended).length;
   const curledCount = states.filter((s) => s.curled).length;
 
@@ -337,11 +444,17 @@ export function createGestureSmoother(opts?: {
   enterWeight?: number;
   holdGraceMs?: number;
   switchDominance?: number;
+  /** Recency decay half-life-ish timescale; stale frames fade exponentially. */
+  decayMs?: number;
+  /** A single frame at/above this score enters immediately (from "none"). */
+  fastScore?: number;
 }) {
   const windowMs = opts?.windowMs ?? 210;
   const enterWeight = opts?.enterWeight ?? 1.15;
   const holdGraceMs = opts?.holdGraceMs ?? 180;
   const switchDominance = opts?.switchDominance ?? 1.2;
+  const decayMs = Math.max(20, opts?.decayMs ?? 120);
+  const fastScore = opts?.fastScore ?? 0.88;
 
   let current: HandGesture = "none";
   let lastMatchedAt = 0;
@@ -369,7 +482,10 @@ export function createGestureSmoother(opts?: {
       };
       for (const entry of history) {
         if (entry.gesture !== "none") {
-          totals[entry.gesture] += entry.score;
+          // Recency-weighted: a frame from 180ms ago counts for less than a
+          // third of a fresh one, so stale flicker cannot accumulate.
+          totals[entry.gesture] +=
+            entry.score * Math.exp(-(now - entry.at) / decayMs);
         }
       }
 
@@ -382,15 +498,28 @@ export function createGestureSmoother(opts?: {
         }
       }
 
-      if (bestGesture !== "none" && bestWeight >= enterWeight) {
-        if (
-          current === "none" ||
-          bestGesture === current ||
-          bestWeight >= totals[current] * switchDominance
-        ) {
-          current = bestGesture;
-          lastMatchedAt = now;
-          return current;
+      if (bestGesture !== "none") {
+        const latest = history[history.length - 1];
+        const fastEnter =
+          current === "none" &&
+          latest !== undefined &&
+          latest.gesture === bestGesture &&
+          latest.score >= fastScore;
+        // Sustaining the current gesture needs far less evidence than
+        // entering a new one (hysteresis without the sticky lag).
+        const threshold =
+          bestGesture === current ? enterWeight * 0.5 : enterWeight;
+        if (bestWeight >= threshold || fastEnter) {
+          if (
+            current === "none" ||
+            bestGesture === current ||
+            fastEnter ||
+            bestWeight >= totals[current] * switchDominance
+          ) {
+            current = bestGesture;
+            lastMatchedAt = now;
+            return current;
+          }
         }
       }
 
