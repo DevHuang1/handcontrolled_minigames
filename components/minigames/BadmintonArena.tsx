@@ -469,7 +469,7 @@ export default function BadmintonArena({
       lowPower: quality.lowPower,
     });
 
-    scene.add(new THREE.AmbientLight(0xdbeafe, 0.52));
+    scene.add(new THREE.AmbientLight(0xdbeafe, 0.24));
     const key = new THREE.DirectionalLight(0xfff5e4, 2.5);
     key.position.set(5, 12, 6);
     key.castShadow = true;

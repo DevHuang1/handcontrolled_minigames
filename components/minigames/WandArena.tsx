@@ -299,7 +299,7 @@ export default function WandArena({
     const sanctum = createWandSanctum(scene);
     const vfx = createWandVfx(scene);
 
-    scene.add(new THREE.AmbientLight(0x9fb4ff, 0.5));
+    scene.add(new THREE.AmbientLight(0x9fb4ff, 0.22));
     const key = new THREE.DirectionalLight(0xe0ebff, 2.45);
     key.position.set(5, 11, 7);
     key.castShadow = true;

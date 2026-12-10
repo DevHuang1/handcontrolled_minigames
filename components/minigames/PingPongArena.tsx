@@ -355,7 +355,7 @@ export default function PingPongArena({
       lowPower: quality.lowPower,
     });
 
-    scene.add(new THREE.AmbientLight(0xdbeafe, 0.5));
+    scene.add(new THREE.AmbientLight(0xdbeafe, 0.22));
     const key = new THREE.DirectionalLight(0xfff3dc, 2.5);
     key.position.set(4, 11, 6);
     key.castShadow = true;

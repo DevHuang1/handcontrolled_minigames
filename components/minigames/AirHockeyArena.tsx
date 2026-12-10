@@ -29,6 +29,7 @@ import {
   createSurfaceGrainTexture,
 } from "@/lib/arenaEnvironment3D";
 import { createHuman, createRobot, smoothLathe } from "@/lib/avatarModels3D";
+import { createSpriteBurstPool } from "@/lib/arenaVfx3D";
 import { createAvatarPresence } from "@/lib/avatarPresence3D";
 import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
 import {
@@ -264,7 +265,7 @@ export default function AirHockeyArena({
     });
     const floorTex = createStudioFloorTexture("#081020", "#1e3a5f");
 
-    scene.add(new THREE.AmbientLight(0xdbeafe, 0.45));
+    scene.add(new THREE.AmbientLight(0xdbeafe, 0.2));
     const key = new THREE.DirectionalLight(0xfff4e0, 2.3);
     key.position.set(4, 9, 6);
     key.castShadow = true;
@@ -445,6 +446,13 @@ export default function AirHockeyArena({
     puck.castShadow = true;
     scene.add(puck);
 
+    const burstFx = createSpriteBurstPool(scene, {
+      capacity: 72,
+      lowPower: quality.lowPower,
+    });
+    const burstOrigin = new THREE.Vector3();
+    let puckTrailAt = 0;
+
     const localPos: AirMallet = { x: 0, z: localSign * 1.4 };
     let remotePos: AirMallet = { x: 0, z: -localSign * 1.4 };
     let previousLocal = { ...localPos };
@@ -475,6 +483,13 @@ export default function AirHockeyArena({
     function pointTo(color: AirColor) {
       if (phase === "over") return;
       phase = "over";
+      burstOrigin.set(puckState.x, tableY + 0.18, puckState.z);
+      burstFx.burst(burstOrigin, color === "w" ? 0x22d3ee : 0xf43f5e, {
+        count: 26,
+        speed: 3.2,
+        life: 0.8,
+        size: 0.5,
+      });
       puck.visible = false;
       onPointRef.current(color);
     }
@@ -526,6 +541,13 @@ export default function AirHockeyArena({
           puckState.vz *= scale;
         }
         playAirHockeyHit(clamp(postSpeed / maxSpeed, 0.12, 1));
+        burstOrigin.set(puckState.x, tableY + 0.12, puckState.z);
+        burstFx.burst(burstOrigin, 0x7dd3fc, {
+          count: 5 + Math.round(clamp(postSpeed / maxSpeed, 0.12, 1) * 7),
+          speed: 1.4 + postSpeed * 0.12,
+          life: 0.4,
+          size: 0.3,
+        });
       }
     }
 
@@ -559,12 +581,30 @@ export default function AirHockeyArena({
         puckState.x = sideLimit;
         const impact = Math.abs(puckState.vx) / 10;
         puckState.vx = -Math.abs(puckState.vx) * 0.93;
-        if (impact > 0.05) playAirHockeyWall(clamp(impact, 0.1, 1));
+        if (impact > 0.05) {
+          playAirHockeyWall(clamp(impact, 0.1, 1));
+          burstOrigin.set(puckState.x, tableY + 0.1, puckState.z);
+          burstFx.burst(burstOrigin, 0x93c5fd, {
+            count: 5,
+            speed: 1.2,
+            life: 0.32,
+            size: 0.26,
+          });
+        }
       } else if (puckState.x < -sideLimit) {
         puckState.x = -sideLimit;
         const impact = Math.abs(puckState.vx) / 10;
         puckState.vx = Math.abs(puckState.vx) * 0.93;
-        if (impact > 0.05) playAirHockeyWall(clamp(impact, 0.1, 1));
+        if (impact > 0.05) {
+          playAirHockeyWall(clamp(impact, 0.1, 1));
+          burstOrigin.set(puckState.x, tableY + 0.1, puckState.z);
+          burstFx.burst(burstOrigin, 0x93c5fd, {
+            count: 5,
+            speed: 1.2,
+            life: 0.32,
+            size: 0.26,
+          });
+        }
       }
 
       const backLimit = AIR_TABLE_HALF_LENGTH - AIR_PUCK_RADIUS;
@@ -577,7 +617,16 @@ export default function AirHockeyArena({
         puckState.z = Math.sign(puckState.z) * backLimit;
         const impact = Math.abs(puckState.vz) / 10;
         puckState.vz = -puckState.vz * 0.93;
-        if (impact > 0.05) playAirHockeyWall(clamp(impact, 0.1, 1));
+        if (impact > 0.05) {
+          playAirHockeyWall(clamp(impact, 0.1, 1));
+          burstOrigin.set(puckState.x, tableY + 0.1, puckState.z);
+          burstFx.burst(burstOrigin, 0x93c5fd, {
+            count: 5,
+            speed: 1.2,
+            life: 0.32,
+            size: 0.26,
+          });
+        }
       }
 
       collideMallet(
@@ -772,6 +821,22 @@ export default function AirHockeyArena({
       oppArm.scale.set(1, Math.max(oppLen, 0.01), 1);
       if (oppLen > 0.001) oppArm.quaternion.setFromUnitVectors(oppArmUp, oppArmDir.normalize());
 
+      // Puck speed trail + impact glow pool
+      const puckSpeed = Math.hypot(puckState.vx, puckState.vz);
+      if (puckSpeed > 2.2 && phase !== "over" && now - puckTrailAt > 28) {
+        puckTrailAt = now;
+        burstOrigin.set(puckState.x, tableY + 0.09, puckState.z);
+        burstFx.burst(burstOrigin, puckSpeed > 7 ? 0xf9a8d4 : 0x7dd3fc, {
+          count: 1,
+          speed: 0.25,
+          life: 0.34,
+          size: 0.3,
+          gravity: 0.1,
+          spreadY: 0.1,
+        });
+      }
+      burstFx.update(dt);
+
       // Subtle puck tracking: lean the broadcast camera toward the puck so
       // fast rallies feel alive, while the framing headroom from the rig
       // keeps both goals in view.
@@ -841,6 +906,7 @@ export default function AirHockeyArena({
       cancelAnimationFrame(animationFrame);
       observer.disconnect();
       arenaEnv.dispose();
+      burstFx.dispose();
       floorTex?.dispose();
       tableTex?.dispose();
       renderer.domElement.remove();

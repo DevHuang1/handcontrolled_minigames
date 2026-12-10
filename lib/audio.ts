@@ -82,11 +82,18 @@ function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
 }
 
+const noiseBufferCache = new Map<string, AudioBuffer>();
+
 function createNoiseBuffer(
   ctx: AudioContext,
   durationSec: number,
   decayPower = 0.25,
 ): AudioBuffer {
+  // Cache by duration/decay/sample-rate: rally sounds fire dozens of times a
+  // minute and re-allocating a fresh buffer per hit caused needless GC churn.
+  const key = `${Math.round(durationSec * 1000)}:${decayPower}:${ctx.sampleRate}`;
+  const cached = noiseBufferCache.get(key);
+  if (cached) return cached;
   const size = Math.max(1, Math.floor(ctx.sampleRate * durationSec));
   const buffer = ctx.createBuffer(1, size, ctx.sampleRate);
   const data = buffer.getChannelData(0);
@@ -94,7 +101,17 @@ function createNoiseBuffer(
     const env = decayPower > 0 ? Math.exp(-i / (size * decayPower)) : 1;
     data[i] = (Math.random() * 2 - 1) * env;
   }
+  if (noiseBufferCache.size >= 32) {
+    const oldest = noiseBufferCache.keys().next().value;
+    if (oldest) noiseBufferCache.delete(oldest);
+  }
+  noiseBufferCache.set(key, buffer);
   return buffer;
+}
+
+/** Per-hit pitch humanization so repeated impacts never sound identical. */
+function vary(freq: number, amount = 0.055): number {
+  return freq * (1 + (Math.random() * 2 - 1) * amount);
 }
 
 function playTone(
@@ -646,19 +663,27 @@ export function playAirHockeyHit(intensity = 0.7) {
   if (!eng) return;
   const power = clamp(intensity, 0.2, 1);
   try {
-    // Crisp acrylic mallet-on-puck clack
+    // Crisp acrylic mallet-on-puck clack over a low body thump
     playTone(eng.ctx, eng.out, {
       type: "triangle",
-      freqStart: 920 + power * 420,
+      freqStart: vary(920 + power * 420),
       freqEnd: 240,
       gain: 0.24 + power * 0.22,
       duration: 0.065,
       attack: 0.001,
     });
+    playTone(eng.ctx, eng.out, {
+      type: "sine",
+      freqStart: vary(190, 0.08),
+      freqEnd: 58,
+      gain: 0.16 * power,
+      duration: 0.07,
+      attack: 0.001,
+    });
     playFilteredNoise(eng.ctx, eng.out, {
       duration: 0.045,
       filterType: "bandpass",
-      freqStart: 2200 + power * 1000,
+      freqStart: vary(2200 + power * 1000),
       Q: 2.8,
       gain: 0.22 + power * 0.18,
       decayPower: 0.18,
@@ -676,7 +701,7 @@ export function playAirHockeyWall(intensity = 0.5) {
   try {
     playTone(eng.ctx, eng.out, {
       type: "sine",
-      freqStart: 620 + power * 220,
+      freqStart: vary(620 + power * 220),
       freqEnd: 190,
       gain: 0.16 + power * 0.16,
       duration: 0.055,
@@ -685,7 +710,7 @@ export function playAirHockeyWall(intensity = 0.5) {
     playFilteredNoise(eng.ctx, eng.out, {
       duration: 0.035,
       filterType: "highpass",
-      freqStart: 1500,
+      freqStart: vary(1500),
       Q: 1.4,
       gain: 0.14 * power,
       decayPower: 0.18,
@@ -781,7 +806,7 @@ export function playPingPongPaddle(intensity = 0.7) {
     // Hollow ping-pong rubber/wood "tok"
     playTone(eng.ctx, eng.out, {
       type: "sine",
-      freqStart: 560 + power * 260,
+      freqStart: vary(560 + power * 260),
       freqEnd: 340,
       gain: 0.26 + power * 0.18,
       duration: 0.055,
@@ -789,7 +814,7 @@ export function playPingPongPaddle(intensity = 0.7) {
     });
     playTone(eng.ctx, eng.out, {
       type: "triangle",
-      freqStart: 1350 + power * 450,
+      freqStart: vary(1350 + power * 450),
       freqEnd: 780,
       gain: 0.14 + power * 0.1,
       duration: 0.032,
@@ -806,14 +831,22 @@ export function playPingPongBounce(intensity = 0.6) {
   if (!eng) return;
   const power = clamp(intensity, 0.2, 1);
   try {
-    // Higher crisp table bounce "ping"
+    // Higher crisp table bounce "ping" with a short felt tick underneath
     playTone(eng.ctx, eng.out, {
       type: "sine",
-      freqStart: 1120 + power * 360,
+      freqStart: vary(1120 + power * 360),
       freqEnd: 820,
       gain: 0.22 + power * 0.12,
       duration: 0.042,
       attack: 0.001,
+    });
+    playFilteredNoise(eng.ctx, eng.out, {
+      duration: 0.02,
+      filterType: "bandpass",
+      freqStart: vary(2600),
+      Q: 2.0,
+      gain: 0.1 * power,
+      decayPower: 0.2,
     });
   } catch {
     // Ignore audio errors
@@ -888,11 +921,11 @@ export function playBadmintonHit(isSmash = false) {
   const eng = getAudioEngine();
   if (!eng) return;
   try {
-    // Taut racket string snap + cork pop
+    // Taut racket string snap + cork pop over a low shuttle thump
     playFilteredNoise(eng.ctx, eng.out, {
       duration: isSmash ? 0.095 : 0.065,
       filterType: "bandpass",
-      freqStart: isSmash ? 2400 : 1700,
+      freqStart: vary(isSmash ? 2400 : 1700),
       freqEnd: 750,
       Q: isSmash ? 2.4 : 1.8,
       gain: isSmash ? 0.42 : 0.28,
@@ -900,10 +933,18 @@ export function playBadmintonHit(isSmash = false) {
     });
     playTone(eng.ctx, eng.out, {
       type: "triangle",
-      freqStart: isSmash ? 680 : 520,
+      freqStart: vary(isSmash ? 680 : 520),
       freqEnd: isSmash ? 180 : 210,
       gain: isSmash ? 0.34 : 0.22,
       duration: isSmash ? 0.09 : 0.065,
+      attack: 0.001,
+    });
+    playTone(eng.ctx, eng.out, {
+      type: "sine",
+      freqStart: vary(isSmash ? 170 : 150, 0.08),
+      freqEnd: 60,
+      gain: isSmash ? 0.26 : 0.12,
+      duration: 0.08,
       attack: 0.001,
     });
   } catch {
@@ -930,8 +971,8 @@ export function playCheckersGrab() {
   try {
     playTone(eng.ctx, eng.out, {
       type: "sine",
-      freqStart: 420,
-      freqEnd: 620,
+      freqStart: vary(420),
+      freqEnd: vary(620),
       gain: 0.15,
       duration: 0.05,
     });
@@ -953,16 +994,25 @@ export function playCheckersCapture(captureCount = 1) {
       const delay = i * 0.095;
       playTone(eng.ctx, eng.out, {
         type: "triangle",
-        freqStart: 460 + i * 70,
+        freqStart: vary(460 + i * 70),
         freqEnd: 130,
         gain: 0.36,
         duration: 0.09,
         delay,
       });
+      playTone(eng.ctx, eng.out, {
+        type: "sine",
+        freqStart: vary(135, 0.08),
+        freqEnd: 52,
+        gain: 0.3,
+        duration: 0.08,
+        delay,
+        attack: 0.001,
+      });
       playFilteredNoise(eng.ctx, eng.out, {
         duration: 0.045,
         filterType: "bandpass",
-        freqStart: 1500 + i * 200,
+        freqStart: vary(1500 + i * 200),
         Q: 2.0,
         gain: 0.28,
         delay,

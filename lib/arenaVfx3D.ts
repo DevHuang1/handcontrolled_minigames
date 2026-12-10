@@ -501,3 +501,156 @@ export function createArenaVfx(
     dispose,
   };
 }
+
+export type SpriteBurstPool = {
+  root: THREE.Group;
+  burst: (
+    origin: THREE.Vector3,
+    colorHex: number,
+    options?: {
+      count?: number;
+      speed?: number;
+      life?: number;
+      size?: number;
+      gravity?: number;
+      spreadY?: number;
+    },
+  ) => void;
+  update: (dt: number) => void;
+  dispose: () => void;
+};
+
+type BurstParticle = {
+  sprite: THREE.Sprite;
+  mat: THREE.SpriteMaterial;
+  active: boolean;
+  life: number;
+  maxLife: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  gravity: number;
+  baseScale: number;
+};
+
+/**
+ * Pooled additive glow-sprite bursts for lightweight arenas (Air Hockey puck
+ * trail/impacts/goals, Checkers captures/crowns). One shared glow texture,
+ * round-robin reuse, zero allocation during play.
+ */
+export function createSpriteBurstPool(
+  scene: THREE.Scene,
+  options?: { capacity?: number; lowPower?: boolean },
+): SpriteBurstPool {
+  const capacity = options?.lowPower
+    ? 28
+    : Math.max(8, options?.capacity ?? 56);
+  const root = new THREE.Group();
+  root.name = "sprite-burst-pool";
+  scene.add(root);
+
+  const glowTexture = createGlowSpriteTexture(64);
+  const particles: BurstParticle[] = [];
+  for (let i = 0; i < capacity; i += 1) {
+    const mat = new THREE.SpriteMaterial({
+      map: glowTexture ?? undefined,
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const sprite = new THREE.Sprite(mat);
+    sprite.visible = false;
+    root.add(sprite);
+    particles.push({
+      sprite,
+      mat,
+      active: false,
+      life: 0,
+      maxLife: 1,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      gravity: 0,
+      baseScale: 0.3,
+    });
+  }
+  let cursor = 0;
+
+  function burst(
+    origin: THREE.Vector3,
+    colorHex: number,
+    burstOptions?: {
+      count?: number;
+      speed?: number;
+      life?: number;
+      size?: number;
+      gravity?: number;
+      spreadY?: number;
+    },
+  ) {
+    const count = Math.max(
+      1,
+      Math.min(burstOptions?.count ?? 10, particles.length),
+    );
+    const speed = burstOptions?.speed ?? 1.6;
+    const life = Math.max(0.05, burstOptions?.life ?? 0.45);
+    const size = burstOptions?.size ?? 0.32;
+    const gravity = burstOptions?.gravity ?? 1.2;
+    const spreadY = burstOptions?.spreadY ?? 0.55;
+    for (let i = 0; i < count; i += 1) {
+      const particle = particles[cursor];
+      cursor = (cursor + 1) % particles.length;
+      const angle = Math.random() * Math.PI * 2;
+      const radial = speed * (0.25 + Math.random() * 0.75);
+      particle.active = true;
+      particle.life = 0;
+      particle.maxLife = life * (0.7 + Math.random() * 0.6);
+      particle.vx = Math.cos(angle) * radial;
+      particle.vz = Math.sin(angle) * radial;
+      particle.vy = (Math.random() * 2 - 1 + spreadY) * speed * 0.55;
+      particle.gravity = gravity;
+      particle.baseScale = size * (0.6 + Math.random() * 0.8);
+      particle.mat.color.setHex(colorHex);
+      particle.mat.opacity = 0.9;
+      particle.sprite.position.copy(origin);
+      particle.sprite.scale.setScalar(particle.baseScale);
+      particle.sprite.visible = true;
+    }
+  }
+
+  function update(dt: number) {
+    const step = Math.min(0.05, Math.max(0, dt));
+    for (const particle of particles) {
+      if (!particle.active) continue;
+      particle.life += step;
+      if (particle.life >= particle.maxLife) {
+        particle.active = false;
+        particle.sprite.visible = false;
+        particle.mat.opacity = 0;
+        continue;
+      }
+      particle.vy -= particle.gravity * step;
+      const drag = Math.exp(-1.6 * step);
+      particle.vx *= drag;
+      particle.vz *= drag;
+      particle.sprite.position.x += particle.vx * step;
+      particle.sprite.position.y += particle.vy * step;
+      particle.sprite.position.z += particle.vz * step;
+      const t = particle.life / particle.maxLife;
+      particle.mat.opacity = 0.9 * (1 - t);
+      particle.sprite.scale.setScalar(
+        particle.baseScale * (1.25 - 0.55 * t),
+      );
+    }
+  }
+
+  function dispose() {
+    scene.remove(root);
+    for (const particle of particles) particle.mat.dispose();
+    glowTexture?.dispose();
+  }
+
+  return { root, burst, update, dispose };
+}

@@ -34,6 +34,7 @@ import {
 import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
 import { createArenaCameraRig } from "@/lib/arenaCamera3D";
 import { smoothLathe } from "@/lib/avatarModels3D";
+import { createSpriteBurstPool } from "@/lib/arenaVfx3D";
 import {
   countPieces,
   findMoveForDrop,
@@ -217,7 +218,7 @@ export default function CheckersArena({
     const darkWoodTex = createWoodGrainTexture("#6b482f", "#3c2414", 1);
     const frameWoodTex = createWoodGrainTexture("#2f2118", "#160e0a", 2);
 
-    scene.add(new THREE.AmbientLight(0xbfd4ff, 0.4));
+    scene.add(new THREE.AmbientLight(0xbfd4ff, 0.18));
     const key = new THREE.DirectionalLight(0xfff1d6, 2.3);
     key.position.set(5, 12, 6);
     key.castShadow = true;
@@ -342,6 +343,11 @@ export default function CheckersArena({
 
     const pieces = new THREE.Group();
     scene.add(pieces);
+    const burstFx = createSpriteBurstPool(scene, {
+      capacity: 64,
+      lowPower: quality.lowPower,
+    });
+    const burstOrigin = new THREE.Vector3();
     const hintGroup = new THREE.Group();
     scene.add(hintGroup);
     const hintGeo = new THREE.RingGeometry(0.38, 0.44, 32);
@@ -388,6 +394,7 @@ export default function CheckersArena({
       if (lastState === null && current.board.every((row) => row.every((cell) => !cell))) {
         return;
       }
+      const previousState = lastState;
       lastState = current;
       for (const child of [...pieces.children]) {
         pieces.remove(child);
@@ -427,6 +434,32 @@ export default function CheckersArena({
           const pos = squarePos({ r, c });
           group.position.set(pos.x, 0.11, pos.z);
           pieces.add(group);
+
+          const prevPiece = previousState?.board[r][c] ?? null;
+          if (piece.king && !prevPiece?.king) {
+            burstOrigin.set(pos.x, 0.3, pos.z);
+            burstFx.burst(burstOrigin, 0xfbbf24, {
+              count: 18,
+              speed: 1.7,
+              life: 0.7,
+              size: 0.36,
+            });
+          } else if (prevPiece && prevPiece.color !== piece.color) {
+            burstOrigin.set(pos.x, 0.26, pos.z);
+            burstFx.burst(burstOrigin, 0xf59e0b, {
+              count: 14,
+              speed: 1.9,
+              life: 0.55,
+              size: 0.34,
+            });
+          } else if (!prevPiece) {
+            burstOrigin.set(pos.x, 0.2, pos.z);
+            burstFx.burst(
+              burstOrigin,
+              piece.color === "w" ? 0xe2e8f0 : 0x7d8aa0,
+              { count: 5, speed: 0.8, life: 0.35, size: 0.22 },
+            );
+          }
         }
       }
       rebuildHints();
@@ -718,6 +751,7 @@ export default function CheckersArena({
         }
       }
 
+      burstFx.update(dt);
       renderer.render(scene, camera);
     }
 
@@ -756,6 +790,7 @@ export default function CheckersArena({
       cancelAnimationFrame(animationFrame);
       observer.disconnect();
       arenaEnv.dispose();
+      burstFx.dispose();
       floorTex?.dispose();
       lightWoodTex?.dispose();
       darkWoodTex?.dispose();

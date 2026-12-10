@@ -19,6 +19,9 @@ type PresetPalette = {
   fogFar: number;
   accentHex: number;
   secondaryHex: number;
+  sunHex: number;
+  skyHex: number;
+  groundHex: number;
   pillarHex: number;
   ringRadius: number;
   pillarCount: number;
@@ -38,6 +41,9 @@ const PRESET_PALETTES: Record<ArenaEnvPreset, PresetPalette> = {
     fogFar: 62,
     accentHex: 0x22d3ee,
     secondaryHex: 0xf59e0b,
+    sunHex: 0xffe3b3,
+    skyHex: 0x8fb4ff,
+    groundHex: 0x2a1f16,
     pillarHex: 0x161b28,
     ringRadius: 12.6,
     pillarCount: 8,
@@ -55,6 +61,9 @@ const PRESET_PALETTES: Record<ArenaEnvPreset, PresetPalette> = {
     fogFar: 44,
     accentHex: 0xf59e0b,
     secondaryHex: 0x38bdf8,
+    sunHex: 0xffd9a0,
+    skyHex: 0x9db8e8,
+    groundHex: 0x33241a,
     pillarHex: 0x1a1c26,
     ringRadius: 11.4,
     pillarCount: 8,
@@ -72,6 +81,9 @@ const PRESET_PALETTES: Record<ArenaEnvPreset, PresetPalette> = {
     fogFar: 42,
     accentHex: 0xa855f7,
     secondaryHex: 0x38bdf8,
+    sunHex: 0xbfa8ff,
+    skyHex: 0x7c6fd0,
+    groundHex: 0x241a3a,
     pillarHex: 0x17122a,
     ringRadius: 11.2,
     pillarCount: 8,
@@ -89,6 +101,9 @@ const PRESET_PALETTES: Record<ArenaEnvPreset, PresetPalette> = {
     fogFar: 46,
     accentHex: 0x22d3ee,
     secondaryHex: 0xf97316,
+    sunHex: 0xfff1d6,
+    skyHex: 0x8fc3e8,
+    groundHex: 0x1c2a30,
     pillarHex: 0x111c2b,
     ringRadius: 12.8,
     pillarCount: 8,
@@ -106,6 +121,9 @@ const PRESET_PALETTES: Record<ArenaEnvPreset, PresetPalette> = {
     fogFar: 44,
     accentHex: 0x38bdf8,
     secondaryHex: 0xf43f5e,
+    sunHex: 0xffe8c4,
+    skyHex: 0x8fb8e8,
+    groundHex: 0x1e2432,
     pillarHex: 0x101a2e,
     ringRadius: 12.4,
     pillarCount: 8,
@@ -123,6 +141,9 @@ const PRESET_PALETTES: Record<ArenaEnvPreset, PresetPalette> = {
     fogFar: 50,
     accentHex: 0x34d399,
     secondaryHex: 0x38bdf8,
+    sunHex: 0xfff0d0,
+    skyHex: 0x9fd4c8,
+    groundHex: 0x22301f,
     pillarHex: 0x12202c,
     ringRadius: 14.0,
     pillarCount: 8,
@@ -383,6 +404,15 @@ export function createArenaEnvironment(
       scene.background = new THREE.Color(palette.fogHex);
     }
     scene.fog = new THREE.Fog(palette.fogHex, palette.fogNear, palette.fogFar);
+
+    // Natural light model: cool sky dome above, warm ground bounce below,
+    // plus a soft shadowless sun bounce opposite the key light. Per-arena
+    // flat AmbientLights are turned down so this gradient does the work.
+    const skyLight = new THREE.HemisphereLight(palette.skyHex, palette.groundHex, 0.55);
+    group.add(skyLight);
+    const sunBounce = new THREE.DirectionalLight(palette.sunHex, 0.5);
+    sunBounce.position.set(-6, 3.5, -7);
+    group.add(sunBounce);
 
     if (options?.renderer) {
       options.renderer.toneMapping = THREE.ACESFilmicToneMapping;
