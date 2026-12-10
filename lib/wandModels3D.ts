@@ -642,8 +642,8 @@ export function createWandSanctum(scene: THREE.Scene): WandSanctumHandle {
   const daisTopMat = new THREE.MeshStandardMaterial({
     color: floorTex ? 0xffffff : 0x1a1432,
     ...(floorTex ? { map: floorTex } : {}),
-    roughness: 0.58,
-    metalness: 0.28,
+    roughness: 0.45,
+    metalness: 0.35,
   });
   const goldMat = new THREE.MeshStandardMaterial({
     color: 0xd9a441,

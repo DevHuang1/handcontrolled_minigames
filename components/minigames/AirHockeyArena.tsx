@@ -10,6 +10,7 @@ import {
   ArenaControlHint,
   ArenaScoreBug,
   ArenaStatusChip,
+  ArenaVignette,
   ArenaWinnerOverlay,
 } from "@/components/minigames/MinigameHud";
 import OpponentCam from "@/components/OpponentCam";
@@ -25,8 +26,9 @@ import {
 import {
   createArenaEnvironment,
   createStudioFloorTexture,
+  createSurfaceGrainTexture,
 } from "@/lib/arenaEnvironment3D";
-import { createHuman, createRobot } from "@/lib/avatarModels3D";
+import { createHuman, createRobot, smoothLathe } from "@/lib/avatarModels3D";
 import { createAvatarPresence } from "@/lib/avatarPresence3D";
 import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
 import {
@@ -89,18 +91,57 @@ const clamp = (v: number, min: number, max: number) =>
 
 function makeMallet(color: number) {
   const group = new THREE.Group();
+  // Lathe-turned mallet: rolled base lip, sloped body, tapered neck and a
+  // domed knob with an accent ring — replacing two stacked cylinders.
   const body = new THREE.Mesh(
-    new THREE.CylinderGeometry(AIR_MALLET_RADIUS, AIR_MALLET_RADIUS * 0.96, 0.12, 32),
-    new THREE.MeshStandardMaterial({ color, roughness: 0.45, metalness: 0.15 }),
+    smoothLathe(
+      [
+        [0.0, -0.06],
+        [0.285, -0.06],
+        [0.318, -0.045],
+        [0.32, -0.01],
+        [0.305, 0.02],
+        [0.26, 0.045],
+        [0.17, 0.06],
+        [0.0, 0.06],
+      ],
+      44,
+      36,
+    ),
+    new THREE.MeshStandardMaterial({ color, roughness: 0.38, metalness: 0.2 }),
   );
   body.castShadow = true;
   const knob = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.1, 0.13, 0.16, 20),
-    new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.5 }),
+    smoothLathe(
+      [
+        [0.0, 0.05],
+        [0.12, 0.05],
+        [0.135, 0.09],
+        [0.115, 0.13],
+        [0.12, 0.17],
+        [0.095, 0.2],
+        [0.05, 0.218],
+        [0.0, 0.225],
+      ],
+      36,
+      36,
+    ),
+    new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.42, metalness: 0.25 }),
   );
-  knob.position.y = 0.14;
   knob.castShadow = true;
-  group.add(body, knob);
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(0.126, 0.013, 10, 36),
+    new THREE.MeshStandardMaterial({
+      color,
+      roughness: 0.3,
+      metalness: 0.35,
+      emissive: color,
+      emissiveIntensity: 0.35,
+    }),
+  );
+  ring.rotation.x = Math.PI / 2;
+  ring.position.y = 0.078;
+  group.add(body, knob, ring);
   return group;
 }
 
@@ -214,7 +255,7 @@ export default function AirHockeyArena({
     renderer.setPixelRatio(quality.pixelRatio);
     renderer.setSize(width, height);
     renderer.shadowMap.enabled = quality.shadows;
-    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     host.appendChild(renderer.domElement);
 
     const arenaEnv = createArenaEnvironment(scene, "airHockey", {
@@ -227,7 +268,7 @@ export default function AirHockeyArena({
     const key = new THREE.DirectionalLight(0xfff4e0, 2.3);
     key.position.set(4, 9, 6);
     key.castShadow = true;
-    key.shadow.mapSize.set(1024, 1024);
+    key.shadow.mapSize.set(quality.lowPower ? 1024 : 2048, quality.lowPower ? 1024 : 2048);
     key.shadow.camera.left = -7;
     key.shadow.camera.right = 7;
     key.shadow.camera.top = 7;
@@ -245,8 +286,8 @@ export default function AirHockeyArena({
       new THREE.MeshStandardMaterial({
         color: floorTex ? 0xffffff : 0x0b1220,
         ...(floorTex ? { map: floorTex } : {}),
-        roughness: 0.84,
-        metalness: 0.12,
+        roughness: 0.5,
+        metalness: 0.28,
       }),
     );
     floor.rotation.x = -Math.PI / 2;
@@ -255,16 +296,20 @@ export default function AirHockeyArena({
     scene.add(floor);
 
     const tableY = 0.72;
+    const tableTex = createSurfaceGrainTexture("#17324a", "#26507c", 2);
     const table = new THREE.Mesh(
       new THREE.BoxGeometry(
         AIR_TABLE_HALF_WIDTH * 2 + 0.16,
         0.14,
         AIR_TABLE_HALF_LENGTH * 2 + 0.16,
       ),
-      new THREE.MeshStandardMaterial({
-        color: 0x17324a,
-        roughness: 0.48,
-        metalness: 0.1,
+      new THREE.MeshPhysicalMaterial({
+        color: tableTex ? 0xffffff : 0x17324a,
+        ...(tableTex ? { map: tableTex } : {}),
+        roughness: 0.3,
+        metalness: 0.12,
+        clearcoat: 0.7,
+        clearcoatRoughness: 0.22,
       }),
     );
     table.position.y = tableY - 0.07;
@@ -375,7 +420,19 @@ export default function AirHockeyArena({
     const oppHandLocal = new THREE.Vector3();
 
     const puck = new THREE.Mesh(
-      new THREE.CylinderGeometry(AIR_PUCK_RADIUS, AIR_PUCK_RADIUS, 0.06, 28),
+      smoothLathe(
+        [
+          [0.0, -0.03],
+          [0.15, -0.03],
+          [0.178, -0.018],
+          [0.18, 0.0],
+          [0.178, 0.018],
+          [0.15, 0.03],
+          [0.0, 0.03],
+        ],
+        36,
+        24,
+      ),
       new THREE.MeshStandardMaterial({
         color: 0x111827,
         roughness: 0.3,
@@ -785,6 +842,7 @@ export default function AirHockeyArena({
       observer.disconnect();
       arenaEnv.dispose();
       floorTex?.dispose();
+      tableTex?.dispose();
       renderer.domElement.remove();
       renderer.dispose();
       renderer.forceContextLoss();
@@ -810,6 +868,7 @@ export default function AirHockeyArena({
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#060a12] text-zinc-100 light:bg-[#e9e1d1] light:text-stone-900">
       <div ref={containerRef} className="absolute inset-0" />
+      <ArenaVignette />
       <div className="absolute left-4 top-4 z-20 flex flex-wrap items-center gap-2">
         <Button variant="outline" onClick={onExit}>← All Games</Button>
         <Badge variant="info">Air Hockey · 3D hand arena</Badge>

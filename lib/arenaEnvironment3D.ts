@@ -60,7 +60,7 @@ const PRESET_PALETTES: Record<ArenaEnvPreset, PresetPalette> = {
     pillarCount: 8,
     pillarHeight: 8.4,
     ceilingHeight: 7.4,
-    envIntensity: 0.58,
+    envIntensity: 0.85,
     moteCount: 44,
   },
   wand: {
@@ -77,7 +77,7 @@ const PRESET_PALETTES: Record<ArenaEnvPreset, PresetPalette> = {
     pillarCount: 8,
     pillarHeight: 9.2,
     ceilingHeight: 8.0,
-    envIntensity: 0.52,
+    envIntensity: 0.78,
     moteCount: 72,
   },
   pong: {
@@ -94,7 +94,7 @@ const PRESET_PALETTES: Record<ArenaEnvPreset, PresetPalette> = {
     pillarCount: 8,
     pillarHeight: 8.4,
     ceilingHeight: 7.4,
-    envIntensity: 0.62,
+    envIntensity: 0.9,
     moteCount: 42,
   },
   airHockey: {
@@ -111,7 +111,7 @@ const PRESET_PALETTES: Record<ArenaEnvPreset, PresetPalette> = {
     pillarCount: 8,
     pillarHeight: 8.2,
     ceilingHeight: 7.2,
-    envIntensity: 0.64,
+    envIntensity: 0.95,
     moteCount: 48,
   },
   badminton: {
@@ -128,7 +128,7 @@ const PRESET_PALETTES: Record<ArenaEnvPreset, PresetPalette> = {
     pillarCount: 8,
     pillarHeight: 9.8,
     ceilingHeight: 8.8,
-    envIntensity: 0.62,
+    envIntensity: 0.9,
     moteCount: 48,
   },
 };
@@ -139,17 +139,51 @@ function createRadialBackdropTexture(
   outer: string,
 ): THREE.CanvasTexture | null {
   if (typeof document === "undefined") return null;
+  const size = 1024;
   const canvas = document.createElement("canvas");
-  canvas.width = 512;
-  canvas.height = 512;
+  canvas.width = size;
+  canvas.height = size;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
-  const grad = ctx.createRadialGradient(256, 175, 36, 256, 256, 360);
+  const grad = ctx.createRadialGradient(
+    size / 2,
+    size * 0.34,
+    size * 0.04,
+    size / 2,
+    size / 2,
+    size * 0.72,
+  );
   grad.addColorStop(0, inner);
-  grad.addColorStop(0.52, mid);
+  grad.addColorStop(0.28, mid);
+  grad.addColorStop(0.62, outer);
   grad.addColorStop(1, outer);
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 512, 512);
+  ctx.fillRect(0, 0, size, size);
+
+  // Faint concentric studio rings give the backdrop parallax depth.
+  ctx.strokeStyle = "rgba(255,255,255,0.045)";
+  ctx.lineWidth = 1.5;
+  for (let r = size * 0.14; r < size * 0.62; r += size * 0.09) {
+    ctx.beginPath();
+    ctx.arc(size / 2, size * 0.4, r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Deterministic speckle so flat gradients never band on large screens.
+  let seed = 22222;
+  const nextRandom = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  ctx.fillStyle = "rgba(255,255,255,0.05)";
+  for (let i = 0; i < 2600; i += 1) {
+    ctx.fillRect(nextRandom() * size, nextRandom() * size, 1.4, 1.4);
+  }
+  ctx.fillStyle = "rgba(0,0,0,0.09)";
+  for (let i = 0; i < 1800; i += 1) {
+    ctx.fillRect(nextRandom() * size, nextRandom() * size, 1.6, 1.6);
+  }
+
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
@@ -235,6 +269,73 @@ export function createStudioFloorTexture(
   return tex;
 }
 
+/**
+ * Fine-grain playfield surface texture (matte composite with deterministic
+ * speckle and soft blotches) that breaks up flat table/court colors under
+ * grazing light. Browser-only; returns null in Node/SSR/Vitest.
+ */
+export function createSurfaceGrainTexture(
+  baseHex: string,
+  speckleHex: string,
+  repeat = 2,
+): THREE.CanvasTexture | null {
+  if (typeof document === "undefined") return null;
+  const size = 512;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+
+  ctx.fillStyle = baseHex;
+  ctx.fillRect(0, 0, size, size);
+
+  let seed = 987654321;
+  const nextRandom = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  // Large soft tonal blotches.
+  for (let i = 0; i < 26; i += 1) {
+    const x = nextRandom() * size;
+    const y = nextRandom() * size;
+    const r = 30 + nextRandom() * 90;
+    const grad = ctx.createRadialGradient(x, y, 0, x, y, r);
+    grad.addColorStop(
+      0,
+      nextRandom() > 0.5 ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.06)",
+    );
+    grad.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Fine speckle grain.
+  ctx.globalAlpha = 0.16;
+  ctx.fillStyle = speckleHex;
+  for (let i = 0; i < 5200; i += 1) {
+    ctx.fillRect(nextRandom() * size, nextRandom() * size, 1.3, 1.3);
+  }
+  ctx.globalAlpha = 0.1;
+  ctx.fillStyle = "#000000";
+  for (let i = 0; i < 3200; i += 1) {
+    ctx.fillRect(nextRandom() * size, nextRandom() * size, 1.3, 1.3);
+  }
+  ctx.globalAlpha = 1;
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeat, repeat);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export type ArenaEnvironmentHandle = {
   group: THREE.Group;
   update: (deltaSeconds: number, nowSec: number) => void;
@@ -285,7 +386,7 @@ export function createArenaEnvironment(
 
     if (options?.renderer) {
       options.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      options.renderer.toneMappingExposure = 1.08;
+      options.renderer.toneMappingExposure = 1.14;
       try {
         const pmrem = new THREE.PMREMGenerator(options.renderer);
         const envScene = new RoomEnvironment();
@@ -315,7 +416,7 @@ export function createArenaEnvironment(
   const accentGlowMat = new THREE.MeshBasicMaterial({
     color: palette.accentHex,
     transparent: true,
-    opacity: 0.42,
+    opacity: 0.55,
   });
   const secondaryGlowMat = new THREE.MeshBasicMaterial({
     color: palette.secondaryHex,
@@ -442,11 +543,11 @@ export function createArenaEnvironment(
     ownedGeos.push(moteGeo);
 
     const moteMat = new THREE.PointsMaterial({
-      size: preset === "wand" ? 0.18 : 0.14,
+      size: preset === "wand" ? 0.2 : 0.16,
       sizeAttenuation: true,
       vertexColors: true,
       transparent: true,
-      opacity: preset === "wand" ? 0.62 : 0.42,
+      opacity: preset === "wand" ? 0.7 : 0.52,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       ...(glowTex ? { map: glowTex } : {}),
@@ -461,7 +562,7 @@ export function createArenaEnvironment(
   function update(deltaSeconds: number, nowSec: number) {
     upperHalo.rotation.z += deltaSeconds * 0.04;
     floorHalo.rotation.z -= deltaSeconds * 0.03;
-    accentGlowMat.opacity = 0.36 + Math.sin(nowSec * 1.4) * 0.08;
+    accentGlowMat.opacity = 0.44 + Math.sin(nowSec * 1.4) * 0.08;
 
     if (
       motePoints &&

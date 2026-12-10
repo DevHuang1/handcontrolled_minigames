@@ -10,6 +10,7 @@ import {
   ArenaControlHint,
   ArenaScoreBug,
   ArenaStatusChip,
+  ArenaVignette,
   ArenaWinnerOverlay,
 } from "@/components/minigames/MinigameHud";
 import OpponentCam from "@/components/OpponentCam";
@@ -25,8 +26,9 @@ import {
 import {
   createArenaEnvironment,
   createStudioFloorTexture,
+  createSurfaceGrainTexture,
 } from "@/lib/arenaEnvironment3D";
-import { createHuman, createRobot } from "@/lib/avatarModels3D";
+import { createHuman, createRobot, smoothLathe } from "@/lib/avatarModels3D";
 import { createAvatarPresence } from "@/lib/avatarPresence3D";
 import {
   createNetMeshTexture,
@@ -130,7 +132,20 @@ function paddleMesh(primaryRubberHex: number, accentHex: number) {
   bladeGroup.scale.set(1.06, 1.24, 1);
 
   const woodCore = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.28, 0.28, 0.022, 36),
+    // Rounded-edge blade profile instead of a sharp-edged cylinder disc.
+    smoothLathe(
+      [
+        [0.0, -0.011],
+        [0.22, -0.011],
+        [0.272, -0.007],
+        [0.282, 0.0],
+        [0.272, 0.007],
+        [0.22, 0.011],
+        [0.0, 0.011],
+      ],
+      48,
+      24,
+    ),
     woodCoreMat,
   );
   woodCore.rotation.x = Math.PI / 2;
@@ -344,7 +359,7 @@ export default function PingPongArena({
     const key = new THREE.DirectionalLight(0xfff3dc, 2.5);
     key.position.set(4, 11, 6);
     key.castShadow = true;
-    key.shadow.mapSize.set(1024, 1024);
+    key.shadow.mapSize.set(quality.lowPower ? 1024 : 2048, quality.lowPower ? 1024 : 2048);
     key.shadow.camera.left = -7;
     key.shadow.camera.right = 7;
     key.shadow.camera.top = 7;
@@ -362,8 +377,8 @@ export default function PingPongArena({
       new THREE.MeshStandardMaterial({
         color: floorTex ? 0xffffff : 0x0b1220,
         ...(floorTex ? { map: floorTex } : {}),
-        roughness: 0.82,
-        metalness: 0.12,
+        roughness: 0.5,
+        metalness: 0.28,
       }),
     );
     floor.rotation.x = -Math.PI / 2;
@@ -372,14 +387,18 @@ export default function PingPongArena({
     scene.add(floor);
 
     // Championship table top + thick metallic apron + LED underglow strip
+    const tableTex = createSurfaceGrainTexture("#0f4c5c", "#1d6f86", 2);
     const tableW = PONG_TABLE_HALF_WIDTH * 2 + 0.14;
     const tableL = PONG_TABLE_HALF_LENGTH * 2 + 0.14;
     const table = new THREE.Mesh(
       new THREE.BoxGeometry(tableW, 0.1, tableL),
-      new THREE.MeshStandardMaterial({
-        color: 0x0f4c5c,
-        roughness: 0.42,
-        metalness: 0.1,
+      new THREE.MeshPhysicalMaterial({
+        color: tableTex ? 0xffffff : 0x0f4c5c,
+        ...(tableTex ? { map: tableTex } : {}),
+        roughness: 0.3,
+        metalness: 0.12,
+        clearcoat: 0.65,
+        clearcoatRoughness: 0.25,
       }),
     );
     table.position.y = PONG_TABLE_Y - 0.05;
@@ -1115,6 +1134,7 @@ export default function PingPongArena({
       vfx.dispose();
       arenaEnv.dispose();
       floorTex?.dispose();
+      tableTex?.dispose();
       netTex?.dispose();
       renderer.domElement.remove();
       renderer.dispose();
@@ -1146,6 +1166,7 @@ export default function PingPongArena({
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#070b12] text-zinc-100 light:bg-[#e9e1d1] light:text-stone-900">
       <div ref={containerRef} className="absolute inset-0" />
+      <ArenaVignette />
 
       <div className="absolute left-4 top-4 z-20 flex flex-wrap items-center gap-2">
         <Button variant="outline" onClick={onExit}>

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import SoundToggleButton from "@/components/SoundToggleButton";
@@ -10,6 +11,7 @@ import {
   ArenaControlHint,
   ArenaScoreBug,
   ArenaStatusChip,
+  ArenaVignette,
   ArenaWinnerOverlay,
 } from "@/components/minigames/MinigameHud";
 import OpponentCam from "@/components/OpponentCam";
@@ -31,6 +33,7 @@ import {
 } from "@/lib/arenaEnvironment3D";
 import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
 import { createArenaCameraRig } from "@/lib/arenaCamera3D";
+import { smoothLathe } from "@/lib/avatarModels3D";
 import {
   countPieces,
   findMoveForDrop,
@@ -202,7 +205,7 @@ export default function CheckersArena({
     renderer.setPixelRatio(quality.pixelRatio);
     renderer.setSize(width, height);
     renderer.shadowMap.enabled = quality.shadows;
-    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(renderer.domElement);
 
     const arenaEnv = createArenaEnvironment(scene, "checkers", {
@@ -218,7 +221,7 @@ export default function CheckersArena({
     const key = new THREE.DirectionalLight(0xfff1d6, 2.3);
     key.position.set(5, 12, 6);
     key.castShadow = true;
-    key.shadow.mapSize.set(1024, 1024);
+    key.shadow.mapSize.set(quality.lowPower ? 1024 : 2048, quality.lowPower ? 1024 : 2048);
     key.shadow.camera.left = -8;
     key.shadow.camera.right = 8;
     key.shadow.camera.top = 8;
@@ -236,8 +239,8 @@ export default function CheckersArena({
       new THREE.MeshStandardMaterial({
         color: floorTex ? 0xffffff : 0x0b1220,
         ...(floorTex ? { map: floorTex } : {}),
-        roughness: 0.86,
-        metalness: 0.1,
+        roughness: 0.5,
+        metalness: 0.28,
       }),
     );
     floor.rotation.x = -Math.PI / 2;
@@ -277,7 +280,7 @@ export default function CheckersArena({
       clearcoat: 0.22,
       clearcoatRoughness: 0.38,
     });
-    const tileGeo = new THREE.BoxGeometry(SQUARE, 0.1, SQUARE);
+    const tileGeo = new RoundedBoxGeometry(SQUARE - 0.04, 0.1, SQUARE - 0.04, 2, 0.028);
     for (let r = 0; r < 8; r += 1) {
       for (let c = 0; c < 8; c += 1) {
         const tile = new THREE.Mesh(
@@ -294,9 +297,29 @@ export default function CheckersArena({
       }
     }
 
-    const pieceGeo = new THREE.CylinderGeometry(0.34, 0.36, 0.17, 28);
-    const crownGeo = new THREE.TorusGeometry(0.21, 0.035, 10, 28);
-    const pipGeo = new THREE.SphereGeometry(0.07, 12, 10);
+    // Lathe-turned draughts piece: flared base, collar groove, domed top —
+    // the same profile language as the chess set, replacing the old disc.
+    const pieceGeo = smoothLathe(
+      [
+        [0.0, -0.085],
+        [0.28, -0.085],
+        [0.345, -0.07],
+        [0.36, -0.045],
+        [0.355, -0.02],
+        [0.325, 0.0],
+        [0.34, 0.018],
+        [0.315, 0.038],
+        [0.26, 0.055],
+        [0.19, 0.07],
+        [0.1, 0.08],
+        [0.0, 0.085],
+      ],
+      40,
+      48,
+    );
+    const crownGeo = new THREE.TorusGeometry(0.17, 0.028, 10, 28);
+    const crownPointGeo = new THREE.SphereGeometry(0.034, 10, 8);
+    const pipGeo = new THREE.SphereGeometry(0.06, 12, 10);
     const whiteMat = new THREE.MeshPhysicalMaterial({
       color: 0xf1f5f9,
       roughness: 0.36,
@@ -384,10 +407,21 @@ export default function CheckersArena({
           if (piece.king) {
             const crown = new THREE.Mesh(crownGeo, goldMat);
             crown.rotation.x = Math.PI / 2;
-            crown.position.y = 0.105;
+            crown.position.y = 0.088;
             group.add(crown);
+            for (let i = 0; i < 6; i += 1) {
+              const angle = (i / 6) * Math.PI * 2;
+              const point = new THREE.Mesh(crownPointGeo, goldMat);
+              point.position.set(
+                Math.cos(angle) * 0.17,
+                0.128,
+                Math.sin(angle) * 0.17,
+              );
+              group.add(point);
+            }
             const pip = new THREE.Mesh(pipGeo, goldMat);
-            pip.position.y = 0.13;
+            pip.scale.set(1, 0.55, 1);
+            pip.position.y = 0.095;
             group.add(pip);
           }
           const pos = squarePos({ r, c });
@@ -775,6 +809,7 @@ export default function CheckersArena({
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#070b12] text-zinc-100 light:bg-[#e9e1d1] light:text-stone-900">
       <div ref={containerRef} className="absolute inset-0" />
+      <ArenaVignette />
 
       <div className="absolute left-4 top-4 z-20 flex flex-wrap items-center gap-2">
         <Button variant="outline" onClick={onExit}>

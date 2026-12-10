@@ -197,8 +197,9 @@ function roundedBox(
 /**
  * Generates a C2-smooth LatheGeometry by interpolating control points `[radius, y]`
  * through a SplineCurve. Points should run from bottom (low y) to top (high y).
+ * Exported for reuse by the other arenas' lathe-turned props (pieces, mallets).
  */
-function smoothLathe(
+export function smoothLathe(
   controlPoints: [number, number][],
   radialSegments = 40,
   curveSamples = 36,

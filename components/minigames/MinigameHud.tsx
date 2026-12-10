@@ -187,6 +187,24 @@ export function ArenaWinnerOverlay({
   );
 }
 
+/**
+ * Cinematic edge vignette + top/bottom scrims over the 3D view. Pure CSS,
+ * sits below every HUD element (z-20) and above the WebGL canvas, giving the
+ * arenas the same photographic depth as the racing screens at zero GPU cost.
+ */
+export function ArenaVignette() {
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 z-[5]"
+      style={{
+        background:
+          "radial-gradient(ellipse 78% 68% at 50% 46%, transparent 58%, rgba(1,4,10,0.42) 100%), linear-gradient(to bottom, rgba(2,6,12,0.22), transparent 18%, transparent 84%, rgba(2,6,12,0.26))",
+      }}
+    />
+  );
+}
+
 /** Bottom-left control hint panel with a live status line. */
 export function ArenaControlHint({
   eyebrow,

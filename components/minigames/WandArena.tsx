@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import HandCamPreview from "@/components/HandCamPreview";
-import { ArenaWinnerOverlay } from "@/components/minigames/MinigameHud";
+import { ArenaVignette, ArenaWinnerOverlay } from "@/components/minigames/MinigameHud";
 import OpponentCam from "@/components/OpponentCam";
 import SoundToggleButton from "@/components/SoundToggleButton";
 import { Badge } from "@/components/ui/badge";
@@ -303,7 +303,7 @@ export default function WandArena({
     const key = new THREE.DirectionalLight(0xe0ebff, 2.45);
     key.position.set(5, 11, 7);
     key.castShadow = true;
-    key.shadow.mapSize.set(1024, 1024);
+    key.shadow.mapSize.set(quality.lowPower ? 1024 : 2048, quality.lowPower ? 1024 : 2048);
     key.shadow.camera.left = -9;
     key.shadow.camera.right = 9;
     key.shadow.camera.top = 9;
@@ -1030,6 +1030,7 @@ export default function WandArena({
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#05040c] text-zinc-100 light:bg-[#efe7d7] light:text-stone-900">
       <div ref={containerRef} className="absolute inset-0" />
+      <ArenaVignette />
       <canvas
         ref={drawingCanvasRef}
         className="absolute inset-0 z-10 h-full w-full touch-none"

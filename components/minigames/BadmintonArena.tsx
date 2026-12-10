@@ -10,6 +10,7 @@ import {
   ArenaControlHint,
   ArenaScoreBug,
   ArenaStatusChip,
+  ArenaVignette,
   ArenaWinnerOverlay,
 } from "@/components/minigames/MinigameHud";
 import OpponentCam from "@/components/OpponentCam";
@@ -21,8 +22,11 @@ import {
   playGameLoseSound,
   playGameWinSound,
 } from "@/lib/audio";
-import { createArenaEnvironment } from "@/lib/arenaEnvironment3D";
-import { createHuman, createRobot } from "@/lib/avatarModels3D";
+import {
+  createArenaEnvironment,
+  createSurfaceGrainTexture,
+} from "@/lib/arenaEnvironment3D";
+import { createHuman, createRobot, smoothLathe } from "@/lib/avatarModels3D";
 import {
   createNetMeshTexture,
   createRacketArenaVfx,
@@ -33,6 +37,7 @@ import {
   clamp as arenaClamp,
   createArenaCameraRig,
   createDampedValue,
+  dampFactor,
 } from "@/lib/arenaCamera3D";
 import {
   BAD_COURT_HALF_LENGTH,
@@ -226,7 +231,25 @@ function makeShuttlecock() {
     emissiveIntensity: 0.18,
     roughness: 0.35,
   });
-  const cork = new THREE.Mesh(new THREE.SphereGeometry(0.068, 16, 12), corkMat);
+  // Lathe-turned cork: domed nose toward local -Z (the flight direction),
+  // flat back where the feather stems bind in.
+  const cork = new THREE.Mesh(
+    smoothLathe(
+      [
+        [0.0, -0.055],
+        [0.055, -0.055],
+        [0.066, -0.03],
+        [0.068, 0.005],
+        [0.06, 0.04],
+        [0.04, 0.062],
+        [0.0, 0.075],
+      ],
+      28,
+      28,
+    ),
+    corkMat,
+  );
+  cork.rotation.x = -Math.PI / 2;
   cork.castShadow = true;
 
   const collar = new THREE.Mesh(
@@ -450,7 +473,7 @@ export default function BadmintonArena({
     const key = new THREE.DirectionalLight(0xfff5e4, 2.5);
     key.position.set(5, 12, 6);
     key.castShadow = true;
-    key.shadow.mapSize.set(1024, 1024);
+    key.shadow.mapSize.set(quality.lowPower ? 1024 : 2048, quality.lowPower ? 1024 : 2048);
     key.shadow.camera.left = -8;
     key.shadow.camera.right = 8;
     key.shadow.camera.top = 8;
@@ -472,24 +495,28 @@ export default function BadmintonArena({
       ),
       new THREE.MeshStandardMaterial({
         color: 0x0b1623,
-        roughness: 0.72,
-        metalness: 0.14,
+        roughness: 0.5,
+        metalness: 0.25,
       }),
     );
     surround.position.y = -0.09;
     surround.receiveShadow = true;
     scene.add(surround);
 
+    const courtTex = createSurfaceGrainTexture("#0f766e", "#17a394", 3);
     const court = new THREE.Mesh(
       new THREE.BoxGeometry(
         BAD_COURT_HALF_WIDTH * 2 + 0.55,
         0.1,
         BAD_COURT_HALF_LENGTH * 2 + 0.75,
       ),
-      new THREE.MeshStandardMaterial({
-        color: 0x0f766e,
-        roughness: 0.42,
-        metalness: 0.08,
+      new THREE.MeshPhysicalMaterial({
+        color: courtTex ? 0xffffff : 0x0f766e,
+        ...(courtTex ? { map: courtTex } : {}),
+        roughness: 0.38,
+        metalness: 0.1,
+        clearcoat: 0.35,
+        clearcoatRoughness: 0.4,
       }),
     );
     court.position.y = -0.05;
@@ -604,6 +631,28 @@ export default function BadmintonArena({
     const shuttle = makeShuttlecock();
     shuttle.visible = false;
     scene.add(shuttle);
+    // Feather skirt sits at local +Z, so orienting +Z opposite the velocity
+    // keeps the cork nose leading the flight at all times.
+    const shuttleVelDir = new THREE.Vector3();
+    const shuttleTargetQuat = new THREE.Quaternion();
+    const shuttleZAxis = new THREE.Vector3(0, 0, 1);
+    function orientShuttleToVelocity(dt: number) {
+      const speed = Math.hypot(
+        currentShuttle.vx,
+        currentShuttle.vy,
+        currentShuttle.vz,
+      );
+      if (speed < 0.4 || !shuttle.visible) return;
+      shuttleVelDir
+        .set(
+          currentShuttle.vx / speed,
+          currentShuttle.vy / speed,
+          currentShuttle.vz / speed,
+        )
+        .negate();
+      shuttleTargetQuat.setFromUnitVectors(shuttleZAxis, shuttleVelDir);
+      shuttle.quaternion.slerp(shuttleTargetQuat, dampFactor(14, dt));
+    }
 
     const shuttleShadow = new THREE.Mesh(
       new THREE.CircleGeometry(0.13, 20),
@@ -1197,6 +1246,7 @@ export default function BadmintonArena({
       opponentRacket.rotation.x = oppSwingAngle;
       opponentRacket.rotation.z = clamp(remoteVel.x * 0.05 * localSign, -0.28, 0.28);
       if (phase === "over") shuttle.visible = false;
+      orientShuttleToVelocity(dt);
 
       // Subtle dynamic camera tracking + smash impact shake. Follow/look
       // values are smoothed separately so per-frame shake never pollutes
@@ -1295,6 +1345,7 @@ export default function BadmintonArena({
       observer.disconnect();
       vfx.dispose();
       arenaEnv.dispose();
+      courtTex?.dispose();
       netTex?.dispose();
       renderer.domElement.remove();
       renderer.dispose();
@@ -1323,6 +1374,7 @@ export default function BadmintonArena({
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#050b14] text-zinc-100 light:bg-[#e9e1d1] light:text-stone-900">
       <div ref={containerRef} className="absolute inset-0" />
+      <ArenaVignette />
       <div className="absolute left-4 top-4 z-20 flex flex-wrap items-center gap-2">
         <Button variant="outline" onClick={onExit}>← All Games</Button>
         <Badge variant="info">Badminton · 3D Pro Arena</Badge>
