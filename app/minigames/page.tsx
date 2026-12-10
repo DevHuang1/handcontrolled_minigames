@@ -59,8 +59,8 @@ const GAMES: GameEntry[] = [
     accent: "#22d3ee",
     accentSoft: "rgba(34, 211, 238, 0.18)",
     description:
-      "Ten laps around expanded high-speed circuits. Split screen gives each player a phone steering wheel, or race a friend across two devices with host-authoritative physics.",
-    features: ["Two QR wheels", "Split-screen 3D", "Online races"],
+      "Expanded circuits plus one-way NFS sprint maps — Cornerstone, Chicago and London — with nitro pickups and boost. Split screen gives each player a phone steering wheel, or race a friend across two devices with host-authoritative physics.",
+    features: ["Nitro boost", "NFS sprint maps", "1–6 players"],
   },
   {
     id: "checkers",
@@ -116,7 +116,7 @@ const GAMES: GameEntry[] = [
     accentSoft: "rgba(244, 114, 182, 0.18)",
     description:
       "Guard your goal and strike the puck with a hand mallet. The 3D table reacts to every hit, bounce and save.",
-    features: ["2D hand mallet", "Goal physics", "AI practice"],
+    features: ["3D hand mallet", "Goal physics", "AI practice"],
   },
   {
     id: "badminton",

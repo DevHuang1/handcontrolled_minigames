@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import MultiplayerLobby from "@/components/MultiplayerLobby";
 import BadmintonArena from "@/components/minigames/BadmintonArena";
+import MinigameConsoleFrame, {
+  HowToPlay,
+  MinigameModeTile,
+} from "@/components/minigames/MinigameConsoleFrame";
 import { storedMultiplayerName, useMultiplayer } from "@/hooks/useMultiplayer";
 import {
   BAD_RACKET_MAX_X,
@@ -294,49 +295,58 @@ export default function BadmintonPage({
   }
 
   return (
-    <div className="min-h-full sentio-bg px-4 py-8 text-zinc-100 sm:px-8 light:text-foreground">
-      <div className="mx-auto max-w-2xl">
-        <Button variant="outline" size="sm" onClick={onExit}>
-          ← All Games
-        </Button>
-        <Card className="sentio-card mt-4 rounded-2xl border-zinc-700/50 light:border-stone-300">
-          <CardContent className="p-6">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h1 className="font-mono text-2xl font-bold text-amber-400 light:text-amber-800">
-                  🏸 Badminton
-                </h1>
-                <p className="mt-1 text-sm text-zinc-300 light:text-stone-700">
-                  Move your hand in X and height to meet the shuttle, and push
-                  forward to smash. Clear the net, first to {BAD_WIN_SCORE}.
-                </p>
-              </div>
-              <Badge variant="accent" className="font-mono text-[10px]">
-                3D hand game
-              </Badge>
-            </div>
+    <>
+      <MinigameConsoleFrame
+        eyebrow="Arcade sports · 1–2 players"
+        title="Badminton"
+        subtitle={`Move your hand in X and height to meet the shuttle, push forward to smash, and clear the net. First to ${BAD_WIN_SCORE} wins.`}
+        accent="#5eead4"
+        cover="/minigames/badminton.svg"
+        brandLabel="Badminton Arena"
+        statusLabel="3D hand game"
+        onBack={onExit}
+        backLabel="All games"
+      >
+        <div className="mx-auto w-full max-w-4xl space-y-5">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <MinigameModeTile
+              meta="Solo · vs AI"
+              title="Practice vs AI"
+              description="Learn the lift-and-clear rhythm against the practice opponent."
+              accent="#5eead4"
+              primary
+              onClick={startPractice}
+            />
+            <MinigameModeTile
+              meta="Room code"
+              title="Play online"
+              description="Host-authoritative rally: White simulates the shuttle, Black sends racket X/Y."
+              accent="#5eead4"
+              onClick={startOnline}
+            />
+          </div>
 
-            <div className="mt-6 grid gap-3 sm:grid-cols-2">
-              <Button variant="accent" onClick={startPractice}>
-                Practice vs AI
-              </Button>
-              <Button variant="outline" onClick={startOnline}>
-                Play online
-              </Button>
-            </div>
+          <HowToPlay
+            accent="#5eead4"
+            steps={[
+              {
+                title: "Meet the shuttle early",
+                body: "Move in X and height to get under the shuttle before it drops.",
+              },
+              {
+                title: "Push forward to smash",
+                body: "Push toward the net — or click / press Space — for a smash. Right-click / Shift plays a drop shot.",
+              },
+              {
+                title: "Clear the net, land it in",
+                body: "Gravity and drag make every lift matter. Land it in the far court to score. First to seven wins.",
+              },
+            ]}
+          />
 
-            <p className="mt-4 text-xs leading-relaxed text-zinc-400 light:text-stone-600">
-              Online matches are host-authoritative: White simulates the shuttle
-              and streams snapshots; Black sends racket X/Y and interpolates.
-              Rooms, reconnect and face cameras are shared with the other
-              arenas.
-            </p>
-          </CardContent>
-        </Card>
-        <p className="mt-3 font-mono text-xs text-zinc-400 light:text-stone-600">
-          {status}
-        </p>
-      </div>
+          <p className="font-mono text-xs text-white/40">{status}</p>
+        </div>
+      </MinigameConsoleFrame>
 
       <MultiplayerLobby
         open={lobbyOpen}
@@ -353,6 +363,6 @@ export default function BadmintonPage({
         onLeave={closeLobby}
         onClose={closeLobby}
       />
-    </div>
+    </>
   );
 }

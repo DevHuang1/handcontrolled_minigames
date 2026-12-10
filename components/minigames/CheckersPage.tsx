@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import MultiplayerLobby from "@/components/MultiplayerLobby";
 import CheckersArena from "@/components/minigames/CheckersArena";
+import MinigameConsoleFrame, {
+  HowToPlay,
+  MinigameModeTile,
+} from "@/components/minigames/MinigameConsoleFrame";
 import { storedMultiplayerName, useMultiplayer } from "@/hooks/useMultiplayer";
 import {
   applyMove,
@@ -381,52 +382,65 @@ export default function CheckersPage({
   }
 
   return (
-    <div className="min-h-full sentio-bg px-4 py-8 text-zinc-100 sm:px-8 light:text-foreground">
-      <div className="mx-auto max-w-2xl">
-        <Button variant="outline" size="sm" onClick={onExit}>
-          ← All Games
-        </Button>
-        <Card className="sentio-card mt-4 rounded-2xl border-zinc-700/50 light:border-stone-300">
-          <CardContent className="p-6">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h1 className="font-mono text-2xl font-bold text-amber-400 light:text-amber-800">
-                  ⚫ Checkers
-                </h1>
-                <p className="mt-1 text-sm text-zinc-300 light:text-stone-700">
-                  Grab with a fist, drop with an open palm. Captures are
-                  mandatory; kings can move backwards.
-                </p>
-              </div>
-              <Badge variant="accent" className="font-mono text-[10px]">
-                3D hand game
-              </Badge>
-            </div>
+    <>
+      <MinigameConsoleFrame
+        eyebrow="Classic strategy · 2 players"
+        title="Checkers"
+        subtitle="Grab with a fist, drop with an open palm. Captures are mandatory, chains are forced, and kings can move backwards."
+        accent="#34d399"
+        cover="/minigames/checkers.svg"
+        brandLabel="Checkers Arena"
+        statusLabel="3D hand game"
+        onBack={onExit}
+        backLabel="All games"
+      >
+        <div className="mx-auto w-full max-w-4xl space-y-5">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <MinigameModeTile
+              meta="Solo · vs AI"
+              title="Practice vs AI"
+              description="Play the alpha-beta Checkers AI and learn the capture chains."
+              accent="#34d399"
+              primary
+              onClick={startPractice}
+            />
+            <MinigameModeTile
+              meta="Pass & play"
+              title="Play local"
+              description="Two players, one screen. Take turns on the same 3D board."
+              accent="#34d399"
+              onClick={startLocal}
+            />
+            <MinigameModeTile
+              meta="Room code"
+              title="Play online"
+              description="White hosts the authoritative board; Black sends moves for confirmation."
+              accent="#34d399"
+              onClick={startOnline}
+            />
+          </div>
 
-            <div className="mt-6 grid gap-3 sm:grid-cols-3">
-              <Button variant="accent" onClick={startPractice}>
-                Practice vs AI
-              </Button>
-              <Button variant="outline" onClick={startLocal}>
-                Play local
-              </Button>
-              <Button variant="outline" onClick={startOnline}>
-                Play online
-              </Button>
-            </div>
+          <HowToPlay
+            accent="#34d399"
+            steps={[
+              {
+                title: "Aim with an open palm",
+                body: "Hover your hand over a piece to highlight it. Clicking works too.",
+              },
+              {
+                title: "Close a fist to grab",
+                body: "Fist to pick the piece up, then move over a highlighted square.",
+              },
+              {
+                title: "Open palm to drop",
+                body: "Release to make the move. Mandatory captures and multi-jumps are enforced.",
+              },
+            ]}
+          />
 
-            <p className="mt-4 text-xs leading-relaxed text-zinc-400 light:text-stone-600">
-              Play solo against an alpha-beta Checkers AI, pass-and-play locally
-              on one screen, or join an online room with shared face cameras:
-              White hosts the authoritative board, Black sends moves for
-              confirmation.
-            </p>
-          </CardContent>
-        </Card>
-        <p className="mt-3 font-mono text-xs text-zinc-400 light:text-stone-600">
-          {status}
-        </p>
-      </div>
+          <p className="font-mono text-xs text-white/40">{status}</p>
+        </div>
+      </MinigameConsoleFrame>
 
       <MultiplayerLobby
         open={lobbyOpen}
@@ -443,6 +457,6 @@ export default function CheckersPage({
         onLeave={closeLobby}
         onClose={closeLobby}
       />
-    </div>
+    </>
   );
 }

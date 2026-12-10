@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import HandCamPreview from "@/components/HandCamPreview";
+import { ArenaWinnerOverlay } from "@/components/minigames/MinigameHud";
 import OpponentCam from "@/components/OpponentCam";
 import SoundToggleButton from "@/components/SoundToggleButton";
 import { Badge } from "@/components/ui/badge";
@@ -1039,7 +1040,7 @@ export default function WandArena({
 
       {/* Top Health, Mana & Turn HUD */}
       <div className="pointer-events-none absolute left-1/2 top-4 z-20 w-[min(72vw,40rem)] -translate-x-1/2">
-        <div className="sentio-card rounded-xl border border-zinc-700/60 bg-zinc-950/80 p-3 backdrop-blur-md">
+        <div className="rounded-2xl border border-white/15 bg-black/65 p-3 shadow-[0_16px_40px_rgba(0,0,0,0.45)] backdrop-blur-xl light:border-stone-300/70 light:bg-[#fffdf8]/90">
           <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.16em] text-zinc-400">
             <span className={isMyTurn ? "font-bold text-cyan-300" : ""}>You</span>
             <Badge
@@ -1141,7 +1142,7 @@ export default function WandArena({
         ))}
       </div>
 
-      <div className="absolute right-4 top-4 z-20 w-44">
+      <div className="absolute right-4 top-4 z-20 hidden w-44 lg:block">
         <HandCamPreview
           videoRef={videoRef}
           frameRef={hand.frameRef}
@@ -1168,13 +1169,18 @@ export default function WandArena({
       )}
 
       {winnerLabel && (
-        <div className="pointer-events-none absolute left-1/2 top-32 z-30 -translate-x-1/2 rounded-full border border-amber-400/60 bg-black/80 px-6 py-2 text-lg font-semibold text-amber-200 shadow-2xl backdrop-blur-md">
-          {winnerLabel}
-        </div>
+        <ArenaWinnerOverlay
+          title={winnerLabel}
+          subtitle={`Final vitality — You ${myHealth} HP · ${opponentName} ${opponentHealth} HP`}
+          accent="#c084fc"
+          onRematch={onRematch}
+          onExit={onExit}
+          rematchLabel="Duel again"
+        />
       )}
 
       {/* Equipped 6-Spell Mana Deck Bar + Meditate Button */}
-      <div className="sentio-card absolute bottom-4 left-4 z-20 max-w-[min(92vw,64rem)] rounded-xl border border-zinc-700/60 bg-zinc-950/85 p-3 backdrop-blur-md">
+      <div className="absolute bottom-4 left-4 z-20 max-w-[min(92vw,64rem)] rounded-2xl border border-white/14 bg-black/70 p-3 shadow-[0_20px_50px_rgba(0,0,0,0.5)] backdrop-blur-xl light:border-stone-300/70 light:bg-[#fffdf8]/92">
         <div className="flex flex-col gap-2 lg:flex-row lg:items-stretch">
           <div className="grid flex-1 grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-6">
             {GLYPH_SLOTS.map((glyphId) => {

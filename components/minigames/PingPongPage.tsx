@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import MultiplayerLobby from "@/components/MultiplayerLobby";
 import PingPongArena from "@/components/minigames/PingPongArena";
+import MinigameConsoleFrame, {
+  HowToPlay,
+  MinigameModeTile,
+} from "@/components/minigames/MinigameConsoleFrame";
 import { storedMultiplayerName, useMultiplayer } from "@/hooks/useMultiplayer";
 import {
   PONG_PADDLE_MAX_X,
@@ -281,49 +282,58 @@ export default function PingPongPage({
   }
 
   return (
-    <div className="min-h-full sentio-bg px-4 py-8 text-zinc-100 sm:px-8 light:text-foreground">
-      <div className="mx-auto max-w-2xl">
-        <Button variant="outline" size="sm" onClick={onExit}>
-          ← All Games
-        </Button>
-        <Card className="sentio-card mt-4 rounded-2xl border-zinc-700/50 light:border-stone-300">
-          <CardContent className="p-6">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h1 className="font-mono text-2xl font-bold text-amber-400 light:text-amber-800">
-                  🏓 Ping Pong
-                </h1>
-                <p className="mt-1 text-sm text-zinc-300 light:text-stone-700">
-                  Move your hand left and right to cover the table, and push
-                  forward for extra speed. First to {PONG_WIN_SCORE} wins.
-                </p>
-              </div>
-              <Badge variant="accent" className="font-mono text-[10px]">
-                3D hand game
-              </Badge>
-            </div>
+    <>
+      <MinigameConsoleFrame
+        eyebrow="Arcade sports · 1–2 players"
+        title="Ping Pong"
+        subtitle={`Move your hand left and right to cover the table, push forward for extra speed, and reach ${PONG_WIN_SCORE} points to win.`}
+        accent="#22d3ee"
+        cover="/minigames/ping-pong.svg"
+        brandLabel="Ping Pong Arena"
+        statusLabel="3D hand game"
+        onBack={onExit}
+        backLabel="All games"
+      >
+        <div className="mx-auto w-full max-w-4xl space-y-5">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <MinigameModeTile
+              meta="Solo · vs AI"
+              title="Practice vs AI"
+              description="Warm up your returns and learn the spin curve timing."
+              accent="#22d3ee"
+              primary
+              onClick={startPractice}
+            />
+            <MinigameModeTile
+              meta="Room code"
+              title="Play online"
+              description="Host-authoritative rally: White serves and simulates the ball, Black sends paddle movement."
+              accent="#22d3ee"
+              onClick={startOnline}
+            />
+          </div>
 
-            <div className="mt-6 grid gap-3 sm:grid-cols-2">
-              <Button variant="accent" onClick={startPractice}>
-                Practice vs AI
-              </Button>
-              <Button variant="outline" onClick={startOnline}>
-                Play online
-              </Button>
-            </div>
+          <HowToPlay
+            accent="#22d3ee"
+            steps={[
+              {
+                title: "Move to cover the table",
+                body: "Slide your hand (or mouse) left and right to get the paddle under the ball.",
+              },
+              {
+                title: "Swipe fast for spin",
+                body: "A fast sideways swipe curves the return. Short touches keep it flat and safe.",
+              },
+              {
+                title: "Push forward to smash",
+                body: "Push toward the table — or click / press Space — for a Power Smash. First to seven wins.",
+              },
+            ]}
+          />
 
-            <p className="mt-4 text-xs leading-relaxed text-zinc-400 light:text-stone-600">
-              Online matches are host-authoritative: White simulates the ball
-              and serves; Black sends paddle movement and renders interpolated
-              snapshots. Rooms, reconnect and face cameras are shared with the
-              other arenas.
-            </p>
-          </CardContent>
-        </Card>
-        <p className="mt-3 font-mono text-xs text-zinc-400 light:text-stone-600">
-          {status}
-        </p>
-      </div>
+          <p className="font-mono text-xs text-white/40">{status}</p>
+        </div>
+      </MinigameConsoleFrame>
 
       <MultiplayerLobby
         open={lobbyOpen}
@@ -340,6 +350,6 @@ export default function PingPongPage({
         onLeave={closeLobby}
         onClose={closeLobby}
       />
-    </div>
+    </>
   );
 }

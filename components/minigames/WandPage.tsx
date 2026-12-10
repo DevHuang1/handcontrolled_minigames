@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import MultiplayerLobby from "@/components/MultiplayerLobby";
 import WandArena, { GlyphIcon } from "@/components/minigames/WandArena";
+import MinigameConsoleFrame, {
+  HowToPlay,
+  MinigameModeTile,
+} from "@/components/minigames/MinigameConsoleFrame";
 import { storedMultiplayerName, useMultiplayer } from "@/hooks/useMultiplayer";
 import type { GlyphKind } from "@/lib/glyphs";
 import {
@@ -481,43 +482,63 @@ export default function WandPage({
   }
 
   return (
-    <div className="min-h-full sentio-bg px-4 py-6 text-zinc-100 sm:px-8 light:text-foreground">
-      <div className="mx-auto max-w-5xl">
-        <div className="flex items-center justify-between gap-3">
-          <Button variant="outline" size="sm" onClick={onExit}>
-            ← All Games
-          </Button>
-          <Badge variant="accent" className="font-mono text-[10px]">
-            Turn-Based · {WAND_MAX_HEALTH} HP · {WAND_MAX_MANA} Mana
-          </Badge>
-        </div>
+    <>
+      <MinigameConsoleFrame
+        eyebrow="Spellcasting · turn-based duel"
+        title="Wand Duel"
+        subtitle={`Both duelists start with ${WAND_MAX_HEALTH} HP and regenerate +${WAND_MANA_PER_TURN} Mana each turn (max ${WAND_MAX_MANA}). Build your 6-spell deck below, then step into the Arcane Sanctum.`}
+        accent="#c084fc"
+        cover="/minigames/wand-duel.svg"
+        brandLabel="Arcane Sanctum"
+        statusLabel={`Turn-based · ${WAND_MAX_HEALTH} HP · ${WAND_MAX_MANA} Mana`}
+        onBack={onExit}
+        backLabel="All games"
+      >
+        <div className="mx-auto w-full max-w-6xl space-y-5">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <MinigameModeTile
+              meta="Solo · vs AI"
+              title="Practice vs AI"
+              description="Duel the AI duelist with your equipped glyph loadout."
+              accent="#c084fc"
+              primary
+              onClick={startPractice}
+            />
+            <MinigameModeTile
+              meta="Free practice"
+              title="Training dummy"
+              description="Unlimited mana. Test every glyph and spell line safely."
+              accent="#c084fc"
+              onClick={startDummy}
+            />
+            <MinigameModeTile
+              meta="Room code"
+              title="Play online"
+              description="Take your loadout into a duel room against a friend."
+              accent="#c084fc"
+              onClick={startOnline}
+            />
+          </div>
 
-        <Card className="sentio-card mt-4 rounded-2xl border-zinc-700/50 bg-zinc-950/70">
-          <CardContent className="p-5 sm:p-6">
-            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-              <div>
-                <h1 className="font-mono text-2xl font-bold text-amber-400">
-                  🪄 Wand Duel · Turn-Based
-                </h1>
-                <p className="mt-1 text-sm text-zinc-300">
-                  Both duelists start with {WAND_MAX_HEALTH} HP and regenerate +
-                  {WAND_MANA_PER_TURN} Mana each turn (max {WAND_MAX_MANA}).
-                  Build a balanced 6-spell Mana deck before entering the Arcane
-                  Sanctum.
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <Button variant="accent" onClick={startPractice}>
-                  Practice vs AI
-                </Button>
-                <Button variant="outline" onClick={startDummy}>
-                  Training Dummy
-                </Button>
-                <Button variant="outline" onClick={startOnline}>
-                  Play Online
-                </Button>
-              </div>
-            </div>
+          <HowToPlay
+            accent="#c084fc"
+            steps={[
+              {
+                title: "Draw a glyph in the air",
+                body: "Trace with your wand hand (or mouse): circle, triangle, square, zigzag, figure-8, or spiral.",
+              },
+              {
+                title: "Spend mana to cast",
+                body: "Each glyph fires its bound spell. Shields block, bolts pierce, and lightning answers a casting foe.",
+              },
+              {
+                title: "Meditate between turns",
+                body: "Regain mana each turn — or meditate for bonus mana and healing when you can pass safely.",
+              },
+            ]}
+          />
+
+          <div className="rounded-3xl border border-white/12 bg-black/50 p-4 backdrop-blur-xl sm:p-5">
 
             {/* Active 6 Glyph Loadout Bar */}
             <div className="mt-6">
@@ -636,10 +657,10 @@ export default function WandPage({
                 })}
               </div>
             </div>
-          </CardContent>
-        </Card>
-        <p className="mt-3 font-mono text-xs text-zinc-400">{status}</p>
-      </div>
+          </div>
+          <p className="mt-3 font-mono text-xs text-white/40">{status}</p>
+        </div>
+      </MinigameConsoleFrame>
 
       <MultiplayerLobby
         open={lobbyOpen}
@@ -656,6 +677,6 @@ export default function WandPage({
         onLeave={closeLobby}
         onClose={closeLobby}
       />
-    </div>
+    </>
   );
 }

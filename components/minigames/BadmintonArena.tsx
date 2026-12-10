@@ -6,6 +6,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import SoundToggleButton from "@/components/SoundToggleButton";
 import HandCamPreview from "@/components/HandCamPreview";
+import {
+  ArenaControlHint,
+  ArenaScoreBug,
+  ArenaStatusChip,
+  ArenaWinnerOverlay,
+} from "@/components/minigames/MinigameHud";
 import OpponentCam from "@/components/OpponentCam";
 import { useHandTracker } from "@/hooks/useHandTracker";
 import {
@@ -1317,21 +1323,16 @@ export default function BadmintonArena({
         <SoundToggleButton />
       </div>
 
-      <div className="pointer-events-none absolute left-1/2 top-4 z-20 -translate-x-1/2 rounded-xl border border-cyan-500/25 bg-black/55 px-5 py-2 backdrop-blur-md light:border-teal-300 light:bg-[#fffdf8]/90">
-        <div className="flex items-center gap-4 text-lg font-semibold">
-          <span className="text-cyan-300 light:text-teal-700">You {myScore}</span>
-          <span className="text-xs text-zinc-500">—</span>
-          <span className="text-rose-300 light:text-rose-700">{otherScore} {opponentName}</span>
-        </div>
-        <div className="flex items-center justify-center gap-2 text-center text-[10px] uppercase tracking-[0.16em] text-zinc-400">
-          <span>{winner ? "match over" : `First to ${BAD_WIN_SCORE}`}</span>
-          {rallyCount > 1 && !winner && (
-            <span className="rounded-full border border-cyan-400/35 bg-cyan-400/15 px-2 py-0.5 font-mono text-[9px] font-bold text-cyan-200">
-              Rally {rallyCount}
-            </span>
-          )}
-        </div>
-      </div>
+      <ArenaScoreBug
+        leftLabel="You"
+        leftScore={myScore}
+        rightLabel={opponentName}
+        rightScore={otherScore}
+        winScore={BAD_WIN_SCORE}
+        sublabel={winner ? "Match over" : undefined}
+        rallyCount={winner ? 0 : rallyCount}
+        leftAccent="#5eead4"
+      />
 
       {callout && !winner && (
         <div
@@ -1349,7 +1350,7 @@ export default function BadmintonArena({
         </div>
       )}
 
-      <div className="absolute right-4 top-4 z-20 w-44">
+      <div className="absolute right-4 top-4 z-20 hidden w-44 lg:block">
         <HandCamPreview
           videoRef={videoRef}
           frameRef={hand.frameRef}
@@ -1376,25 +1377,34 @@ export default function BadmintonArena({
       )}
 
       {winnerLabel && (
-        <div className="pointer-events-none absolute left-1/2 top-28 z-30 -translate-x-1/2 rounded-full border border-amber-400/60 bg-black/75 px-6 py-2 text-lg font-semibold text-amber-200 shadow-2xl backdrop-blur-md light:border-amber-500 light:bg-amber-50 light:text-amber-900">
-          {winnerLabel}
-        </div>
+        <ArenaWinnerOverlay
+          title={winnerLabel}
+          subtitle={`Final score — You ${myScore} · ${opponentName} ${otherScore}`}
+          accent="#5eead4"
+          onRematch={onRematch}
+          onExit={onExit}
+        />
       )}
 
-      <div className="pointer-events-none absolute bottom-4 left-4 z-20 max-w-[min(78vw,44rem)] rounded-xl border border-cyan-500/25 bg-black/60 px-4 py-3 backdrop-blur-md light:border-teal-300 light:bg-[#fffdf8]/90">
-        <div className="text-[10px] uppercase tracking-[0.18em] text-cyan-300 light:text-teal-700">Hand racket · Pro controls</div>
-        <div className="mt-0.5 text-xs text-zinc-300 light:text-stone-700">
-          Push forward or Left-Click / Space to <strong className="text-rose-300">Smash</strong> · Right-Click / Shift for <strong className="text-emerald-300">Drop Shot</strong>.
-        </div>
-        <div className="mt-1 text-[11px] text-zinc-500 light:text-stone-500">{statusMessage}</div>
-      </div>
+      <ArenaControlHint
+        eyebrow="Hand racket · Pro controls"
+        accent="#5eead4"
+        statusMessage={statusMessage}
+      >
+        Push forward or Left-Click / Space to <strong className="text-rose-300">Smash</strong> · Right-Click / Shift for <strong className="text-emerald-300">Drop Shot</strong>.
+      </ArenaControlHint>
 
-      <div className="pointer-events-none absolute bottom-4 right-4 z-20 rounded-lg border border-zinc-700/60 bg-black/55 px-3 py-2 text-right text-[11px] text-zinc-400 backdrop-blur-sm light:border-stone-300 light:bg-[#fffdf8]/90 light:text-stone-600">
-        <div>{playerColor === "w" ? "You are White" : "You are Black"}</div>
-        <div className="text-[10px] text-zinc-500 light:text-stone-500">
-          {hand.handActive ? "hand tracking" : hand.status === "ready" ? "show your hand" : "mouse fallback"}
-        </div>
-      </div>
+      <ArenaStatusChip
+        label={playerColor === "w" ? "You are White" : "You are Black"}
+        detail={
+          hand.handActive
+            ? "hand tracking"
+            : hand.status === "ready"
+              ? "show your hand"
+              : "mouse fallback"
+        }
+        live={hand.handActive}
+      />
     </div>
   );
 }

@@ -6,6 +6,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import SoundToggleButton from "@/components/SoundToggleButton";
 import HandCamPreview from "@/components/HandCamPreview";
+import {
+  ArenaControlHint,
+  ArenaScoreBug,
+  ArenaStatusChip,
+  ArenaWinnerOverlay,
+} from "@/components/minigames/MinigameHud";
 import OpponentCam from "@/components/OpponentCam";
 import { useHandTracker } from "@/hooks/useHandTracker";
 import {
@@ -778,16 +784,6 @@ export default function CheckersArena({
           ← All Games
         </Button>
         <Badge variant="info">Checkers · 3D hand arena</Badge>
-        <Badge variant={state.winner ? "warning" : "success"}>
-          {state.winner
-            ? winnerLabel
-            : state.turn === "w"
-              ? "White to move"
-              : "Black to move"}
-        </Badge>
-        <Badge variant="outline">
-          White {score.w} · Black {score.b}
-        </Badge>
         <Button
           variant="outline"
           size="sm"
@@ -798,7 +794,23 @@ export default function CheckersArena({
         <SoundToggleButton />
       </div>
 
-      <div className="absolute right-4 top-4 z-20 w-44">
+      <ArenaScoreBug
+        leftLabel="White"
+        leftScore={score.w}
+        rightLabel="Black"
+        rightScore={score.b}
+        sublabel={
+          winnerLabel
+            ? "Match over"
+            : state.turn === "w"
+              ? "White to move"
+              : "Black to move"
+        }
+        leftAccent="#e2e8f0"
+        rightAccent="#94a3b8"
+      />
+
+      <div className="absolute right-4 top-4 z-20 hidden w-44 lg:block">
         <HandCamPreview
           videoRef={videoRef}
           frameRef={hand.frameRef}
@@ -825,24 +837,35 @@ export default function CheckersArena({
         />
       )}
 
-      <div className="pointer-events-none absolute bottom-4 left-4 z-20 max-w-[min(78vw,44rem)] rounded-xl border border-cyan-500/25 bg-black/60 px-4 py-3 backdrop-blur-md light:border-teal-300 light:bg-[#fffdf8]/90">
-        <div className="text-[10px] uppercase tracking-[0.18em] text-cyan-300 light:text-teal-700">
-          {selected ? `Holding ${selected}` : "Hand control"}
-        </div>
-        <div className="mt-0.5 text-xs text-zinc-300 light:text-stone-700">
-          {hint}
-        </div>
-        <div className="mt-1 text-[11px] text-zinc-500 light:text-stone-500">
-          {statusMessage}
-        </div>
-      </div>
+      <ArenaControlHint
+        eyebrow={selected ? `Holding ${selected}` : "Hand control"}
+        accent="#34d399"
+        statusMessage={statusMessage}
+      >
+        {hint}
+      </ArenaControlHint>
 
-      <div className="absolute bottom-4 right-4 z-20 rounded-lg border border-zinc-700/60 bg-black/55 px-3 py-2 text-right text-[11px] text-zinc-400 backdrop-blur-sm light:border-stone-300 light:bg-[#fffdf8]/90 light:text-stone-600">
-        <div>{playerColor === "both" ? "Local pass & play" : playerColor === "w" ? "You are White" : "You are Black"}</div>
-        <div className="text-[10px] text-zinc-500 light:text-stone-500">
-          Fist grab · palm drop · click also works
-        </div>
-      </div>
+      <ArenaStatusChip
+        label={
+          playerColor === "both"
+            ? "Local pass & play"
+            : playerColor === "w"
+              ? "You are White"
+              : "You are Black"
+        }
+        detail="Fist grab · palm drop · click works"
+        live={hand.handActive}
+      />
+
+      {winnerLabel && (
+        <ArenaWinnerOverlay
+          title={winnerLabel}
+          subtitle={`Final pieces — White ${score.w} · Black ${score.b}`}
+          accent="#34d399"
+          onRematch={onRematch}
+          onExit={onExit}
+        />
+      )}
     </div>
   );
 }

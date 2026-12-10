@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import MultiplayerLobby from "@/components/MultiplayerLobby";
 import AirHockeyArena from "@/components/minigames/AirHockeyArena";
+import MinigameConsoleFrame, {
+  HowToPlay,
+  MinigameModeTile,
+} from "@/components/minigames/MinigameConsoleFrame";
 import { storedMultiplayerName, useMultiplayer } from "@/hooks/useMultiplayer";
 import {
   AIR_MALLET_MAX_X,
@@ -294,50 +295,58 @@ export default function AirHockeyPage({
   }
 
   return (
-    <div className="min-h-full sentio-bg px-4 py-8 text-zinc-100 sm:px-8 light:text-foreground">
-      <div className="mx-auto max-w-2xl">
-        <Button variant="outline" size="sm" onClick={onExit}>
-          ← All Games
-        </Button>
-        <Card className="sentio-card mt-4 rounded-2xl border-zinc-700/50 light:border-stone-300">
-          <CardContent className="p-6">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h1 className="font-mono text-2xl font-bold text-amber-400 light:text-amber-800">
-                  🥅 Air Hockey
-                </h1>
-                <p className="mt-1 text-sm text-zinc-300 light:text-stone-700">
-                  Move your hand left/right and push forward toward the camera
-                  to strike the puck into the far goal. First to {AIR_WIN_SCORE}{" "}
-                  wins.
-                </p>
-              </div>
-              <Badge variant="accent" className="font-mono text-[10px]">
-                3D hand game
-              </Badge>
-            </div>
+    <>
+      <MinigameConsoleFrame
+        eyebrow="Arcade sports · 1–2 players"
+        title="Air Hockey"
+        subtitle={`Move your hand left and right, push forward toward the camera to strike, and defend your goal. First to ${AIR_WIN_SCORE} wins.`}
+        accent="#f472b6"
+        cover="/minigames/air-hockey.svg"
+        brandLabel="Air Hockey Arena"
+        statusLabel="3D hand game"
+        onBack={onExit}
+        backLabel="All games"
+      >
+        <div className="mx-auto w-full max-w-4xl space-y-5">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <MinigameModeTile
+              meta="Solo · vs AI"
+              title="Practice vs AI"
+              description="Find your angles and learn when to commit to a strike."
+              accent="#f472b6"
+              primary
+              onClick={startPractice}
+            />
+            <MinigameModeTile
+              meta="Room code"
+              title="Play online"
+              description="Host-authoritative table: White simulates the puck, Black sends mallet position."
+              accent="#f472b6"
+              onClick={startOnline}
+            />
+          </div>
 
-            <div className="mt-6 grid gap-3 sm:grid-cols-2">
-              <Button variant="accent" onClick={startPractice}>
-                Practice vs AI
-              </Button>
-              <Button variant="outline" onClick={startOnline}>
-                Play online
-              </Button>
-            </div>
+          <HowToPlay
+            accent="#f472b6"
+            steps={[
+              {
+                title: "Guard your half",
+                body: "Keep the mallet between the puck and your goal. Mouse movement works too.",
+              },
+              {
+                title: "Strike through the puck",
+                body: "Move into the puck instead of tapping at it — your mallet speed becomes shot speed.",
+              },
+              {
+                title: "Aim for the corners",
+                body: "Bank shots off the rails, then finish with a straight strike. First to seven wins.",
+              },
+            ]}
+          />
 
-            <p className="mt-4 text-xs leading-relaxed text-zinc-400 light:text-stone-600">
-              Online matches are host-authoritative: White simulates the puck
-              and goals; Black sends mallet position and renders interpolated
-              snapshots. Rooms, reconnect and face cameras are shared with the
-              other arenas.
-            </p>
-          </CardContent>
-        </Card>
-        <p className="mt-3 font-mono text-xs text-zinc-400 light:text-stone-600">
-          {status}
-        </p>
-      </div>
+          <p className="font-mono text-xs text-white/40">{status}</p>
+        </div>
+      </MinigameConsoleFrame>
 
       <MultiplayerLobby
         open={lobbyOpen}
@@ -354,6 +363,6 @@ export default function AirHockeyPage({
         onLeave={closeLobby}
         onClose={closeLobby}
       />
-    </div>
+    </>
   );
 }
