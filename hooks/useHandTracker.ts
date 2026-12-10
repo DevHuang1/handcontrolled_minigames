@@ -183,11 +183,21 @@ export function useHandTracker({
   videoRef,
   enabled = true,
   onStream,
+  marginX = 0.14,
+  marginY = 0.14,
 }: {
   videoRef: RefObject<HTMLVideoElement | null>;
   enabled?: boolean;
   /** Publish the camera stream so multiplayer can share it over WebRTC. */
   onStream?: (stream: MediaStream | null) => void;
+  /**
+   * Comfort-zone margins (fractions of the camera frame) mapped to full
+   * NDC range. Smaller values reach the interaction extremes with less hand
+   * travel; per-game call sites tune these (board corners, racket height,
+   * glyph-drawing range).
+   */
+  marginX?: number;
+  marginY?: number;
 }) {
   const onStreamRef = useRef(onStream);
   useEffect(() => {
@@ -453,8 +463,8 @@ export function useHandTracker({
       const smoothTipY = tipFilterY.filter(indexTip.y, now);
       lastSeenAt = now;
 
-      const palmNdc = mapCameraToNdc(smoothX, smoothY);
-      const tipNdc = mapCameraToNdc(smoothTipX, smoothTipY);
+      const palmNdc = mapCameraToNdc(smoothX, smoothY, marginX, marginY);
+      const tipNdc = mapCameraToNdc(smoothTipX, smoothTipY, marginX, marginY);
       const pointer = pointerPredictor.update(palmNdc.ndcX, palmNdc.ndcY, now);
       const aspectRatio =
         video.videoWidth > 0 && video.videoHeight > 0
@@ -621,7 +631,7 @@ export function useHandTracker({
       setGesture("none");
       setHandCount(0);
     };
-  }, [enabled, videoRef]);
+  }, [enabled, videoRef, marginX, marginY]);
 
   return {
     frameRef,

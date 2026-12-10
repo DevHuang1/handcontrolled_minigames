@@ -30,6 +30,11 @@ import {
 } from "@/lib/racketArenaVfx3D";
 import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
 import {
+  clamp as arenaClamp,
+  createArenaCameraRig,
+  createDampedValue,
+} from "@/lib/arenaCamera3D";
+import {
   BAD_COURT_HALF_LENGTH,
   BAD_COURT_HALF_WIDTH,
   BAD_DRAG,
@@ -379,6 +384,8 @@ export default function BadmintonArena({
     videoRef,
     enabled: true,
     onStream: online?.onStream,
+    marginX: 0.12,
+    marginY: 0.08,
   });
 
   useEffect(() => {
@@ -390,21 +397,21 @@ export default function BadmintonArena({
 
     const scene = new THREE.Scene();
     const localSign = playerColor === "w" ? 1 : -1;
-    // Wider 54-degree broadcast stadium camera so both baselines and corners are crystal clear
-    const camera = new THREE.PerspectiveCamera(54, width / height, 0.1, 120);
-    const baseCamPos = new THREE.Vector3();
-    const camLookAt = new THREE.Vector3(0, 1.12, -localSign * 0.25);
-    const placeCamera = () => {
-      const aspect = host.clientWidth / Math.max(1, host.clientHeight);
-      const framing = Math.min(
-        1.78,
-        Math.max(0.98, 1.32 / Math.max(0.45, aspect)),
-      );
-      baseCamPos.set(0, 6.1 * framing, localSign * 12.1 * framing);
-      camera.position.copy(baseCamPos);
-      camera.lookAt(camLookAt);
-    };
-    placeCamera();
+    const rig = createArenaCameraRig({
+      fov: 54,
+      aspect: width / height,
+      target: [0, 1.12, -localSign * 0.25],
+      offset: [0, 4.98, localSign * 12.35],
+      designAspect: 1.32,
+      minScale: 0.98,
+      maxScale: 1.78,
+      far: 120,
+    });
+    const camera = rig.camera;
+    const baseCamPos = rig.basePosition;
+    const camLookAt = rig.target;
+    const camFollowX = createDampedValue(0, 4.5);
+    const camLookX = createDampedValue(0, 5.5);
 
     let renderer: THREE.WebGLRenderer;
     const quality = getRenderQuality(1.5);
@@ -1191,19 +1198,19 @@ export default function BadmintonArena({
       opponentRacket.rotation.z = clamp(remoteVel.x * 0.05 * localSign, -0.28, 0.28);
       if (phase === "over") shuttle.visible = false;
 
-      // Subtle dynamic camera tracking + smash impact shake
-      const desiredCamX = baseCamPos.x + clamp(currentShuttle.x * 0.18, -0.5, 0.5);
-      camera.position.x += (desiredCamX - camera.position.x) * (1 - Math.exp(-4.5 * dt));
+      // Subtle dynamic camera tracking + smash impact shake. Follow/look
+      // values are smoothed separately so per-frame shake never pollutes
+      // the tracking state and makes the camera wander.
+      camFollowX.update(arenaClamp(currentShuttle.x * 0.18, -0.5, 0.5), dt);
+      camLookX.update(arenaClamp(currentShuttle.x * 0.12, -0.35, 0.35), dt);
       const shakeX = cameraShake > 0 ? (Math.random() - 0.5) * cameraShake * 0.45 : 0;
       const shakeY = cameraShake > 0 ? (Math.random() - 0.5) * cameraShake * 0.35 : 0;
-      camera.position.y = baseCamPos.y + shakeY;
-      camera.position.z = baseCamPos.z;
-      camera.position.x += shakeX;
-      camera.lookAt(
-        clamp(currentShuttle.x * 0.12, -0.35, 0.35),
-        camLookAt.y,
-        camLookAt.z,
+      camera.position.set(
+        baseCamPos.x + camFollowX.value + shakeX,
+        baseCamPos.y + shakeY,
+        baseCamPos.z,
       );
+      camera.lookAt(camLookX.value, camLookAt.y, camLookAt.z);
 
       // Drive the 3D opponent avatar's stance, gaze, and racket arm
       opponentAvatar.position.x +=
@@ -1267,9 +1274,9 @@ export default function BadmintonArena({
       const w = host.clientWidth;
       const h = host.clientHeight;
       if (!w || !h) return;
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      placeCamera();
+      rig.resize(w, h);
+      camFollowX.snap(0);
+      camLookX.snap(0);
       renderer.setSize(w, h);
     };
     const observer = new ResizeObserver(resize);
@@ -1357,6 +1364,8 @@ export default function BadmintonArena({
           status={hand.status}
           handActive={hand.handActive}
           gesture={hand.gesture}
+          marginX={0.12}
+          marginY={0.08}
         />
       </div>
 

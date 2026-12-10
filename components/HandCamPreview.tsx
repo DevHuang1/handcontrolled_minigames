@@ -16,6 +16,9 @@ type HandCamPreviewProps = {
   gesture: HandGesture;
   /** Preview height class (defaults to h-24). */
   heightClass?: string;
+  /** Comfort-zone margins matching the tracker's mapping (defaults 0.14). */
+  marginX?: number;
+  marginY?: number;
 };
 
 const GESTURE_COLORS: Record<HandGesture, string> = {
@@ -50,6 +53,8 @@ export default function HandCamPreview({
   handActive,
   gesture,
   heightClass = "h-24",
+  marginX = 0.14,
+  marginY = 0.14,
 }: HandCamPreviewProps) {
   const overlayRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -82,9 +87,9 @@ export default function HandCamPreview({
       }
       ctx.clearRect(0, 0, w, h);
 
-      // Subtle dashed box showing the 72% ergonomic comfort zone (14% margin).
-      const mx = w * 0.14;
-      const my = h * 0.14;
+      // Subtle dashed box showing the ergonomic comfort zone for this game.
+      const mx = w * marginX;
+      const my = h * marginY;
       ctx.save();
       ctx.strokeStyle = "rgba(148, 163, 184, 0.32)";
       ctx.lineWidth = 1;
@@ -241,7 +246,7 @@ export default function HandCamPreview({
       disposed = true;
       cancelAnimationFrame(raf);
     };
-  }, [frameRef]);
+  }, [frameRef, marginX, marginY]);
 
   const label = gestureLabel(status, handActive, gesture);
 

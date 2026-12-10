@@ -30,6 +30,11 @@ import { createHuman, createRobot } from "@/lib/avatarModels3D";
 import { createAvatarPresence } from "@/lib/avatarPresence3D";
 import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
 import {
+  clamp as arenaClamp,
+  createArenaCameraRig,
+  createDampedValue,
+} from "@/lib/arenaCamera3D";
+import {
   AIR_GOAL_HALF_WIDTH,
   AIR_MALLET_MAX_X,
   AIR_MALLET_MAX_Z,
@@ -168,6 +173,8 @@ export default function AirHockeyArena({
     videoRef,
     enabled: true,
     onStream: online?.onStream,
+    marginX: 0.12,
+    marginY: 0.12,
   });
 
   useEffect(() => {
@@ -179,17 +186,19 @@ export default function AirHockeyArena({
 
     const scene = new THREE.Scene();
     const localSign = playerColor === "w" ? 1 : -1;
-    const camera = new THREE.PerspectiveCamera(44, width / height, 0.1, 100);
-    const placeCamera = () => {
-      const aspect = host.clientWidth / Math.max(1, host.clientHeight);
-      const framing = Math.min(
-        1.8,
-        Math.max(1.06, 1.42 / Math.max(0.45, aspect)),
-      );
-      camera.position.set(0, 7.2 * framing, localSign * 8.6 * framing);
-      camera.lookAt(0, 0.4, 0);
-    };
-    placeCamera();
+    const rig = createArenaCameraRig({
+      fov: 44,
+      aspect: width / height,
+      target: [0, 0.4, 0],
+      offset: [0, 6.8, localSign * 8.6],
+      designAspect: 1.42,
+      minScale: 1.06,
+      maxScale: 1.8,
+      far: 100,
+    });
+    const camera = rig.camera;
+    const camFollowX = createDampedValue(0, 4.5);
+    const camLookX = createDampedValue(0, 5);
 
     let renderer: THREE.WebGLRenderer;
     const quality = getRenderQuality(1.5);
@@ -706,6 +715,18 @@ export default function AirHockeyArena({
       oppArm.scale.set(1, Math.max(oppLen, 0.01), 1);
       if (oppLen > 0.001) oppArm.quaternion.setFromUnitVectors(oppArmUp, oppArmDir.normalize());
 
+      // Subtle puck tracking: lean the broadcast camera toward the puck so
+      // fast rallies feel alive, while the framing headroom from the rig
+      // keeps both goals in view.
+      camFollowX.update(arenaClamp(puckState.x * 0.16, -0.5, 0.5), dt);
+      camLookX.update(arenaClamp(puckState.x * 0.1, -0.38, 0.38), dt);
+      camera.position.set(
+        rig.basePosition.x + camFollowX.value,
+        rig.basePosition.y,
+        rig.basePosition.z,
+      );
+      camera.lookAt(camLookX.value, rig.target.y, rig.target.z);
+
       renderer.render(scene, camera);
     }
     animate();
@@ -747,9 +768,9 @@ export default function AirHockeyArena({
       const w = host.clientWidth;
       const h = host.clientHeight;
       if (!w || !h) return;
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      placeCamera();
+      rig.resize(w, h);
+      camFollowX.snap(0);
+      camLookX.snap(0);
       renderer.setSize(w, h);
     };
     const observer = new ResizeObserver(resize);
@@ -813,6 +834,8 @@ export default function AirHockeyArena({
           status={hand.status}
           handActive={hand.handActive}
           gesture={hand.gesture}
+          marginX={0.12}
+          marginY={0.12}
         />
       </div>
 

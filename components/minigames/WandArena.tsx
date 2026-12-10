@@ -19,6 +19,7 @@ import {
 } from "@/lib/audio";
 import { createArenaEnvironment } from "@/lib/arenaEnvironment3D";
 import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
+import { createArenaCameraRig, damp } from "@/lib/arenaCamera3D";
 import { createGlyphRecognizerWorker } from "@/lib/glyphRecognizerClient";
 import {
   recognizeGlyphDetailed,
@@ -238,6 +239,8 @@ export default function WandArena({
     videoRef,
     enabled: true,
     onStream: online?.onStream,
+    marginX: 0.06,
+    marginY: 0.06,
   });
 
   useEffect(() => {
@@ -250,12 +253,22 @@ export default function WandArena({
 
     const scene = new THREE.Scene();
 
-    // Wider 46-degree cinematic framing showing both duelists, turn halos, and high meteor arcs
-    const baseCameraPos = new THREE.Vector3(0, 7.6, 15.6);
-    const cameraLookAt = new THREE.Vector3(0, 1.35, 0);
-    const camera = new THREE.PerspectiveCamera(46, width / height, 0.1, 120);
-    camera.position.copy(baseCameraPos);
-    camera.lookAt(cameraLookAt);
+    // 46-degree cinematic framing showing both duelists, turn halos, and high
+    // meteor arcs. The rig pulls the camera back on portrait screens so both
+    // duelists stay in frame instead of cropping at the edges.
+    const rig = createArenaCameraRig({
+      fov: 46,
+      aspect: width / height,
+      target: [0, 1.35, 0],
+      offset: [0, 6.25, 15.6],
+      designAspect: 1.35,
+      minScale: 1,
+      maxScale: 2.15,
+      far: 120,
+    });
+    const camera = rig.camera;
+    const baseCameraPos = rig.basePosition;
+    const cameraLookAt = rig.target;
 
     const quality = getRenderQuality(1.5);
     let renderer: THREE.WebGLRenderer;
@@ -941,7 +954,7 @@ export default function WandArena({
           : stateRef.current.turn === playerColorRef.current
             ? 0.45
             : -0.45;
-      cameraLookAt.z += (turnTargetZ - cameraLookAt.z) * (1 - Math.exp(-3.5 * dt));
+      cameraLookAt.z = damp(cameraLookAt.z, turnTargetZ, 3.5, dt);
       vfx.getCameraShakeOffset(shakeOffset);
       camera.position.copy(baseCameraPos).add(shakeOffset);
       camera.lookAt(cameraLookAt);
@@ -954,8 +967,7 @@ export default function WandArena({
       const w = host.clientWidth;
       const h = host.clientHeight;
       if (!w || !h) return;
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
+      rig.resize(w, h);
       renderer.setSize(w, h);
       resizeOverlay();
     };
@@ -1149,6 +1161,8 @@ export default function WandArena({
           status={hand.status}
           handActive={hand.handActive}
           gesture={hand.gesture}
+          marginX={0.06}
+          marginY={0.06}
         />
       </div>
 

@@ -30,6 +30,7 @@ import {
   createWoodGrainTexture,
 } from "@/lib/arenaEnvironment3D";
 import { getRenderQuality, shouldRenderFrame } from "@/lib/renderQuality";
+import { createArenaCameraRig } from "@/lib/arenaCamera3D";
 import {
   countPieces,
   findMoveForDrop,
@@ -119,6 +120,8 @@ export default function CheckersArena({
     videoRef,
     enabled: true,
     onStream: online?.onStream,
+    marginX: 0.1,
+    marginY: 0.1,
   });
 
   const prevStateRef = useRef(state);
@@ -169,22 +172,18 @@ export default function CheckersArena({
 
     const scene = new THREE.Scene();
 
-    const camera = new THREE.PerspectiveCamera(38, width / height, 0.1, 100);
     const blackView = playerColor === "b";
-    const placeCamera = () => {
-      const aspect = container.clientWidth / Math.max(1, container.clientHeight);
-      const framing = Math.min(
-        2,
-        Math.max(1, 1.28 / Math.max(0.45, aspect)),
-      );
-      camera.position.set(
-        0,
-        10.2 * framing,
-        (blackView ? -10.8 : 10.8) * framing,
-      );
-      camera.lookAt(0, 0, 0.25);
-    };
-    placeCamera();
+    const rig = createArenaCameraRig({
+      fov: 38,
+      aspect: width / height,
+      target: [0, 0, 0.25],
+      offset: [0, 10.2, blackView ? -11.05 : 10.55],
+      designAspect: 1.28,
+      minScale: 1,
+      maxScale: 2,
+      far: 100,
+    });
+    const camera = rig.camera;
 
     let renderer: THREE.WebGLRenderer;
     const quality = getRenderQuality(1.5);
@@ -595,9 +594,7 @@ export default function CheckersArena({
       const w = container.clientWidth;
       const h = container.clientHeight;
       if (!w || !h) return;
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      placeCamera();
+      rig.resize(w, h);
       renderer.setSize(w, h);
     };
     const observer = new ResizeObserver(resize);
@@ -817,6 +814,8 @@ export default function CheckersArena({
           status={hand.status}
           handActive={hand.handActive}
           gesture={hand.gesture}
+          marginX={0.1}
+          marginY={0.1}
           heightClass="h-28"
         />
       </div>
